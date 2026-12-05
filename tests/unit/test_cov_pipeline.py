@@ -132,17 +132,21 @@ class _FakeWriter(WriterAI):
         result = self._refine_plan.pop(0)
         poem_out, _history, detail, _rounds = result
         if on_step is not None:
-            on_step(
-                {
-                    "poem": poem_out,
-                    "title": title,
-                    "punctuation": list(punctuation or []),
-                    "last_tool": "submit",
-                    "last_result": {},
-                    "detail": detail,
-                    "stream_text": "",
-                }
-            )
+            for status in ("running", "success"):
+                on_step(
+                    {
+                        "poem": poem_out,
+                        "title": title,
+                        "punctuation": list(punctuation or []),
+                        "last_tool": "submit",
+                        "last_result": {},
+                        "detail": detail,
+                        "stream_text": "",
+                        "round": 1,
+                        "round_status": status,
+                        "round_detail": detail,
+                    }
+                )
         return poem_out, _history, detail, _rounds, title, list(punctuation or [])
 
 
@@ -264,11 +268,23 @@ def test_step_details_use_i18n_title_keys() -> None:
     details = {d["step"]: d for d in state.step_details}
     assert details[1]["title_key"] == "steps.step1_description"
     assert details[2]["title_key"] == "steps.step2_draft"
-    assert details[3]["title_key"] == "steps.step3_refine"
+    # Step 3 is rendered from per-round data, not an aggregate record.
+    assert 3 not in details
+    assert state.round_details == [
+        {"round": 1, "status": "success", "content": "炼句详情"}
+    ]
     assert details[4]["title_key"] == "steps.step4_check"
     assert all("title" not in d for d in state.step_details)
     assert details[4]["checker_pass"] is True
     assert details[4]["content"] == "很好"
+
+
+def test_update_round_detail_ignores_invalid_rounds() -> None:
+    """Invalid or non-positive round numbers are ignored."""
+    state = PipelineState()
+    PoetryPipeline._update_round_detail(state, {"round": "bad"})
+    PoetryPipeline._update_round_detail(state, {"round": 0})
+    assert state.round_details == []
 
 
 def test_continue_with_feedback_passes_user_message_to_checker() -> None:

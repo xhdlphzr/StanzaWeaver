@@ -152,6 +152,9 @@ steps:
   step2_draft: 生成初稿
   step3_refine: 炼句优化
   step4_check: 终审
+  step_title_format: "第 {n} 步：{name}"
+  refine_round_label: "第 {n} 轮"
+  refine_round_waiting: "等待本轮消息…"
 
 tools:
   search_words: 搜索候选词
