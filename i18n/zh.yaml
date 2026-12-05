@@ -101,7 +101,8 @@ template_modal:
   convert_no_source_constraints: 源模板没有逐位约束：将只复制行数、音节、押韵与自定义代码
   convert_source_rhyme: "源模板韵式：{scheme}（将被一并复制）"
   convert_source_code: 源模板含自定义校验代码（将被一并复制）
-  convert_copies: 行数、每行音节、押韵韵式与自定义代码会一并复制，仅逐位音节约束按映射转换
+  convert_source_structural: "该模板包含数据化结构规则（平仄骨架/三平尾/孤平等）；平/仄等取值会按上面的映射转换为目标语言属性值"
+  convert_copies: "行数、每行音节、押韵韵式与自定义代码会一并复制；逐位音节约束和结构规则中的平仄/属性值按映射转换"
   convert_ai_code_label: "通过 AI 转写原模板代码（按目标语言重写校验逻辑，默认自动开启）"
   convert_ai_code_hint: "默认会自动把源模板代码与属性映射（如 平 → 轻/重）交给模板 AI 改写，并显示在下方代码编辑器中；取消勾选则原样复制原代码。"
   convert_ai_running: AI 转写代码中...

@@ -2491,22 +2491,31 @@
       }
 
       function collectSourceValues(item) {
-        var table = sourceConstraintTable(item);
         var entries = [];
-        if (!table) return entries;
-        table.forEach(function (line) {
+        function addEntry(attribute, value) {
+          if (!value) return;
+          var seen = entries.some(function (entry) {
+            return entry.value === value;
+          });
+          if (!seen) entries.push({ value: value, attribute: attribute || "" });
+        }
+        var table = sourceConstraintTable(item);
+        (table || []).forEach(function (line) {
           (line || []).forEach(function (cell) {
             var attrs = (cell && cell.attributes) || {};
             Object.keys(attrs).forEach(function (key) {
-              var value = attrs[key];
-              if (!value) return;
-              var seen = entries.some(function (entry) {
-                return entry.value === value;
-              });
-              if (!seen) entries.push({ value: value, attribute: key });
+              addEntry(key, attrs[key]);
             });
           });
         });
+        // Templates such as regulated verse may have no per-position
+        // constraints, but their structural rules still need the source
+        // level/oblique values mapped to the target attribute values.
+        var rules = item.structural_rules;
+        if (rules && typeof rules === "object") {
+          addEntry(rules.attribute, rules.level_value);
+          addEntry(rules.attribute, rules.oblique_value);
+        }
         return entries;
       }
 
@@ -2569,6 +2578,14 @@
           codeInfo.className = "convert-source-info";
           codeInfo.textContent = t("template_modal.convert_source_code");
           mapping.appendChild(codeInfo);
+        }
+        if (item.structural_rules) {
+          var structuralInfo = document.createElement("div");
+          structuralInfo.className = "convert-source-info";
+          structuralInfo.textContent = t(
+            "template_modal.convert_source_structural",
+          );
+          mapping.appendChild(structuralInfo);
         }
         var entries = collectSourceValues(item);
         if (!entries.length) {
@@ -2705,7 +2722,9 @@
         if (Array.isArray(tables) && tables.length > 1) carried.push("multiple_kinds");
         if (item.rhyme_scheme) carried.push("rhyme");
         if (item.custom_code) carried.push("custom_code");
-        if (item.structural_rules) carried.push("jinti");
+        if (item.structural_rules) {
+          carried.push(item.structural_rules.kind || "jinti");
+        }
         if (item.rule_note || item.rule_description) carried.push("rule_note");
         renderConvertReport(carried, item.special_rules || []);
       }

@@ -101,7 +101,8 @@ template_modal:
   convert_no_source_constraints: The source template has no per-syllable constraints; only lines, syllables, rhyme and custom code are copied
   convert_source_rhyme: "Source rhyme scheme: {scheme} (will be copied)"
   convert_source_code: The source template has custom validation code (will be copied)
-  convert_copies: Line counts, syllables, rhyme scheme and custom code are copied too; only per-syllable constraints are mapped
+  convert_source_structural: "This template has data-driven structural rules (tone skeleton / three-level tail / isolated level, etc.); their level/oblique values are converted through the mapping above"
+  convert_copies: "Line counts, syllables, rhyme scheme and custom code are copied too; per-syllable constraints and the attribute values inside structural rules are mapped"
   convert_ai_code_label: "Rewrite the source template code with AI (adapt validation logic to the target language; on by default)"
   convert_ai_code_hint: "By default the source template code and attribute mapping (e.g. 平 → light/heavy) are sent to the Template AI and the rewritten code is shown in the code editor below; uncheck to copy the original code verbatim."
   convert_ai_running: AI is rewriting the code...
