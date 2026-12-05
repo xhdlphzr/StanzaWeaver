@@ -755,10 +755,10 @@ html[lang="en"] .slogan {
   padding: 10px 12px;
   max-height: 240px;
   overflow-y: auto;
-  background: #fdfaf5;
+  background: rgba(240, 230, 214, 0.4);
   border: 1px solid rgba(180, 150, 120, 0.25);
   border-radius: 8px;
-  box-shadow: inset 0 1px 2px rgba(90, 62, 43, 0.04);
+  box-shadow: inset 0 1px 2px rgba(90, 62, 43, 0.06);
   opacity: 1;
   transition:
     max-height 0.28s ease,
