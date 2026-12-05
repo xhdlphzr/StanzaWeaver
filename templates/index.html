@@ -52,6 +52,13 @@
           var v = t(el.getAttribute("data-i18n-title"));
           if (v !== el.getAttribute("data-i18n-title")) el.title = v;
         });
+        document
+          .querySelectorAll("[data-i18n-aria-label]")
+          .forEach(function (el) {
+            var key = el.getAttribute("data-i18n-aria-label");
+            var v = t(key);
+            if (v !== key) el.setAttribute("aria-label", v);
+          });
         document.documentElement.lang = t("html.lang");
       }
     </script>
@@ -652,6 +659,7 @@
         document
           .getElementById("btn-save-config")
           .addEventListener("click", saveConfig);
+        initPasswordToggles();
         document
           .getElementById("btn-custom-template")
           .addEventListener("click", openTemplateModal);
@@ -1237,6 +1245,48 @@
             toast.remove();
           });
         }, 3000);
+      }
+
+      function syncPasswordToggle(button, input, updateLabel) {
+        var visible = input.type === "text";
+        button.classList.toggle("is-visible", visible);
+        if (!updateLabel) return;
+        var key = visible ? "config_modal.hide_key" : "config_modal.show_key";
+        button.setAttribute("data-i18n-title", key);
+        button.setAttribute("data-i18n-aria-label", key);
+        var label = t(key);
+        if (label !== key) {
+          button.title = label;
+          button.setAttribute("aria-label", label);
+        }
+      }
+
+      function initPasswordToggles() {
+        document.querySelectorAll('input[type="password"]').forEach(function (input) {
+          if (input.closest(".password-field")) return;
+          var wrapper = document.createElement("span");
+          wrapper.className = "password-field";
+          input.parentNode.insertBefore(wrapper, input);
+          wrapper.appendChild(input);
+          var button = document.createElement("button");
+          button.type = "button";
+          button.className = "password-toggle";
+          button.title = "显示/隐藏密码";
+          button.setAttribute("aria-label", "显示/隐藏密码");
+          button.setAttribute("data-i18n-title", "config_modal.show_key");
+          button.setAttribute("data-i18n-aria-label", "config_modal.show_key");
+          button.innerHTML =
+            '<svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12S5 5 12 5s10.5 7 10.5 7-3.5 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>' +
+            '<svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.2A9.9 9.9 0 0 1 12 5c7 0 10.5 7 10.5 7a17.6 17.6 0 0 1-3.2 3.9"/><path d="M6.2 6.2A18.6 18.6 0 0 0 1.5 12S5 19 12 19a10 10 0 0 0 4.1-.9"/><path d="M9.9 9.9a3.2 3.2 0 0 0 4.2 4.2"/></svg>';
+          wrapper.appendChild(button);
+          syncPasswordToggle(button, input, false);
+          button.addEventListener("click", function (e) {
+            e.preventDefault();
+            input.type = input.type === "password" ? "text" : "password";
+            syncPasswordToggle(button, input, true);
+            input.focus();
+          });
+        });
       }
 
       function updateLLMStatus(data) {

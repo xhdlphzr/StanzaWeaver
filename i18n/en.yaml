@@ -71,6 +71,8 @@ config_modal:
   editor: Template AI
   save: Save
   cancel: Cancel
+  show_key: "Show API key"
+  hide_key: "Hide API key"
 
 history_modal:
   title: History
