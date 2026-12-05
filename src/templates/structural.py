@@ -383,14 +383,13 @@ def check_jinti_rules(
         for _, keys in rhyme_keys_list[1:]:
             common &= keys
         if not common:
-            first_index, first_keys = rhyme_keys_list[0]
-            last_index, last_keys = rhyme_keys_list[-1]
+            details = "; ".join(
+                f"line {index + 1} rhymes with "
+                f"'{'/'.join(sorted(key.split(':', 1)[-1] for key in keys))}'"
+                for index, keys in rhyme_keys_list
+            )
             errors.append(
-                f"Rhyme mismatch: line {first_index + 1} rhymes with "
-                f"'{'/'.join(sorted(key.split(':', 1)[-1] for key in first_keys))}', "
-                f"line {last_index + 1} rhymes with "
-                f"'{'/'.join(sorted(key.split(':', 1)[-1] for key in last_keys))}'; "
-                f"they do not rhyme"
+                f"Rhyme mismatch: {details}; they do not rhyme with each other"
             )
     return errors
 
