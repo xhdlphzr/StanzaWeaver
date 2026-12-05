@@ -454,6 +454,34 @@ def test_check_rhyme_tone_and_mismatch() -> None:
     assert not any("Rhyme mismatch" in e for e in errors3)
 
 
+def test_rhyme_mismatch_lists_every_rhyme_line() -> None:
+    """A middle rhyme line's mismatch is visible; first/last are not misleading."""
+    rules = {
+        **WUJUE_RULES,
+        "positions": [1, 3, 5],
+        "rhyme_lines": [1, 3, 5, 7],
+        "optional_first_rhyme": False,
+    }
+    poem = [f"line{i}" for i in range(8)]
+    syllables = [
+        _line_last("平平平仄仄平平", "an"),
+        _line_last("平平平仄仄平平", "an"),
+        _line_last("平平平仄仄平平", "an"),
+        _line_last("平平平仄仄平平", "an"),
+        _line_last("平平平仄仄平平", "an"),
+        _line_last("平平平仄仄平平", "en"),
+        _line_last("平平平仄仄平平", "an"),
+        _line_last("平平平仄仄平平", "an"),
+    ]
+    errors = st.check_jinti_rules("zh", poem, syllables, rules)
+    rhyme_errors = [e for e in errors if "Rhyme mismatch" in e]
+    assert rhyme_errors
+    message = rhyme_errors[0]
+    for line_number in ("line 2", "line 4", "line 6", "line 8"):
+        assert line_number in message
+    assert "do not rhyme" in message
+
+
 def test_check_unknown_values_are_skipped() -> None:
     """Unknown attribute values skip alternation/opposition/adhesion checks."""
     poem = ["a", "b", "c", "d"]

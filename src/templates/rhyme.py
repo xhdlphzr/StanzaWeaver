@@ -265,12 +265,12 @@ def check_rhyme_scheme(
         for _, keys in line_keys[1:]:
             common &= keys
         if not common:
-            first_idx, first_keys = line_keys[0]
-            last_idx, last_keys = line_keys[-1]
+            details = "; ".join(
+                f"line {idx + 1} rhymes with '{_format_keys(keys)}'"
+                for idx, keys in line_keys
+            )
             errors.append(
-                f"Rhyme {label} mismatch: line {first_idx + 1} rhymes with "
-                f"'{_format_keys(first_keys)}', but line {last_idx + 1} rhymes "
-                f"with '{_format_keys(last_keys)}'; they do not rhyme"
+                f"Rhyme {label} mismatch: {details}; they do not share a common rhyme"
             )
         union: set[str] = set()
         for _, keys in line_keys:
