@@ -721,6 +721,40 @@ def test_refine_no_tool_calls_then_submit() -> None:
         )
 
 
+def test_refine_round_numbers_match_detail_labels() -> None:
+    """Round cards and detail messages use the same executed-round number."""
+    writer, _ = _make_writer()
+    _refine_seq(
+        writer,
+        [
+            {"content": "", "tool_calls": []},
+            {
+                "content": "",
+                "tool_calls": [
+                    {"id": "1", "name": "submit", "arguments": {"pass": True}}
+                ],
+            },
+        ],
+    )
+    msgs: list[dict[str, Any]] = []
+    steps: list[dict[str, Any]] = []
+    writer.refine(
+        "主题",
+        ["原"],
+        {"language": "zh", "lines": 1},
+        msgs,
+        on_step=steps.append,
+    )
+
+    final_steps = [step for step in steps if step.get("round_detail")]
+    assert {step["round"] for step in final_steps} == {1}
+    for step in final_steps:
+        round_number = step["round"]
+        for line in step["round_detail"].splitlines():
+            if line.startswith("[round "):
+                assert line.startswith(f"[round {round_number}]")
+
+
 def test_refine_submit_without_modification_allowed() -> None:
     """Verify submitting without modification is now allowed."""
     writer, _ = _make_writer()
