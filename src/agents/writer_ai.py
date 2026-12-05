@@ -558,7 +558,6 @@ class WriterAI:
         history: list[dict[str, Any]] = []
         detail_parts: list[str] = []
         executed_rounds = 0
-        round_idx = 0
         round_number = 0
         round_start = 0
         round_error = False
@@ -600,8 +599,7 @@ class WriterAI:
             )
 
         while True:
-            round_idx += 1
-            round_num = start_round + round_idx
+            round_num = start_round + executed_rounds + 1
             if on_stream:
                 on_stream("")
                 _fire_stream(on_stream, f"[round {round_num}] thinking...")
@@ -626,6 +624,7 @@ class WriterAI:
 
             executed_rounds += 1
             round_number = start_round + executed_rounds
+            round_num = round_number
             round_start = len(detail_parts)
             round_error = False
             emit_round("running")
