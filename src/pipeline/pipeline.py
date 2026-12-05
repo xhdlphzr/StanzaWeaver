@@ -273,7 +273,7 @@ class PoetryPipeline:
         self._append_detail(
             state,
             step=1,
-            title="Step 1: Generate description",
+            title_key="steps.step1_description",
             content=description,
         )
         self._report(state)
@@ -325,7 +325,7 @@ class PoetryPipeline:
         self._append_detail(
             state,
             step=2,
-            title="Step 2: Generate first draft",
+            title_key="steps.step2_draft",
             content=detail,
         )
         self._report(state)
@@ -415,7 +415,7 @@ class PoetryPipeline:
             self._append_detail(
                 state,
                 step=3,
-                title="Step 3: Refine lines",
+                title_key="steps.step3_refine",
                 content=detail,
                 rounds=state.refine_rounds,
             )
@@ -452,8 +452,9 @@ class PoetryPipeline:
             self._append_detail(
                 state,
                 step=4,
-                title="Step 4: Checker AI final review",
-                content=f"pass={state.checker_pass}\n{state.checker_suggestions}",
+                title_key="steps.step4_check",
+                content=state.checker_suggestions,
+                checker_pass=state.checker_pass,
             )
             self._report(state)
 
