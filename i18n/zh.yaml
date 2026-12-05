@@ -112,6 +112,7 @@ template_modal:
   convert_carried_rhyme: 押韵韵式
   convert_carried_custom_code: 自定义校验代码
   convert_carried_jinti: 近体诗结构规则（平仄骨架/三平尾/孤平/押韵）
+  convert_carried_ci: "词牌特殊规则（数据化携带）"
   convert_carried_rule_note: 模板规则描述（写作 AI prompt）
   convert_done: 已应用模板转换
   constraints_title: 每行音节约束

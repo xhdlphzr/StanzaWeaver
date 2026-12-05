@@ -240,9 +240,10 @@ def _convert_structural_rules(
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Convert the source template's data-driven structural rules to the target.
 
-    Only attribute/level_value/oblique_value are replaced (with the mapped
-    target-language attribute and values); all other fields (fixed positions,
-    rhyme lines, three-level-tail/isolated-level switches) are copied verbatim.
+    For both regulated-verse and ci rules, only attribute/level_value/
+    oblique_value are replaced (with the mapped target-language attribute and
+    values); all other fields (positions, rhyme groups, refrain pairs,
+    three-level-tail switches, ...) are copied verbatim.
 
     Args:
         source_dict: Source template ``to_dict()`` result.
@@ -262,8 +263,8 @@ def _convert_structural_rules(
     target_attribute, target_values = constraint_scheme(target_language)
     if not target_attribute:
         return None, (
-            "Regulated-verse structural rules not carried: "
-            "the target language has no matching syllable attribute"
+            "Structural rules not carried: the target language has no "
+            "matching syllable attribute"
         )
     level = mapping.get(str(rules["level_value"]), "")
     oblique = mapping.get(str(rules["oblique_value"]), "")
@@ -274,20 +275,36 @@ def _convert_structural_rules(
         or oblique not in target_values
     ):
         return None, (
-            "Regulated-verse structural rules not carried: "
-            "the mapping does not cover the target values for level/oblique"
+            "Structural rules not carried: the mapping does not cover the "
+            "target values for level/oblique"
         )
     if level == oblique:
         return None, (
-            "Regulated-verse structural rules not carried: "
-            "the mapping sends level and oblique to the same target value"
+            "Structural rules not carried: the mapping sends level and "
+            "oblique to the same target value"
         )
     converted = dict(rules)
     converted["attribute"] = target_attribute
     converted["level_value"] = level
     converted["oblique_value"] = oblique
-    converted["positions"] = list(rules["positions"])
-    converted["rhyme_lines"] = list(rules["rhyme_lines"])
+    if rules["kind"] == "jinti":
+        converted["positions"] = list(rules["positions"])
+        converted["rhyme_lines"] = list(rules["rhyme_lines"])
+    else:
+        converted["rhyme_groups"] = [
+            {"lines": list(group["lines"]), "tone": group.get("tone", "")}
+            for group in rules.get("rhyme_groups", [])
+        ]
+        converted["same_rhyme_groups"] = [
+            list(pair) for pair in rules.get("same_rhyme_groups", [])
+        ]
+        converted["different_rhyme_groups"] = [
+            list(pair) for pair in rules.get("different_rhyme_groups", [])
+        ]
+        converted["refrains"] = [list(pair) for pair in rules.get("refrains", [])]
+        converted["forbid_three_level_tail_lines"] = list(
+            rules.get("forbid_three_level_tail_lines", [])
+        )
     return converted, None
 
 
@@ -308,7 +325,7 @@ def _carried_rule_codes(
         rule_note: Copied template rule description.
 
     Returns:
-        Rule code list (constraints/rhyme/custom_code/jinti).
+        Rule code list (constraints/rhyme/custom_code/jinti/ci).
 
     """
     carried = ["constraints"]
@@ -319,7 +336,7 @@ def _carried_rule_codes(
     if code.strip():
         carried.append("custom_code")
     if structural_rules:
-        carried.append("jinti")
+        carried.append(str(structural_rules.get("kind", "structural")))
     if rule_note.strip():
         carried.append("rule_note")
     return carried

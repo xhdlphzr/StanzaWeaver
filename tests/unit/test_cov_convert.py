@@ -394,6 +394,49 @@ def test_convert_jinti_carries_structural_rules() -> None:
     assert spec["dropped_rules"] == []
 
 
+def test_convert_ci_carries_structural_rules() -> None:
+    """Ci rules are carried with mapped attribute values and relation data."""
+    spec, error = conv.convert_template(
+        "zh_xiangjianhuan", "en", {"平": "heavy", "仄": "light"}
+    )
+    assert error is None
+    rules = spec["structural_rules"]
+    assert rules is not None
+    assert rules["kind"] == "ci"
+    assert rules["attribute"] == "stress"
+    assert rules["level_value"] == "heavy"
+    assert rules["oblique_value"] == "light"
+    assert rules["rhyme_groups"] == [
+        {"lines": [0, 1, 2], "tone": "level"},
+        {"lines": [3, 4], "tone": "oblique"},
+        {"lines": [5, 6], "tone": "level"},
+    ]
+    assert rules["same_rhyme_groups"] == [[0, 2]]
+    assert rules["different_rhyme_groups"] == [[0, 1]]
+    assert rules["forbid_three_level_tail_lines"] == [2, 6]
+    assert "ci" in spec["carried_rules"]
+    assert spec["dropped_rules"] == []
+
+
+def test_convert_ci_rule_drops_when_mapping_incomplete() -> None:
+    """Ci rules are dropped with a reason when the target cannot express them."""
+    spec, error = conv.convert_template("zh_xijiangyue", "en", {"平": "heavy"})
+    assert error is None
+    assert spec["structural_rules"] is None
+    assert any("does not cover" in rule for rule in spec["dropped_rules"])
+    assert "ci" not in spec["carried_rules"]
+
+    no_attribute, error = conv.convert_template(
+        "zh_xijiangyue", "fr", {"平": "heavy", "仄": "light"}
+    )
+    assert error is None
+    assert no_attribute["structural_rules"] is None
+    assert any(
+        "no matching syllable attribute" in rule
+        for rule in no_attribute["dropped_rules"]
+    )
+
+
 def test_convert_reuses_builtin_description() -> None:
     """Conversion reuses the built-in rule note so users can keep editing."""
     source = _registry["zh_wujue"]
@@ -502,14 +545,17 @@ def test_convert_invalid_source_structural_dropped() -> None:
         _registry.pop("test_bad_structural", None)
 
 
-def test_convert_reports_dropped_special_rules() -> None:
-    """Language-specific special rules are listed in the dropped rules."""
+def test_convert_reports_remaining_special_rules() -> None:
+    """Only non-dataized special rules remain in the dropped rules."""
     spec, error = conv.convert_template(
-        "zh_rumengling", "en", {"平": "heavy", "仄": "light"}
+        "zh_xijiangyue", "en", {"平": "heavy", "仄": "light"}
     )
     assert error is None
-    assert spec["dropped_rules"]
-    assert any("identical refrain" in rule for rule in spec["dropped_rules"])
+    assert any("antithetical" in rule for rule in spec["dropped_rules"])
+    assert "ci" in spec["carried_rules"]
+    rules = spec["structural_rules"]
+    assert rules["kind"] == "ci"
+    assert rules["same_rhyme_groups"] == [[0, 1]]
 
 
 def test_convert_multi_kinds_carried_codes() -> None:

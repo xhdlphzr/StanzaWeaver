@@ -59,6 +59,84 @@ _JINTI_QILV: dict[str, Any] = {
     "rhyme_lines": [1, 3, 5, 7],
 }
 
+#: Data-driven special rules for ci forms (carried across language conversion).
+_CI_XIANGJIANHUAN: dict[str, Any] = {
+    "kind": "ci",
+    "attribute": "tone",
+    "level_value": "平",
+    "oblique_value": "仄",
+    "rhyme_groups": [
+        {"lines": [0, 1, 2], "tone": "level"},
+        {"lines": [3, 4], "tone": "oblique"},
+        {"lines": [5, 6], "tone": "level"},
+    ],
+    "same_rhyme_groups": [[0, 2]],
+    "different_rhyme_groups": [[0, 1]],
+    "refrains": [],
+    "forbid_three_level_tail_lines": [2, 6],
+}
+_CI_RUMENGLING: dict[str, Any] = {
+    "kind": "ci",
+    "attribute": "tone",
+    "level_value": "平",
+    "oblique_value": "仄",
+    "rhyme_groups": [{"lines": [0, 1, 3, 4, 5, 6], "tone": "oblique"}],
+    "same_rhyme_groups": [],
+    "different_rhyme_groups": [],
+    "refrains": [[4, 5]],
+    "forbid_three_level_tail_lines": [],
+}
+_CI_LANGTAOSHA: dict[str, Any] = {
+    "kind": "ci",
+    "attribute": "tone",
+    "level_value": "平",
+    "oblique_value": "仄",
+    "rhyme_groups": [{"lines": [0, 1, 2, 4, 5, 6, 7, 9], "tone": "level"}],
+    "same_rhyme_groups": [],
+    "different_rhyme_groups": [],
+    "refrains": [],
+    "forbid_three_level_tail_lines": [],
+}
+_CI_QINGPINGYUE: dict[str, Any] = {
+    "kind": "ci",
+    "attribute": "tone",
+    "level_value": "平",
+    "oblique_value": "仄",
+    "rhyme_groups": [
+        {"lines": [0, 1, 2, 3], "tone": "oblique"},
+        {"lines": [4, 5, 7], "tone": "level"},
+    ],
+    "same_rhyme_groups": [],
+    "different_rhyme_groups": [[0, 1]],
+    "refrains": [],
+    "forbid_three_level_tail_lines": [],
+}
+_CI_XIJIANGYUE: dict[str, Any] = {
+    "kind": "ci",
+    "attribute": "tone",
+    "level_value": "平",
+    "oblique_value": "仄",
+    "rhyme_groups": [
+        {"lines": [1, 2, 5, 6], "tone": "level"},
+        {"lines": [3, 7], "tone": "oblique"},
+    ],
+    "same_rhyme_groups": [[0, 1]],
+    "different_rhyme_groups": [],
+    "refrains": [],
+    "forbid_three_level_tail_lines": [],
+}
+_CI_BUSUANZI: dict[str, Any] = {
+    "kind": "ci",
+    "attribute": "tone",
+    "level_value": "平",
+    "oblique_value": "仄",
+    "rhyme_groups": [{"lines": [1, 3, 5, 7], "tone": "oblique"}],
+    "same_rhyme_groups": [],
+    "different_rhyme_groups": [],
+    "refrains": [],
+    "forbid_three_level_tail_lines": [],
+}
+
 
 #: Xiangjianhuan default punctuation (7 lines: , . . , , . .).
 _XIANGJIANHUAN_MARKS: list[str] = ["，", "。", "。", "，", "，", "。", "。"]
@@ -767,11 +845,7 @@ class XiangjianhuanTemplate(PoetryTemplate):
     name = "Joy of Meeting"
     language = "zh"
     lines = 7
-    special_rules = (
-        "The lower stanza's level rhyme must return to the upper stanza's rhyme group",
-        "The lower stanza's oblique rhyme must differ from the level rhyme group",
-        "Both stanzas' final lines should not end in three level tones",
-    )
+    structural_rules = _CI_XIANGJIANHUAN
     rhyme_scheme = "AAABBAA"
     centered = False
     syllables_per_line: ClassVar[list[int]] = [6, 3, 9, 3, 3, 3, 9]
@@ -908,7 +982,7 @@ class RumenglingTemplate(PoetryTemplate):
     name = "Like a Dream"
     language = "zh"
     lines = 7
-    special_rules = ("Lines 5 and 6 must be an identical refrain (verbatim)",)
+    structural_rules = _CI_RUMENGLING
     rhyme_scheme = "AA-AAAA"
     centered = False
     syllables_per_line: ClassVar[list[int]] = [6, 6, 5, 6, 2, 2, 6]
@@ -992,6 +1066,7 @@ class LangtaoshaTemplate(PoetryTemplate):
     name = "Waves Washing the Sand"
     language = "zh"
     lines = 10
+    structural_rules = _CI_LANGTAOSHA
     rhyme_scheme = "AAA-AAAA-A"
     centered = False
     syllables_per_line: ClassVar[list[int]] = [5, 4, 7, 7, 4, 5, 4, 7, 7, 4]
@@ -1080,9 +1155,7 @@ class QingpingyueTemplate(PoetryTemplate):
     name = "Pure Serene Music"
     language = "zh"
     lines = 8
-    special_rules = (
-        "The stanzas change rhyme; the two rhymes must be in different groups",
-    )
+    structural_rules = _CI_QINGPINGYUE
     rhyme_scheme = "AAAABB-B"
     centered = False
     syllables_per_line: ClassVar[list[int]] = [4, 5, 7, 6, 6, 6, 6, 6]
@@ -1185,8 +1258,8 @@ class XijiangyueTemplate(PoetryTemplate):
     lines = 8
     special_rules = (
         "The first two lines of each stanza should form an antithetical couplet",
-        "The level and oblique rhymes must be in the same rhyme group",
     )
+    structural_rules = _CI_XIJIANGYUE
     rhyme_scheme = "-AAB-AAB"
     centered = False
     syllables_per_line: ClassVar[list[int]] = [6, 6, 7, 6, 6, 6, 7, 6]
@@ -1297,7 +1370,7 @@ class BusuanziTemplate(PoetryTemplate):
     name = "Song of Divination"
     language = "zh"
     lines = 8
-    special_rules = ("All rhymes use oblique tones",)
+    structural_rules = _CI_BUSUANZI
     rhyme_scheme = "-A-A-A-A"
     centered = False
     syllables_per_line: ClassVar[list[int]] = [5, 5, 7, 5, 5, 5, 7, 5]

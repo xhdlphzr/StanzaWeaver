@@ -1268,14 +1268,14 @@ def _build_custom_template_code(
     # misinterpret as a license expression (reuse lint reports it invalid).
     spdx_line = "# SPDX-License-" + "Identifier: MIT"
     # With materialized structural rules, rhyme and structure are checked by
-    # check_jinti_rules together to avoid duplication.
+    # check_structural_rules together to avoid duplication.
     rhyme_import = (
         "from .rhyme import check_rhyme_scheme\n"
         if rhyme_scheme and not structural_rules
         else ""
     )
     structural_import = (
-        "from .structural import check_jinti_rules\n" if structural_rules else ""
+        "from .structural import check_structural_rules\n" if structural_rules else ""
     )
     rule_parts = [
         (
@@ -1301,10 +1301,17 @@ def _build_custom_template_code(
             )
         )
     if structural_rules:
-        rule_parts.append(
-            "Near-style (jinti) structural rules (tone skeleton / three-level "
-            "tail / isolated level / rhyme) are preserved by conversion"
-        )
+        if structural_rules.get("kind") == "ci":
+            rule_parts.append(
+                "Ci-form structural rules (rhyme groups / refrain / rhyme "
+                "change / three-level-tone tail) are preserved by conversion"
+            )
+        else:
+            rule_parts.append(
+                "Near-style (jinti) structural rules (tone skeleton / "
+                "three-level tail / isolated level / rhyme) are preserved by "
+                "conversion"
+            )
     rule_description = "; ".join(rule_parts) + "."
     code_body = (
         f"# Copyright (c) 2026 xhdlphzr\n"
@@ -1341,7 +1348,7 @@ def _build_custom_template_code(
     if structural_rules:
         code_body += (
             f"        errors.extend(\n"
-            f"            check_jinti_rules(\n"
+            f"            check_structural_rules(\n"
             f"                {json.dumps(language, ensure_ascii=False)},\n"
             f"                poem,\n"
             f"                syllables,\n"

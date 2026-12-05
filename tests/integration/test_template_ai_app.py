@@ -487,7 +487,7 @@ def _structural_rules() -> dict[str, Any]:
 
 
 def test_build_code_with_structural_rules() -> None:
-    """Structural-rule source imports check_jinti_rules and skips generic rhyme."""
+    """Structural-rule source imports the generic checker and skips generic rhyme."""
     alternatives = [[[_cell("平"), _cell()], [_cell("仄"), _cell()]]]
     code = app_module._build_custom_template_code(
         name="数据化结构",
@@ -505,8 +505,8 @@ def test_build_code_with_structural_rules() -> None:
         structural_rules=_structural_rules(),
     )
     compile(code, "<custom_struct>", "exec")
-    assert "from .structural import check_jinti_rules" in code
-    assert "check_jinti_rules(" in code
+    assert "from .structural import check_structural_rules" in code
+    assert "check_structural_rules(" in code
     assert '"forbid_sanpingwei": True' in code or "'forbid_sanpingwei': True" in code
     assert "check_rhyme_scheme" not in code
 
@@ -675,6 +675,41 @@ def test_route_create_with_structural_rules(
     assert bad.status_code == 400
 
 
+def test_build_code_with_ci_structural_rules() -> None:
+    """Ci structural rules generate the generic checker call and description."""
+    alternatives = [[[_cell("平"), _cell()], [_cell("仄"), _cell()]]]
+    ci_rules = {
+        "kind": "ci",
+        "attribute": "tone",
+        "level_value": "平",
+        "oblique_value": "仄",
+        "rhyme_groups": [{"lines": [0, 1], "tone": "level"}],
+        "same_rhyme_groups": [],
+        "different_rhyme_groups": [],
+        "refrains": [],
+        "forbid_three_level_tail_lines": [],
+    }
+    code = app_module._build_custom_template_code(
+        name="词牌规则",
+        language="zh",
+        lines=2,
+        syllables_per_line=[2, 2],
+        dimension="tone",
+        constraints=alternatives[0],
+        custom_code="",
+        class_name="CustomCiTemplate",
+        file_key="custom_ci",
+        alternatives=alternatives,
+        rhyme_scheme="AA",
+        rhyme_distinct=False,
+        structural_rules=ci_rules,
+    )
+    compile(code, "<custom_ci>", "exec")
+    assert "from .structural import check_structural_rules" in code
+    assert "check_structural_rules(" in code
+    assert "Ci-form structural rules" in code
+
+
 def test_create_from_draft_keeps_structural_rules(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -695,7 +730,7 @@ def test_create_from_draft_keeps_structural_rules(
     status, payload = app_module._create_custom_template_from_draft(draft)
     assert status == 200
     assert payload["key"]
-    assert captured and "check_jinti_rules" in captured[0]
+    assert captured and "check_structural_rules" in captured[0]
     assert "注意情景交融" in captured[0]
 
 
