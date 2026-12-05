@@ -1497,10 +1497,15 @@
         dot.className = "step-dot " + state;
       }
 
+      function stepTitleText(stepKey) {
+        const name = STEP_NAMES[stepKey] || String(stepKey);
+        return t("steps.step_title_format", { n: stepKey, name: name });
+      }
+
       function ensureStepItem(list, stepKey) {
         let item = document.getElementById("progress-" + stepKey);
         if (!item) {
-          item = createStepItem(stepKey, STEP_NAMES[stepKey] || stepKey);
+          item = createStepItem(stepKey, stepTitleText(stepKey));
           list.appendChild(item);
         }
         return item;
@@ -1532,10 +1537,11 @@
         const item = ensureStepItem(list, d.step);
         const detailTitle = stepDetailTitle(d);
         const title = item.querySelector(".step-title");
+        const numberedTitle = stepTitleText(d.step);
         if (d.rounds !== undefined) {
-          title.textContent = detailTitle + " (" + d.rounds + ")";
-        } else if (detailTitle) {
-          title.textContent = detailTitle;
+          title.textContent = numberedTitle + " (" + d.rounds + ")";
+        } else if (numberedTitle) {
+          title.textContent = numberedTitle;
         }
         const body = item.querySelector(".progress-body");
         body
@@ -1558,6 +1564,80 @@
         }
         body.appendChild(rec);
         if (d.seq !== undefined) renderedSeqs.add(d.seq);
+      }
+
+      function updateRoundCaret(card) {
+        const body = card.querySelector(".step-round-body");
+        const caret = card.querySelector(".step-round-caret");
+        const collapsed = body.classList.contains("collapsed");
+        if (caret) caret.innerHTML = collapsed ? "&#9654;" : "&#9660;";
+      }
+
+      function ensureRefineRound(body, round) {
+        const roundNumber = round.round;
+        let card = body.querySelector(
+          '.step-round[data-round="' + roundNumber + '"]',
+        );
+        const isNew = !card;
+        if (isNew) {
+          card = document.createElement("div");
+          card.className = "step-round";
+          card.dataset.round = String(roundNumber);
+          const header = document.createElement("div");
+          header.className = "step-round-header";
+          header.innerHTML =
+            '<span class="step-round-status"></span>' +
+            '<span class="step-round-title"></span>' +
+            '<span class="step-round-caret">&#9660;</span>';
+          const roundBody = document.createElement("div");
+          roundBody.className = "step-round-body";
+          const pre = document.createElement("pre");
+          roundBody.appendChild(pre);
+          card.appendChild(header);
+          card.appendChild(roundBody);
+          body.appendChild(card);
+          header.addEventListener("click", function () {
+            roundBody.classList.toggle("collapsed");
+            updateRoundCaret(card);
+          });
+          // Only the newest round starts expanded; previous rounds stay
+          // available and can be expanded individually.
+          body.querySelectorAll(".step-round-body").forEach(function (el) {
+            if (el !== roundBody) el.classList.add("collapsed");
+          });
+          body.querySelectorAll(".step-round").forEach(function (el) {
+            if (el !== card) updateRoundCaret(el);
+          });
+        }
+        card.classList.remove("running", "success", "error");
+        const status = ["running", "success", "error"].indexOf(round.status) >= 0
+          ? round.status
+          : "running";
+        card.classList.add(status);
+        const roundTitle = card.querySelector(".step-round-title");
+        roundTitle.textContent = t("steps.refine_round_label", {
+          n: roundNumber,
+        });
+        const pre = card.querySelector(".step-round-body pre");
+        const content = round.content || t("steps.refine_round_waiting");
+        if (pre.textContent !== content) pre.textContent = content;
+        updateRoundCaret(card);
+      }
+
+      function renderRefineRounds(list, rounds) {
+        if (!Array.isArray(rounds) || !rounds.length) return;
+        const item = ensureStepItem(list, 3);
+        const body = item.querySelector(".progress-body");
+        body.querySelectorAll(".step-record").forEach(function (el) {
+          el.remove();
+        });
+        let latest = 0;
+        rounds.forEach(function (round) {
+          latest = Math.max(latest, Number(round.round) || 0);
+          ensureRefineRound(body, round);
+        });
+        const title = item.querySelector(".step-title");
+        title.textContent = stepTitleText(3) + " (" + latest + ")";
       }
 
       function handleProgress(data) {
@@ -1592,6 +1672,7 @@
             }
           });
         }
+        if (data.round_details) renderRefineRounds(list, data.round_details);
 
         if (data.stream_text) {
           const display = document.getElementById("poem-display");
@@ -1640,7 +1721,13 @@
           }
         }
 
-        if (data.current_detail_step && data.current_detail) {
+        if (
+          data.current_detail_step === 3 &&
+          data.round_details &&
+          data.round_details.length
+        ) {
+          // Step 3 has per-round cards; no separate pending editor record.
+        } else if (data.current_detail_step && data.current_detail) {
           const item = document.getElementById(
             "progress-" + data.current_detail_step,
           );
@@ -1808,8 +1895,12 @@
           }
         }
 
+        const progressList = document.getElementById("progress-list");
+        if (data.round_details) {
+          renderRefineRounds(progressList, data.round_details);
+        }
         if (data.step_details) {
-          const list = document.getElementById("progress-list");
+          const list = progressList;
           data.step_details.forEach((d) => {
             renderStepDetail(list, d);
           });

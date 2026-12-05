@@ -152,6 +152,9 @@ steps:
   step2_draft: Draft
   step3_refine: Refine
   step4_check: Review
+  step_title_format: "Step {n}: {name}"
+  refine_round_label: "Round {n}"
+  refine_round_waiting: "Waiting for messages in this round…"
 
 tools:
   search_words: Search words

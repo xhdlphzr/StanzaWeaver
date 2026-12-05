@@ -559,8 +559,45 @@ class WriterAI:
         detail_parts: list[str] = []
         executed_rounds = 0
         round_idx = 0
+        round_number = 0
+        round_start = 0
+        round_error = False
         last_poem_key = tuple(current_poem)
         no_progress_streak = 0
+
+        def round_detail() -> str:
+            """Return the detail messages produced in the current round."""
+            return "\n".join(detail_parts[round_start:])
+
+        def emit_round(
+            status: str,
+            last_tool: str = "",
+            last_result: Any = "",
+        ) -> None:
+            """Emit a snapshot of the current refine round to the progress callback.
+
+            Args:
+                status: Round status ("running", "success" or "error").
+                last_tool: Last executed tool name for the tool-status chip.
+                last_result: Last tool result for the tool-status chip.
+
+            """
+            if on_step is None or round_number <= 0:
+                return
+            on_step(
+                {
+                    "poem": list(current_poem),
+                    "title": current_title,
+                    "punctuation": list(current_punctuation),
+                    "last_tool": last_tool,
+                    "last_result": last_result,
+                    "detail": "\n".join(detail_parts) if detail_parts else "",
+                    "stream_text": "",
+                    "round": round_number,
+                    "round_status": status,
+                    "round_detail": round_detail(),
+                }
+            )
 
         while True:
             round_idx += 1
@@ -588,6 +625,10 @@ class WriterAI:
                 continue
 
             executed_rounds += 1
+            round_number = start_round + executed_rounds
+            round_start = len(detail_parts)
+            round_error = False
+            emit_round("running")
             if on_stream:
                 _fire_stream(
                     on_stream,
@@ -699,26 +740,17 @@ class WriterAI:
                 if result is not None:
                     results_by_id[tool_call["id"]] = result
                     history.append({"tool": name, "arguments": args, "result": result})
+                    if "error" in result or "validation_errors" in result:
+                        round_error = True
 
                     if "poem" in result:
                         detail_parts.append("current poem:\n" + "\n".join(current_poem))
 
                     if on_step:
-                        on_step(
-                            {
-                                "poem": list(current_poem),
-                                "title": current_title,
-                                "punctuation": list(current_punctuation),
-                                "last_tool": name,
-                                "last_result": result,
-                                "detail": "\n".join(detail_parts)
-                                if detail_parts
-                                else "",
-                                "stream_text": "",
-                            }
-                        )
+                        emit_round("running", name, result)
 
             if submit_called:
+                emit_round("error" if round_error else "success")
                 break
 
             if poem_changed:
@@ -727,7 +759,11 @@ class WriterAI:
                     detail_parts.append(
                         f"[round {round_num}] meter validation passed; polishing done"
                     )
+                    emit_round("success")
                     break
+                round_error = True
+
+            emit_round("error" if round_error else "success")
 
             messages.append(LLMClient.assistant_to_message(response))
             messages.extend(

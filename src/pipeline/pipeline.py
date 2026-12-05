@@ -50,6 +50,7 @@ class PipelineState:
     stream_text: str = ""
     current_detail_step: int = 0
     current_detail: str = ""
+    round_details: list[dict[str, Any]] = field(default_factory=list)
     messages: list[Message] = field(default_factory=list)
     title: str = ""
     punctuation: list[str] = field(default_factory=list)
@@ -159,6 +160,32 @@ class PoetryPipeline:
         lines = ([state.title] if state.title else []) + list(state.draft)
         return "\n".join(lines)
 
+    @staticmethod
+    def _update_round_detail(state: PipelineState, info: dict[str, Any]) -> None:
+        """Append or update one refine-round snapshot in the pipeline state.
+
+        Args:
+            state: Pipeline state.
+            info: Writer step-info dict (may contain round fields).
+
+        """
+        try:
+            round_number = int(info.get("round", 0) or 0)
+        except TypeError, ValueError:
+            round_number = 0
+        if round_number <= 0:
+            return
+        status = str(info.get("round_status", "running"))
+        content = str(info.get("round_detail", ""))
+        for entry in state.round_details:
+            if entry["round"] == round_number:
+                entry["status"] = status
+                entry["content"] = content
+                return
+        state.round_details.append(
+            {"round": round_number, "status": status, "content": content}
+        )
+
     def _report(self, state: PipelineState) -> None:
         """Push a progress event to the frontend.
 
@@ -185,6 +212,7 @@ class PoetryPipeline:
                     "stream_text": state.stream_text,
                     "current_detail_step": state.current_detail_step,
                     "current_detail": state.current_detail,
+                    "round_details": state.round_details,
                 }
             )
 
@@ -367,7 +395,10 @@ class PoetryPipeline:
                     step_info.get("last_result", "")
                 )
                 state.current_detail_step = 3
-                state.current_detail = str(step_info.get("detail", ""))
+                self._update_round_detail(state, step_info)
+                state.current_detail = str(
+                    step_info.get("round_detail", step_info.get("detail", ""))
+                )
                 state.stream_text = str(step_info.get("stream_text", state.stream_text))
                 self._report(state)
 
@@ -391,7 +422,7 @@ class PoetryPipeline:
                     state.last_tool_result = text
                     self._report(state)
 
-            poem, history, detail, tool_rounds, title, punctuation = (
+            poem, history, _detail, tool_rounds, title, punctuation = (
                 self._get_writer().refine(
                     description=state.description,
                     poem=state.draft,
@@ -412,13 +443,6 @@ class PoetryPipeline:
             state.punctuation = punctuation
             state.refine_history = history
             state.refine_rounds += tool_rounds
-            self._append_detail(
-                state,
-                step=3,
-                title_key="steps.step3_refine",
-                content=detail,
-                rounds=state.refine_rounds,
-            )
             state.current_detail = ""
 
             if tool_rounds < 1:
