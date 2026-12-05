@@ -1590,7 +1590,7 @@
             '<span class="step-round-title"></span>' +
             '<span class="step-round-caret">&#9660;</span>';
           const roundBody = document.createElement("div");
-          roundBody.className = "step-round-body";
+          roundBody.className = "step-round-body collapsed";
           const pre = document.createElement("pre");
           roundBody.appendChild(pre);
           card.appendChild(header);
@@ -1607,6 +1607,10 @@
           });
           body.querySelectorAll(".step-round").forEach(function (el) {
             if (el !== card) updateRoundCaret(el);
+          });
+          requestAnimationFrame(function () {
+            roundBody.classList.remove("collapsed");
+            updateRoundCaret(card);
           });
         }
         card.classList.remove("running", "success", "error");
