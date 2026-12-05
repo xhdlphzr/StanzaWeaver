@@ -574,6 +574,8 @@
       let currentStep = "";
       let TEMPLATES = [];
       var manageDragKey = null;
+      var manageAutoScrollFrame = null;
+      var manageScrollSpeed = 0;
       var STEP_NAMES = {
         1: "生成描述",
         2: "生成初稿",
@@ -691,14 +693,19 @@
         });
         manageList.addEventListener("dragend", function () {
           manageDragKey = null;
+          stopManageAutoScroll();
           manageList
             .querySelectorAll(".template-manage-item.dragging")
             .forEach(function (el) {
               el.classList.remove("dragging");
             });
         });
+        document.addEventListener("dragover", function (e) {
+          if (manageDragKey) updateManageAutoScroll(e);
+        });
         manageList.addEventListener("dragover", function (e) {
           e.preventDefault();
+          updateManageAutoScroll(e);
           var dragging = manageList.querySelector(
             ".template-manage-item.dragging",
           );
@@ -716,8 +723,15 @@
         });
         manageList.addEventListener("drop", function (e) {
           e.preventDefault();
+          stopManageAutoScroll();
           if (manageDragKey) persistTemplateOrder();
         });
+        document
+          .getElementById("template-manage-modal")
+          .addEventListener("dragleave", function (e) {
+            var modal = document.getElementById("template-manage-modal");
+            if (!modal.contains(e.relatedTarget)) stopManageAutoScroll();
+          });
         document
           .getElementById("btn-create-template")
           .addEventListener("click", createTemplate);
@@ -971,6 +985,7 @@
       }
 
       function closeTemplateManage() {
+        stopManageAutoScroll();
         document.getElementById("template-manage-modal").classList.add("hidden");
       }
 
@@ -1072,6 +1087,55 @@
               });
           },
         });
+      }
+
+      function stopManageAutoScroll() {
+        manageScrollSpeed = 0;
+        if (manageAutoScrollFrame !== null) {
+          cancelAnimationFrame(manageAutoScrollFrame);
+          manageAutoScrollFrame = null;
+        }
+      }
+
+      function manageAutoScrollTick() {
+        var list = document.getElementById("template-manage-list");
+        if (!list || !manageDragKey || !manageScrollSpeed) {
+          stopManageAutoScroll();
+          return;
+        }
+        var before = list.scrollTop;
+        list.scrollTop = before + manageScrollSpeed;
+        if (list.scrollTop === before) {
+          manageAutoScrollFrame = null;
+          return;
+        }
+        manageAutoScrollFrame = requestAnimationFrame(manageAutoScrollTick);
+      }
+
+      function updateManageAutoScroll(e) {
+        var list = document.getElementById("template-manage-list");
+        if (!list || !manageDragKey) {
+          stopManageAutoScroll();
+          return;
+        }
+        var rect = list.getBoundingClientRect();
+        var edge = Math.min(56, Math.max(24, rect.height * 0.15));
+        var speed = 0;
+        function edgeSpeed(distance) {
+          var ratio = Math.min(1, distance / edge);
+          return Math.ceil(4 + ratio * 14);
+        }
+        if (e.clientY < rect.top + edge) {
+          speed = -edgeSpeed(rect.top + edge - e.clientY);
+        } else if (e.clientY > rect.bottom - edge) {
+          speed = edgeSpeed(e.clientY - (rect.bottom - edge));
+        }
+        manageScrollSpeed = speed;
+        if (speed && manageAutoScrollFrame === null) {
+          manageAutoScrollFrame = requestAnimationFrame(manageAutoScrollTick);
+        } else if (!speed) {
+          stopManageAutoScroll();
+        }
       }
 
       function persistTemplateOrder() {
