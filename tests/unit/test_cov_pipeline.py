@@ -255,6 +255,22 @@ def test_run_full_with_fakes() -> None:
     assert checker.calls[0]["user_feedback"] == ""
 
 
+def test_step_details_use_i18n_title_keys() -> None:
+    """Step details carry i18n keys and a structured checker verdict, not English UI text."""
+    writer = _FakeWriter([(["窗前明月光", "疑是地上霜"], [], "炼句详情", 1)])
+    checker = _FakeChecker([{"pass": True, "suggestions": "很好"}])
+    pipeline = _make_pipeline(writer, checker)
+    state = pipeline.run("静夜思", "zh_wujue")
+    details = {d["step"]: d for d in state.step_details}
+    assert details[1]["title_key"] == "steps.step1_description"
+    assert details[2]["title_key"] == "steps.step2_draft"
+    assert details[3]["title_key"] == "steps.step3_refine"
+    assert details[4]["title_key"] == "steps.step4_check"
+    assert all("title" not in d for d in state.step_details)
+    assert details[4]["checker_pass"] is True
+    assert details[4]["content"] == "很好"
+
+
 def test_continue_with_feedback_passes_user_message_to_checker() -> None:
     """Verify continue feedback passes user feedback and prompt to checker."""
     writer = _FakeWriter([(["床前明月光", "疑是地上霜"], [], "炼句详情", 1)])

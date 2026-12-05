@@ -1394,14 +1394,34 @@
 
       const renderedSeqs = new Set();
 
+      function stepDetailTitle(d) {
+        if (d.title_key) {
+          const localized = t(d.title_key);
+          if (localized !== d.title_key) return localized;
+        }
+        return d.title || STEP_NAMES[d.step] || "";
+      }
+
+      function stepDetailContent(d) {
+        const content = d.content || "";
+        if (typeof d.checker_pass === "boolean") {
+          const label = d.checker_pass
+            ? t("checker.pass")
+            : t("checker.fail");
+          return content ? label + "\n" + content : label;
+        }
+        return content;
+      }
+
       function renderStepDetail(list, d) {
         if (d.seq !== undefined && renderedSeqs.has(d.seq)) return;
         const item = ensureStepItem(list, d.step);
+        const detailTitle = stepDetailTitle(d);
         const title = item.querySelector(".step-title");
         if (d.rounds !== undefined) {
-          title.textContent = (d.title || "") + " (" + d.rounds + ")";
-        } else if (d.title) {
-          title.textContent = d.title;
+          title.textContent = detailTitle + " (" + d.rounds + ")";
+        } else if (detailTitle) {
+          title.textContent = detailTitle;
         }
         const body = item.querySelector(".progress-body");
         body
@@ -1411,14 +1431,15 @@
           body.querySelectorAll(".step-record:not(.pending)").length + 1;
         const rec = document.createElement("div");
         rec.className = "step-record";
-        if (d.content) {
+        const content = stepDetailContent(d);
+        if (content) {
           const label = document.createElement("div");
           label.className = "step-record-label";
           label.textContent =
-            (d.title || "") + (count > 1 ? t("round", { count: count }) : "");
+            detailTitle + (count > 1 ? t("round", { count: count }) : "");
           rec.appendChild(label);
           const pre = document.createElement("pre");
-          pre.textContent = d.content;
+          pre.textContent = content;
           rec.appendChild(pre);
         }
         body.appendChild(rec);
