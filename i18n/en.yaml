@@ -112,6 +112,7 @@ template_modal:
   convert_carried_rhyme: rhyme scheme
   convert_carried_custom_code: custom validation code
   convert_carried_jinti: regulated-verse structural rules (tone skeleton/three-level ending/solitary level/rhyme)
+  convert_carried_ci: "Ci-form special rules (data-driven)"
   convert_carried_rule_note: template rule description (writing-AI prompt)
   convert_done: Template conversion applied
   constraints_title: Syllable constraints per line

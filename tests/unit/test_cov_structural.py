@@ -61,6 +61,224 @@ def _poem(*tone_lines: str) -> tuple[list[str], list[list[Syllable]]]:
 
 
 # --------------------------------------------------------------------------- #
+# Ci-form rules (rhyme groups / relations / refrains / tails)
+# --------------------------------------------------------------------------- #
+def _ci_rules(**overrides: Any) -> dict[str, Any]:
+    """Build normalized ci rules for checker tests."""
+    rules: dict[str, Any] = {
+        "kind": "ci",
+        "attribute": "tone",
+        "level_value": "平",
+        "oblique_value": "仄",
+        "rhyme_groups": [
+            {"lines": [0, 1], "tone": "level"},
+            {"lines": [2, 3], "tone": "oblique"},
+        ],
+        "same_rhyme_groups": [],
+        "different_rhyme_groups": [],
+        "refrains": [],
+        "forbid_three_level_tail_lines": [],
+    }
+    rules.update(overrides)
+    return rules
+
+
+def test_normalize_ci_structural_rules() -> None:
+    """Ci rules normalize all optional relation lists."""
+    rules, error = st.normalize_structural_rules(
+        {
+            "kind": "ci",
+            "attribute": "tone",
+            "level_value": "平",
+            "oblique_value": "仄",
+            "rhyme_groups": [{"lines": [0, 1], "tone": "level"}],
+            "same_rhyme_groups": [[0, 0]],
+            "different_rhyme_groups": [],
+            "refrains": [],
+            "forbid_three_level_tail_lines": [0],
+        }
+    )
+    assert error is None
+    assert rules is not None
+    assert rules["rhyme_groups"] == [{"lines": [0, 1], "tone": "level"}]
+    assert rules["same_rhyme_groups"] == [[0, 0]]
+    assert rules["forbid_three_level_tail_lines"] == [0]
+
+
+def test_normalize_ci_structural_rules_errors() -> None:
+    """Invalid ci rule shapes report errors."""
+    base: dict[str, Any] = {
+        "kind": "ci",
+        "attribute": "tone",
+        "level_value": "平",
+        "oblique_value": "仄",
+    }
+    assert (
+        st.normalize_structural_rules(base)[1]
+        == "Ci structural rules are missing rhyme_groups"
+    )
+    assert (
+        st.normalize_structural_rules({**base, "rhyme_groups": ["bad"]})[1]
+        == "Each ci rhyme group must be an object"
+    )
+    assert (
+        st.normalize_structural_rules({**base, "rhyme_groups": [{"lines": []}]})[1]
+        == "Each ci rhyme group needs a non-empty lines list"
+    )
+    assert (
+        st.normalize_structural_rules(
+            {**base, "rhyme_groups": [{"lines": [0], "tone": "bad"}]}
+        )[1]
+        == "Ci rhyme group tone must be level/oblique or empty"
+    )
+    assert (
+        st.normalize_structural_rules(
+            {**base, "rhyme_groups": [{"lines": [0]}], "same_rhyme_groups": "bad"}
+        )[1]
+        == "Expected a list of index pairs"
+    )
+    assert (
+        st.normalize_structural_rules(
+            {**base, "rhyme_groups": [{"lines": [0]}], "same_rhyme_groups": [[0]]}
+        )[1]
+        == "Each entry must be a pair of non-negative integers"
+    )
+    assert (
+        st.normalize_structural_rules(
+            {**base, "rhyme_groups": [{"lines": [0]}], "same_rhyme_groups": [[0, 1]]}
+        )[1]
+        == "Rhyme-group index out of range"
+    )
+    assert (
+        st.normalize_structural_rules(
+            {**base, "rhyme_groups": [{"lines": [0]}], "different_rhyme_groups": "bad"}
+        )[1]
+        == "Expected a list of index pairs"
+    )
+    assert (
+        st.normalize_structural_rules(
+            {**base, "rhyme_groups": [{"lines": [0]}], "refrains": [[0]]}
+        )[1]
+        == "Each entry must be a pair of non-negative integers"
+    )
+    assert (
+        st.normalize_structural_rules(
+            {
+                **base,
+                "rhyme_groups": [{"lines": [0]}],
+                "forbid_three_level_tail_lines": "bad",
+            }
+        )[1]
+        == "forbid_three_level_tail_lines must be an integer list"
+    )
+
+
+def test_check_ci_rules_valid_and_dispatch() -> None:
+    """Ci groups, tones, same/different relations and refrains pass when valid."""
+    syls = [
+        _line_last("平", "a"),
+        _line_last("平", "a"),
+        _line_last("仄", "o"),
+        _line_last("仄", "o"),
+    ]
+    assert st.check_ci_rules("zh", [], syls, _ci_rules()) == []
+    assert st.check_structural_rules("zh", [], syls, _ci_rules()) == []
+    assert st.check_structural_rules("zh", [], syls, {"kind": "x"}) == []
+    assert st.check_structural_rules(
+        "zh", ["a", "b", "c", "d"], syls, WUJUE_RULES
+    ) == st.check_jinti_rules("zh", ["a", "b", "c", "d"], syls, WUJUE_RULES)
+
+
+def test_check_ci_rules_rhyme_and_tone_errors() -> None:
+    """Internal rhyme groups and rhyme-foot tones are validated."""
+    syls = [
+        _line_last("平", "a"),
+        _line_last("平", "o"),
+        _line_last("仄", "o"),
+        _line_last("仄", "o"),
+    ]
+    errs = st.check_ci_rules("zh", ["", "", "", ""], syls, _ci_rules())
+    assert any("does not rhyme" in e for e in errs)
+
+    tone_bad = [
+        _line_last("仄", "a"),
+        _line_last("平", "a"),
+        _line_last("仄", "o"),
+        _line_last("仄", "o"),
+    ]
+    errs = st.check_ci_rules("zh", ["", "", "", ""], tone_bad, _ci_rules())
+    assert any("rhyme should be '平'" in e for e in errs)
+
+
+def test_check_ci_rules_same_and_different_groups() -> None:
+    """Same-group and different-group relations are checked."""
+    same = _ci_rules(same_rhyme_groups=[[0, 1]])
+    syls = [
+        _line_last("平", "a"),
+        _line_last("平", "a"),
+        _line_last("仄", "o"),
+        _line_last("仄", "o"),
+    ]
+    errs = st.check_ci_rules("zh", [], syls, same)
+    assert any("must be in the same rhyme group" in e for e in errs)
+    same["same_rhyme_groups"] = [[0, 0]]
+    assert st.check_ci_rules("zh", [], syls, same) == []
+
+    different = _ci_rules(different_rhyme_groups=[[0, 1]])
+    both_a = [
+        _line_last("平", "a"),
+        _line_last("平", "a"),
+        _line_last("仄", "a"),
+        _line_last("仄", "a"),
+    ]
+    errs = st.check_ci_rules("zh", [], both_a, different)
+    assert any("must be in different rhyme groups" in e for e in errs)
+    assert st.check_ci_rules("zh", [], syls, different) == []
+
+
+def test_check_ci_rules_refrains_and_tails() -> None:
+    """Refrain equality and three-level-tone tails are checked."""
+    rules = _ci_rules(refrains=[[0, 1]], forbid_three_level_tail_lines=[0, 1, 9])
+    poem = ["同句", "异句", "", ""]
+    syls = [
+        _line("仄平平平"),
+        _line_last("平", "a"),
+        _line_last("仄", "o"),
+        _line_last("仄", "o"),
+    ]
+    errs = st.check_ci_rules("zh", poem, syls, rules)
+    assert any("identical refrains" in e for e in errs)
+    assert any("three level-tone tail" in e for e in errs)
+
+    poem2 = ["同句", "同句", "", ""]
+    syls2 = [
+        _line_last("平", "a"),
+        _line_last("平", "a"),
+        _line_last("仄", "o"),
+        _line_last("仄", "o"),
+    ]
+    assert st.check_ci_rules("zh", poem2, syls2, rules) == []
+
+    short = _ci_rules(forbid_three_level_tail_lines=[0])
+    assert st.check_ci_rules("zh", [], [_line("平")], short) == []
+
+    no_level = _ci_rules(forbid_three_level_tail_lines=[0])
+    no_level["level_value"] = ""
+    assert st.check_ci_rules("zh", [], [_line("仄仄仄")], no_level) == []
+
+
+def test_check_ci_rules_empty_lines_and_out_of_range() -> None:
+    """Empty lines and out-of-range refrain indices are skipped."""
+    rules = _ci_rules(refrains=[[0, 9]])
+    rules["rhyme_groups"] = [
+        {"lines": [0, 2], "tone": "level"},
+        {"lines": [1, 3], "tone": "oblique"},
+    ]
+    syls: list[list[Syllable]] = [[], _line_last("仄", "o"), [], _line_last("仄", "o")]
+    assert st.check_ci_rules("zh", [], syls, rules) == []
+
+
+# --------------------------------------------------------------------------- #
 # Rule data validation
 # --------------------------------------------------------------------------- #
 def test_normalize_structural_rules_none() -> None:
