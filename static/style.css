@@ -973,6 +973,72 @@ html[lang="en"] .slogan {
   box-shadow: 0 0 0 3px rgba(139, 115, 85, 0.08);
 }
 
+/* ---- 密码输入框：始终可见的显示/隐藏按钮 ---- */
+
+.password-field {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.password-field input {
+  padding-right: 42px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #8b7355;
+  cursor: pointer;
+  z-index: 1;
+  transition: background 0.2s, color 0.2s;
+}
+
+.password-toggle:hover {
+  background: rgba(139, 115, 85, 0.12);
+  color: #5a3e2b;
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid rgba(139, 115, 85, 0.5);
+  outline-offset: 1px;
+}
+
+.password-toggle svg {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+
+.password-toggle .icon-eye-off {
+  display: none;
+}
+
+.password-toggle.is-visible .icon-eye {
+  display: none;
+}
+
+.password-toggle.is-visible .icon-eye-off {
+  display: block;
+}
+
+/* Hide the browser's native password reveal button so only ours is shown. */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}
+
 .modal-actions {
   display: flex;
   gap: 12px;

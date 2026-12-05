@@ -71,6 +71,8 @@ config_modal:
   editor: 模板AI
   save: 保存
   cancel: 取消
+  show_key: "显示密码"
+  hide_key: "隐藏密码"
 
 history_modal:
   title: 历史记录
