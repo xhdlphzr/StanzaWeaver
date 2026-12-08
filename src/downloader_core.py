@@ -461,7 +461,7 @@ def _read_exact(handle: BinaryIO, size: int) -> bytes:
 
 
 def _extract_split_zip(archive_path: Path, target_dir: Path) -> None:
-    """Extract an Info-ZIP split archive by walking local file headers.
+    r"""Extract an Info-ZIP split archive by walking local file headers.
 
     Concatenated Info-ZIP volumes start with a ``PK\\x07\\x08`` spanning
     marker and their central directory declares multiple disks, which
