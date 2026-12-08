@@ -157,6 +157,18 @@ Why it works: constraints are symbolic, so each candidate line is validated dete
 
 ---
 
+## Desktop Downloads and Update Checks
+
+Each GitHub Release publishes a standalone, single-file GUI downloader for Windows, macOS, and Linux:
+
+- `StanzaWeaver-Downloader-Windows.exe`
+- `StanzaWeaver-Downloader-macOS`
+- `StanzaWeaver-Downloader-Linux`
+
+Run the downloader for the release you want. It reads the version embedded at build time from `pyproject.toml`, resolves the matching release, downloads **every** application archive volume (`StanzaWeaver-<OS>.z01`, `.z02`, … and the final `.zip`; the number of volumes is not fixed), verifies each GitHub asset digest, and extracts the application to a folder you choose. On macOS/Linux the single-file downloader may need `chmod +x` after downloading.
+
+The packaged desktop application itself only checks for newer releases and links to the matching downloader/release page. It does not silently replace or install the running application. Update checks are disabled in source runs, Docker, and when `STANZAWEAVER_UPDATE_DISABLED=1` is set.
+
 ## Demo
 
 The following image shows the generation interface and refinement process:

@@ -97,6 +97,14 @@
             &#128220;
           </button>
           <button
+            id="btn-update"
+            class="btn-icon update-icon hidden"
+            data-i18n-title="header.update_title"
+            title="检查更新"
+          >
+            &#8679;
+          </button>
+          <button
             id="btn-config"
             class="btn-icon"
             data-i18n-title="header.config_title"
@@ -299,6 +307,43 @@
             data-i18n="config_modal.cancel"
           >
             取消
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="update-modal" class="modal hidden">
+      <div class="modal-content">
+        <h2 data-i18n="update.title">检查更新</h2>
+        <div id="update-current" class="update-current"></div>
+        <div id="update-status" class="update-status"></div>
+        <div id="update-notes" class="update-notes hidden">
+          <div class="update-notes-title" data-i18n="update.notes">
+            更新内容
+          </div>
+          <pre id="update-notes-body"></pre>
+        </div>
+        <div class="modal-actions">
+          <button
+            id="btn-update-open"
+            class="btn-primary hidden"
+            data-i18n="update.download"
+          >
+            下载新版本
+          </button>
+          <button
+            id="btn-update-check"
+            class="btn-secondary"
+            data-i18n="update.check"
+          >
+            检查更新
+          </button>
+          <button
+            id="btn-close-update"
+            class="btn-secondary"
+            data-i18n="update.close"
+          >
+            关闭
           </button>
         </div>
       </div>
@@ -624,6 +669,7 @@
             STEP_NAMES[4] = t("steps.step4_check");
             applyI18N();
             loadTemplates();
+            initUpdateUI();
           });
 
         document
@@ -659,6 +705,28 @@
         document
           .getElementById("btn-save-config")
           .addEventListener("click", saveConfig);
+        document
+          .getElementById("btn-update")
+          .addEventListener("click", function () {
+            openUpdateModal();
+            checkUpdates(false);
+          });
+        document
+          .getElementById("btn-update-check")
+          .addEventListener("click", function () {
+            checkUpdates(false);
+          });
+        document
+          .getElementById("btn-update-open")
+          .addEventListener("click", openUpdateDownload);
+        document
+          .getElementById("btn-close-update")
+          .addEventListener("click", closeUpdateModal);
+        document
+          .getElementById("update-modal")
+          .addEventListener("click", function (e) {
+            if (e.target === this) closeUpdateModal();
+          });
         initPasswordToggles();
         document
           .getElementById("btn-custom-template")
@@ -2051,6 +2119,108 @@
         showToast(data.message || t("toast.error_default"), "error");
         isGenerating = false;
         applyButtonStates();
+      }
+
+      var APP_VERSION = "";
+      var UPDATE_INFO = null;
+
+      function setUpdateStatus(message, isError) {
+        var el = document.getElementById("update-status");
+        el.textContent = message;
+        el.classList.toggle("error", !!isError);
+      }
+
+      function renderUpdateInfo(data) {
+        UPDATE_INFO = data;
+        APP_VERSION = data.current_version || APP_VERSION;
+        document.getElementById("update-current").textContent = t(
+          "update.current",
+          { version: data.current_version || APP_VERSION },
+        );
+        if (!data.available) {
+          setUpdateStatus(t("update.up_to_date"), false);
+          document.getElementById("btn-update-open").classList.add("hidden");
+          document.getElementById("update-notes").classList.add("hidden");
+          document.getElementById("btn-update").classList.remove("has-update");
+          return;
+        }
+        setUpdateStatus(
+          t("update.available", { version: data.latest_version }),
+          false,
+        );
+        document.getElementById("btn-update").classList.add("has-update");
+        var notes = document.getElementById("update-notes");
+        var body = document.getElementById("update-notes-body");
+        if (data.notes) {
+          body.textContent = data.notes;
+          notes.classList.remove("hidden");
+        } else {
+          notes.classList.add("hidden");
+        }
+        var open = document.getElementById("btn-update-open");
+        open.classList.remove("hidden");
+        open.textContent = data.downloader_url
+          ? t("update.download")
+          : t("update.release_page");
+      }
+
+      function openUpdateModal() {
+        document.getElementById("update-modal").classList.remove("hidden");
+        document.getElementById("update-current").textContent = t(
+          "update.current",
+          { version: APP_VERSION || "..." },
+        );
+        if (UPDATE_INFO) renderUpdateInfo(UPDATE_INFO);
+      }
+
+      function closeUpdateModal() {
+        document.getElementById("update-modal").classList.add("hidden");
+      }
+
+      function openUpdateDownload() {
+        if (!UPDATE_INFO) return;
+        var url = UPDATE_INFO.downloader_url || UPDATE_INFO.release_url;
+        if (url) window.open(url, "_blank");
+      }
+
+      function checkUpdates(silent) {
+        if (!silent) setUpdateStatus(t("update.checking"), false);
+        fetch("/api/update/check", { headers: csrfHeaders() })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            if (!data || data.status === "disabled") {
+              if (!silent) setUpdateStatus(t("update.disabled"), true);
+              return;
+            }
+            if (data.status === "error") {
+              if (!silent) {
+                setUpdateStatus(data.message || t("update.error"), true);
+              }
+              return;
+            }
+            renderUpdateInfo(data);
+          })
+          .catch(function () {
+            if (!silent) setUpdateStatus(t("update.error"), true);
+          });
+      }
+
+      function initUpdateUI() {
+        fetch("/api/version", { headers: csrfHeaders() })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (info) {
+            APP_VERSION = info.version || "";
+            if (!info.update_supported) return;
+            document.getElementById("btn-update").classList.remove("hidden");
+            checkUpdates(true);
+          })
+          .catch(function () {
+            // Version lookup is optional; the app still works without it.
+          });
       }
 
       function openConfig() {

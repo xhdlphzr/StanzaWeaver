@@ -157,6 +157,18 @@ flowchart TD
 
 ---
 
+## 桌面下载与更新检查
+
+每个 GitHub Release 都会附带对应平台的**独立单文件 GUI 下载器**：
+
+- `StanzaWeaver-Downloader-Windows.exe`
+- `StanzaWeaver-Downloader-macOS`
+- `StanzaWeaver-Downloader-Linux`
+
+下载器版本在构建时从 `pyproject.toml` 读取并嵌入。运行后它会解析对应 Release，下载该平台**全部**应用分卷（`StanzaWeaver-<OS>.z01`、`.z02`……以及最后的 `.zip`，卷数不固定），校验 GitHub asset digest 后解压到用户选择的目录。macOS/Linux 下载后可能需要 `chmod +x`。
+
+打包后的桌面应用只负责检查新版本并打开对应下载器/发布页，不会静默替换正在运行的应用；源码运行、Docker 或设置 `STANZAWEAVER_UPDATE_DISABLED=1` 时不检查更新。
+
 ## 功能演示
 
 下图展示 StanzaWeaver 的生成界面与炼句过程：

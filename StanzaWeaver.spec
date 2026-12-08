@@ -3,7 +3,10 @@
 
 # -*- mode: python ; coding: utf-8 -*-
 
+import json
 import sys
+import tomllib
+from pathlib import Path
 
 if sys.platform == 'win32':
     icon_file = 'assets/Franx.ico'
@@ -12,11 +15,21 @@ elif sys.platform == 'darwin':
 else:
     icon_file = None
 
+_root = Path(SPECPATH)
+with (_root / 'pyproject.toml').open('rb') as _handle:
+    _version = tomllib.load(_handle)['project']['version']
+_version_file = _root / 'build' / 'version.json'
+_version_file.parent.mkdir(parents=True, exist_ok=True)
+_version_file.write_text(
+    json.dumps({'version': _version}, ensure_ascii=False) + '\n',
+    encoding='utf-8',
+)
+
 a = Analysis(
     ['app.py'],
     pathex=[],
     binaries=[],
-    datas=[('templates', 'templates'), ('static', 'static'), ('i18n', 'i18n'), ('src/knowledge/schema.sql', 'src/knowledge')],
+    datas=[('templates', 'templates'), ('static', 'static'), ('i18n', 'i18n'), ('src/knowledge/schema.sql', 'src/knowledge'), (str(_version_file), '.')],
     hiddenimports=['engineio.async_drivers.threading', 'gevent'],
     hookspath=[],
     hooksconfig={},

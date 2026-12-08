@@ -63,6 +63,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
+      - name: Install zip and Tk (Linux)
+        run: sudo apt-get update && sudo apt-get install -y zip tk libtk8.6
+
       - name: uv lock check
         run: uv lock --check
 
@@ -83,6 +86,9 @@ jobs:
 
       - name: ruff format --check
         run: uv run ruff format --check ./
+
+      - name: Build downloader smoke test
+        run: uv run python scripts/build_downloader.py
 
   # ------------------------------------------------------------------
   # CD: triggered on Release; after tests pass, package across platforms and
@@ -118,17 +124,69 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get install -y zip
 
+      - name: Install Tk runtime (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tk libtk8.6
+
       # ---------- Windows / macOS / Linux: PyInstaller build (onedir) ----------
-      - name: Build with PyInstaller
+      - name: "Check release version matches pyproject.toml"
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          uv run python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          with Path("pyproject.toml").open("rb") as handle:
+              version = tomllib.load(handle)["project"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          if tag != version:
+              raise SystemExit(f"tag {tag} does not match pyproject version {version}")
+          PY
+
+      - name: Build application with PyInstaller
         run: uv run pyinstaller StanzaWeaver.spec --clean
+
+      - name: Build single-file downloader
+        run: uv run python scripts/build_downloader.py
+
+      - name: Rename downloader asset
+        shell: bash
+        run: |
+          case "${RUNNER_OS}" in
+            Windows)
+              src="dist/StanzaWeaver-Downloader.exe"
+              dst="dist/StanzaWeaver-Downloader-Windows.exe"
+              ;;
+            macOS)
+              src="dist/StanzaWeaver-Downloader"
+              dst="dist/StanzaWeaver-Downloader-macOS"
+              ;;
+            Linux)
+              src="dist/StanzaWeaver-Downloader"
+              dst="dist/StanzaWeaver-Downloader-Linux"
+              ;;
+            *)
+              echo "Unsupported runner: ${RUNNER_OS}" >&2
+              exit 1
+              ;;
+          esac
+          mv "$src" "$dst"
 
       # ---------- Split compression (uniform zip -s 1g) ----------
       - name: Compress into 1GB volumes
         run: cd dist && zip -s 1g -r StanzaWeaver-${{ runner.os }}.zip StanzaWeaver/
 
       # ---------- Upload to Release assets ----------
-      - name: Upload to Release
+      - name: Upload application to Release
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.event.release.tag_name }}" dist/StanzaWeaver-${{ runner.os }}.z* --repo "${{ github.repository }}" --clobber
+
+      - name: Upload downloader to Release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/StanzaWeaver-Downloader-* --repo "${{ github.repository }}" --clobber
