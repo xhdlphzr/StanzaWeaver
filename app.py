@@ -41,6 +41,8 @@ from src.templates.fr import register_french_templates
 from src.templates.it import register_italian_templates
 from src.templates.la import register_latin_templates
 from src.templates.zh import register_chinese_templates
+from src.update import UpdateError, check_for_update
+from src.version import get_version
 
 logger = get_logger(__name__)
 
@@ -460,6 +462,60 @@ def api_import_status() -> Any:
 
     """
     return jsonify({"importing": _vocab_importing})
+
+
+def _update_supported() -> bool:
+    """Return whether in-app update checks are available.
+
+    Returns:
+        True only for packaged desktop builds without the disable flag.
+
+    """
+    return bool(getattr(sys, "frozen", False)) and not os.environ.get(
+        "STANZAWEAVER_UPDATE_DISABLED"
+    )
+
+
+@app.route("/api/version")
+def api_version() -> Any:
+    """Return the running application version and update capability.
+
+    Returns:
+        JSON Response with version, frozen and update_supported fields.
+
+    """
+    return jsonify(
+        {
+            "status": "ok",
+            "version": get_version(),
+            "frozen": bool(getattr(sys, "frozen", False)),
+            "update_supported": _update_supported(),
+        }
+    )
+
+
+@app.route("/api/update/check")
+def api_update_check() -> Any:
+    """Check GitHub Releases for a newer downloadable version.
+
+    Returns:
+        JSON Response with update availability and downloader link.
+
+    """
+    if not _update_supported():
+        return jsonify(
+            {
+                "status": "disabled",
+                "current_version": get_version(),
+                "available": False,
+                "message": "Update checks are only available in packaged builds",
+            }
+        )
+    try:
+        return jsonify(check_for_update(get_version()))
+    except UpdateError as e:
+        logger.warning("[StanzaWeaver] Update check failed: %s", e)
+        return jsonify({"status": "error", "message": str(e)}), 502
 
 
 @app.route("/api/llm-status")

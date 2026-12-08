@@ -10,6 +10,7 @@ header:
   slogan: Weaving Stanzas with Wisdom
   ping_title: Check connection
   config_title: LLM Configuration
+  update_title: Check for updates
 
 topic:
   label: Topic
@@ -44,6 +45,20 @@ sequence:
   uniform_label: Meter for all
   per_label: Meter per poem
   poem_ordinal: "Poem {n}"
+
+update:
+  title: Check for Updates
+  current: "Current version: {version}"
+  available: "New version available: {version}"
+  up_to_date: You are up to date
+  checking: Checking for updates...
+  disabled: Update checks are only available in packaged desktop builds
+  error: Update check failed; please try again later
+  download: Download new version
+  release_page: Open release page
+  notes: Release notes
+  check: Check for updates
+  close: Close
 
 progress:
   title: Generation Progress

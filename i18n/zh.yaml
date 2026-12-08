@@ -10,6 +10,7 @@ header:
   slogan: 以智识，巧织诗
   ping_title: 检查连接
   config_title: LLM配置
+  update_title: 检查更新
 
 topic:
   label: 主题
@@ -44,6 +45,20 @@ sequence:
   uniform_label: 统一格律
   per_label: 逐首格律
   poem_ordinal: "第{n}首"
+
+update:
+  title: 检查更新
+  current: "当前版本：{version}"
+  available: "发现新版本：{version}"
+  up_to_date: 已是最新版本
+  checking: 正在检查更新...
+  disabled: 仅打包桌面版支持更新检查
+  error: 检查更新失败，请稍后重试
+  download: 下载新版本
+  release_page: 打开发布页
+  notes: 更新内容
+  check: 检查更新
+  close: 关闭
 
 progress:
   title: 生成进度

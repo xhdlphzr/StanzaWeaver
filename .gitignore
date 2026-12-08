@@ -12,3 +12,4 @@
 .coverage
 src/knowledge/data/
 src/templates/custom_*.py
+downloader/version.json
