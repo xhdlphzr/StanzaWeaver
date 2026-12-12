@@ -443,7 +443,7 @@ def _check_jinti_structure(
                     f"should be oblique but is level"
                 )
         # Responding lines (even lines) end level.
-        if syllables_list[i + 1]:  # pragma: no branch
+        if syllables_list[i + 1]:
             last_tone = syllables_list[i + 1][-1].attributes.get("tone", "")
             if last_tone == "仄":
                 errors.append(
@@ -501,16 +501,16 @@ def _check_lv_alternation(
 
     """
     errors: list[str] = []
-    if line_idx < len(constraints) and len(syllables) >= 3:  # pragma: no branch
+    if line_idx < len(constraints) and len(syllables) >= 3:
         even_pattern: list[str] = []
         for pos in range(1, len(syllables), 2):
-            if pos < len(constraints[line_idx]):  # pragma: no branch
+            if pos < len(constraints[line_idx]):
                 expected = (
                     constraints[line_idx][pos].get("attributes", {}).get("tone", "")
                 )
-                if expected:  # pragma: no branch
+                if expected:
                     even_pattern.append(expected)
-        if even_pattern:  # pragma: no branch
+        if even_pattern:
             errors.extend(_check_alternation(syllables, even_pattern))
     return errors
 
@@ -753,7 +753,7 @@ class WulvTemplate(PoetryTemplate):
                 coupled.append(f"{content[i]}，{content[i + 1]}")
             if len(content) % 2 == 1:
                 coupled.append(content[-1])
-            if coupled:  # pragma: no branch
+            if coupled:
                 coupled[-1] = coupled[-1].rstrip("，") + "。"
         lines = "\n".join(coupled)
         return title + "\n" + lines if title else lines
@@ -829,7 +829,7 @@ class QilvTemplate(PoetryTemplate):
                 coupled.append(f"{content[i]}，{content[i + 1]}")
             if len(content) % 2 == 1:
                 coupled.append(content[-1])
-            if coupled:  # pragma: no branch
+            if coupled:
                 coupled[-1] = coupled[-1].rstrip("，") + "。"
         lines = "\n".join(coupled)
         return title + "\n" + lines if title else lines
@@ -897,7 +897,7 @@ class XiangjianhuanTemplate(PoetryTemplate):
         """
         errors: list[str] = []
         for line_idx in (2, 6):
-            if line_idx < len(syllables) and syllables[line_idx]:  # pragma: no branch
+            if line_idx < len(syllables) and syllables[line_idx]:
                 last3 = [s.attributes.get("tone", "") for s in syllables[line_idx][-3:]]
                 if last3 == ["平", "平", "平"]:
                     errors.append(
@@ -967,7 +967,7 @@ class XiangjianhuanTemplate(PoetryTemplate):
         upper = "".join(content[:3]) if len(content) >= 3 else "".join(content)
         lower = "".join(content[3:]) if len(content) > 3 else ""
         text = "\t" + upper
-        if lower:  # pragma: no branch
+        if lower:
             text += "\t" + lower
         return title + "\n" + text if title else text
 
@@ -1139,7 +1139,7 @@ class LangtaoshaTemplate(PoetryTemplate):
         upper = "".join(content[:5])
         lower = "".join(content[5:])
         text = "\t" + upper
-        if lower:  # pragma: no branch
+        if lower:
             text += "\t" + lower
         return title + "\n" + text if title else text
 
@@ -1239,7 +1239,7 @@ class QingpingyueTemplate(PoetryTemplate):
         upper = "".join(content[:4])
         lower = "".join(content[4:])
         text = "\t" + upper
-        if lower:  # pragma: no branch
+        if lower:
             text += "\t" + lower
         return title + "\n" + text if title else text
 

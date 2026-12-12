@@ -1096,3 +1096,41 @@ def test_editor_stub_client_unused_path() -> None:
     """StubLLMClient can be built as an editor client (interface parity)."""
     stub = StubLLMClient("u", "k", "m")
     assert stub.base_url == "u"
+
+
+def test_rewriter_skips_non_submit_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tool-call loop continues past a non-submit tool."""
+    stub = make_stub(
+        chat=[
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"id": "0", "name": "other", "arguments": {}},
+                    {
+                        "id": "1",
+                        "name": "submit_code",
+                        "arguments": {"code": "errors.append('x')"},
+                    },
+                ],
+            }
+        ]
+    )
+    monkeypatch.setattr(editor_ai, "LLMClient", stub)
+    rewriter = editor_ai.TemplateCodeRewriter(
+        {"base_url": "u", "api_key": "k", "model": "m"}
+    )
+    result = rewriter.rewrite(
+        "zh", "en", {}, "src", {"lines": 1, "syllables_per_line": [1]}
+    )
+    assert result["status"] == "ok"
+
+
+def test_set_from_template_keeps_existing_name() -> None:
+    """An existing draft name is preserved during conversion."""
+    from src.tools.template_tools import TemplateDraft, execute_set_from_template
+
+    draft = TemplateDraft(name="Existing", language="en")
+    result = execute_set_from_template(draft, {"template_key": "zh_wujue"})
+    assert result["status"] == "ok"
+    assert draft.name == "Existing"

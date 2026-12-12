@@ -687,7 +687,7 @@ def execute_set_from_template(
     draft.structural_rules = raw_rules if isinstance(raw_rules, dict) else None
     draft.rule_note = str(spec.get("rule_note", "") or "")
     draft.normalize()
-    if not draft.name:  # pragma: no branch
+    if not draft.name:
         draft.name = f"{spec['source_name']}-{draft.language}"
     return {
         "status": "ok",

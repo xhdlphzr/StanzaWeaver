@@ -492,7 +492,7 @@ class TemplateCodeRewriter:
                 }
             arguments: dict[str, Any] | None = None
             for tool_call in response.get("tool_calls") or []:
-                if str(tool_call.get("name")) == "submit_code":  # pragma: no branch
+                if str(tool_call.get("name")) == "submit_code":
                     raw = tool_call.get("arguments")
                     arguments = raw if isinstance(raw, dict) else {}
                     break

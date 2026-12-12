@@ -194,9 +194,9 @@ def _import_chinese() -> None:
             if len(batch) >= 500:
                 insert_words(batch)
                 batch.clear()
-    if batch:  # pragma: no branch
+    if batch:
         insert_words(batch)
-    if total > 0:  # pragma: no branch
+    if total > 0:
         _set_dataset("zh", "CC-CEDICT")
     logger.info("[zh@CC-CEDICT] %d", total)
 
@@ -305,9 +305,9 @@ def _import_english() -> None:
                     batch.clear()
         if pron_holder:
             set_en_pron(key, pron_holder)
-    if batch:  # pragma: no branch
+    if batch:
         insert_words(batch)
-    if total > 0:  # pragma: no branch
+    if total > 0:
         _set_dataset("en", "CMUdict")
     logger.info("[en@CMUdict] %d", total)
 
@@ -381,7 +381,7 @@ def _import_french() -> None:
                 if len(batch) >= 500:
                     insert_words(batch)
                     batch.clear()
-            if batch:  # pragma: no branch
+            if batch:
                 insert_words(batch)
     if total > 0:
         _set_dataset("fr", "Lexique382")
@@ -448,7 +448,7 @@ def _import_italian() -> None:
                 batch.clear()
         for m in re.finditer(r'form="([^"]+)"', text):
             w = m.group(1).strip().lower()
-            if w and w not in seen:  # pragma: no branch
+            if w and w not in seen:
                 seen.add(w)
                 syls = analyzer._syllabify_word(w)
                 if not syls:

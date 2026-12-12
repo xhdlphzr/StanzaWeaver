@@ -150,7 +150,7 @@ class EnglishAnalyzer(SyllableAnalyzer):
         result: list[str] = []
         seen: set[str] = set()
         for phones in prons:
-            for i in range(len(phones) - 1, -1, -1):  # pragma: no branch
+            for i in range(len(phones) - 1, -1, -1):
                 sm = _NUMBERS_RE.search(phones[i])
                 if (
                     sm
@@ -158,7 +158,7 @@ class EnglishAnalyzer(SyllableAnalyzer):
                     and _NUMBERS_RE.sub("", phones[i]) in _VOWEL_PHONEMES
                 ):
                     tail = " ".join(phones[i:])
-                    if tail not in seen:  # pragma: no branch
+                    if tail not in seen:
                         seen.add(tail)
                         result.append(tail)
                     break
