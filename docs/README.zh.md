@@ -159,6 +159,8 @@ flowchart TD
 
 ## 桌面下载与更新检查
 
+下载器提供中文/English 语言切换，并在启动时申请管理员权限，默认安装到 Windows 的 `Program Files`、macOS 的 `/Applications` 或 Linux 的 `/opt`。
+
 每个 GitHub Release 都会附带对应平台的**独立单文件 GUI 下载器**：
 
 - `StanzaWeaver-Downloader-Windows.exe`

@@ -5,14 +5,20 @@
 
 The downloader embeds its own application version (read from
 ``pyproject.toml`` at build time), resolves the matching GitHub release, and
-downloads every platform archive volume before extracting it safely.
+downloads every platform archive volume before extracting it safely. It
+requests administrator privileges at startup so the default install target can
+be a system application directory.
 """
 
 from __future__ import annotations
 
+import ctypes
+import locale
 import os
 import queue
+import shlex
 import shutil
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -33,6 +39,170 @@ from src.version import get_version
 
 APP_TITLE = "StanzaWeaver Downloader"
 
+STRINGS: dict[str, dict[str, str]] = {
+    "zh": {
+        "language": "语言",
+        "platform": "平台",
+        "release": "发布版本",
+        "save_to": "保存到",
+        "browse": "浏览...",
+        "token": "GitHub Token（可选）",
+        "token_hint": "用于避免 GitHub API 匿名访问限流",
+        "download": "下载",
+        "open_folder": "打开目录",
+        "launch": "启动",
+        "cancel": "取消",
+        "loading": "正在获取发布信息...",
+        "ready": "准备下载",
+        "downloading": "正在下载 {count} 个分卷...",
+        "resuming": "从 {size:.1f} MB 继续下载...",
+        "verifying": "正在校验并解压...",
+        "complete": "下载完成",
+        "cancelled": "下载已取消，已保留分卷用于续传",
+        "failed": "下载失败",
+        "error": "错误",
+        "extracted": "已解压到",
+        "target_not_empty": "目标目录不是空的：\n{path}\n\n继续并覆盖？",
+        "release_info": "版本：{tag}\n平台分卷：{count}\n下载大小：{size:.1f} MB\n目标：{target}",
+        "no_admin": "需要管理员权限才能安装到系统目录。",
+        "confirm": "确认",
+    },
+    "en": {
+        "language": "Language",
+        "platform": "Platform",
+        "release": "Release",
+        "save_to": "Save to",
+        "browse": "Browse...",
+        "token": "GitHub token (optional)",
+        "token_hint": "Avoids anonymous GitHub API rate limits",
+        "download": "Download",
+        "open_folder": "Open folder",
+        "launch": "Launch",
+        "cancel": "Cancel",
+        "loading": "Loading release information...",
+        "ready": "Ready to download",
+        "downloading": "Downloading {count} volume(s)...",
+        "resuming": "Resuming from {size:.1f} MB...",
+        "verifying": "Verifying and extracting...",
+        "complete": "Download complete",
+        "cancelled": "Download cancelled; partial files kept for resume",
+        "failed": "Download failed",
+        "error": "Error",
+        "extracted": "Extracted to",
+        "target_not_empty": "Target folder is not empty:\n{path}\n\nContinue and overwrite?",
+        "release_info": "Release: {tag}\nPlatform assets: {count} volume(s)\nDownload size: {size:.1f} MB\nTarget: {target}",
+        "no_admin": "Administrator privileges are required to install into a system directory.",
+        "confirm": "Confirm",
+    },
+}
+
+
+def detect_language() -> str:
+    """Detect the initial UI language.
+
+    Returns:
+        ``zh`` or ``en``.
+    """
+    override = os.environ.get("STANZAWEAVER_LANG", "").strip().lower()
+    if override.startswith("zh"):
+        return "zh"
+    if override.startswith("en"):
+        return "en"
+    try:
+        name = locale.getlocale()[0] or ""
+    except ValueError, TypeError:
+        name = ""
+    return "zh" if name.lower().startswith("zh") else "en"
+
+
+def is_admin() -> bool:
+    """Return whether the process is running with administrator privileges.
+
+    Returns:
+        True when elevated.
+    """
+    if sys.platform == "win32":
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:  # noqa: BLE001 - best-effort permission check
+            return False
+    geteuid = getattr(os, "geteuid", None)
+    return bool(geteuid and geteuid() == 0)
+
+
+def _command() -> list[str]:
+    """Build the command used to relaunch this downloader.
+
+    Returns:
+        Executable and arguments.
+    """
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *sys.argv[1:]]
+    return [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+
+
+def _relaunch_elevated() -> bool:
+    """Ask the OS for administrator privileges and relaunch.
+
+    Returns:
+        True when an elevation request was launched.
+    """
+    command = _command()
+    if sys.platform == "win32":
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None,
+            "runas",
+            command[0],
+            subprocess.list2cmdline(command[1:]),
+            None,
+            1,
+        )
+        return bool(int(result) > 32)
+    if sys.platform == "darwin":
+        command_text = " ".join(shlex.quote(part) for part in command)
+        script = f'do shell script "{command_text}" with administrator privileges'
+        subprocess.Popen(["osascript", "-e", script])
+        return True
+    pkexec = shutil.which("pkexec")
+    if pkexec is None:
+        return False
+    subprocess.Popen([pkexec, *command])
+    return True
+
+
+def _show_admin_error() -> None:
+    """Show a platform-appropriate message when elevation is unavailable."""
+    text = "Administrator privileges are required to run this downloader."
+    if sys.platform == "win32":
+        ctypes.windll.user32.MessageBoxW(None, text, APP_TITLE, 0x10)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["osascript", "-e", f'display alert "{text}" as critical'])
+    else:
+        print(text, file=sys.stderr)
+
+
+def ensure_admin() -> None:
+    """Require elevation, relaunching with an OS permission prompt if needed."""
+    if is_admin():
+        return
+    if _relaunch_elevated():
+        sys.exit(0)
+    _show_admin_error()
+    raise SystemExit(1)
+
+
+def default_target() -> Path:
+    """Return the default system install directory for the current platform.
+
+    Returns:
+        Application directory under the platform's system program location.
+    """
+    if sys.platform == "win32":
+        return Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    if sys.platform == "darwin":
+        return Path("/Applications")
+    return Path("/opt")
+
 
 class DownloaderApp:
     """Tkinter downloader window."""
@@ -42,71 +212,112 @@ class DownloaderApp:
 
         Args:
             root: Tk root window.
-
         """
         self.root = root
-        self.root.title(APP_TITLE)
-        self.root.geometry("720x460")
-        self.root.minsize(620, 400)
+        self.root.geometry("760x500")
+        self.root.minsize(640, 420)
         self.version = get_version()
         self.platform = platform_name()
+        self.lang = detect_language()
         self.release: dict[str, Any] | None = None
         self.assets: list[dict[str, Any]] = []
-        self.target_dir = tk.StringVar(
-            value=str(Path.home() / "Downloads" / f"StanzaWeaver-{self.version}")
-        )
-        self.status = tk.StringVar(value="Loading release information...")
+        self.target_dir = tk.StringVar(value=str(default_target()))
+        self.status = tk.StringVar(value="")
         self.progress = tk.DoubleVar(value=0.0)
         self.messages: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.total_bytes = 0
         self.downloaded_bytes = 0
         self.token = tk.StringVar(value=os.environ.get("GITHUB_TOKEN", ""))
         self.cancel_event = threading.Event()
+        self.status_key = "loading"
+        self.status_args: dict[str, Any] = {}
         self._build_ui()
+        self._apply_language()
         self.root.after(100, self._poll_messages)
         threading.Thread(target=self._load_release, daemon=True).start()
+
+    def tr(self, key: str, **kwargs: Any) -> str:
+        """Translate one UI key.
+
+        Args:
+            key: Translation key.
+            **kwargs: Format arguments.
+
+        Returns:
+            Localized text.
+        """
+        language = STRINGS.get(self.lang, STRINGS["en"])
+        template = language.get(key, STRINGS["en"].get(key, key))
+        try:
+            return template.format(**kwargs)
+        except KeyError, ValueError:
+            return template
+
+    def _set_status(self, key: str, **kwargs: Any) -> None:
+        """Set and remember a translated status message.
+
+        Args:
+            key: Translation key.
+            **kwargs: Format arguments.
+        """
+        self.status_key = key
+        self.status_args = kwargs
+        self.status.set(self.tr(key, **kwargs))
 
     def _build_ui(self) -> None:
         """Build the widgets."""
         frame = ttk.Frame(self.root, padding=16)
         frame.pack(fill=tk.BOTH, expand=True)
 
-        header = ttk.Label(
-            frame,
+        top = ttk.Frame(frame)
+        top.pack(fill=tk.X)
+        self.header = ttk.Label(
+            top,
             text=f"StanzaWeaver Downloader {self.version}",
             font=("", 16, "bold"),
         )
-        header.pack(anchor=tk.W)
-        ttk.Label(
-            frame,
-            text=f"Platform: {self.platform}",
-        ).pack(anchor=tk.W, pady=(2, 12))
+        self.header.pack(side=tk.LEFT, anchor=tk.W)
+        self.language_label = ttk.Label(top, text="")
+        self.language_label.pack(side=tk.RIGHT, padx=(8, 4))
+        self.language_combo = ttk.Combobox(
+            top,
+            state="readonly",
+            width=10,
+            values=("中文", "English"),
+        )
+        self.language_combo.pack(side=tk.RIGHT)
+        self.language_combo.set("中文" if self.lang == "zh" else "English")
+        self.language_combo.bind("<<ComboboxSelected>>", self._on_language)
 
-        info = ttk.LabelFrame(frame, text="Release", padding=10)
-        info.pack(fill=tk.X)
-        self.info_label = ttk.Label(info, text="...", justify=tk.LEFT)
+        self.platform_label = ttk.Label(frame, text="")
+        self.platform_label.pack(anchor=tk.W, pady=(2, 12))
+
+        self.info_frame = ttk.LabelFrame(frame, text="", padding=10)
+        self.info_frame.pack(fill=tk.X)
+        self.info_label = ttk.Label(self.info_frame, text="...", justify=tk.LEFT)
         self.info_label.pack(anchor=tk.W, fill=tk.X)
 
         target_row = ttk.Frame(frame)
         target_row.pack(fill=tk.X, pady=(12, 0))
-        ttk.Label(target_row, text="Save to:").pack(side=tk.LEFT)
+        self.save_label = ttk.Label(target_row, text="")
+        self.save_label.pack(side=tk.LEFT)
         ttk.Entry(target_row, textvariable=self.target_dir).pack(
             side=tk.LEFT, fill=tk.X, expand=True, padx=8
         )
-        ttk.Button(target_row, text="Browse...", command=self._browse_target).pack(
-            side=tk.LEFT
+        self.browse_button = ttk.Button(
+            target_row, text="", command=self._browse_target
         )
+        self.browse_button.pack(side=tk.LEFT)
 
         token_row = ttk.Frame(frame)
         token_row.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(token_row, text="GitHub token (optional):").pack(side=tk.LEFT)
+        self.token_label = ttk.Label(token_row, text="")
+        self.token_label.pack(side=tk.LEFT)
         ttk.Entry(token_row, textvariable=self.token, show="*").pack(
             side=tk.LEFT, fill=tk.X, expand=True, padx=8
         )
-        ttk.Label(
-            token_row,
-            text="Helps when GitHub API rate-limits anonymous checks",
-        ).pack(side=tk.LEFT)
+        self.token_hint = ttk.Label(token_row, text="")
+        self.token_hint.pack(side=tk.LEFT)
 
         bar = ttk.Progressbar(
             frame, variable=self.progress, maximum=100.0, mode="determinate"
@@ -117,23 +328,26 @@ class DownloaderApp:
         self.buttons = ttk.Frame(frame)
         self.buttons.pack(fill=tk.X, pady=(16, 0))
         self.download_button = ttk.Button(
-            self.buttons, text="Download", command=self._start_download
+            self.buttons, text="", command=self._start_download
         )
         self.download_button.pack(side=tk.LEFT)
         self.open_button = ttk.Button(
             self.buttons,
-            text="Open folder",
+            text="",
             command=self._open_folder,
             state=tk.DISABLED,
         )
         self.open_button.pack(side=tk.LEFT, padx=8)
         self.launch_button = ttk.Button(
-            self.buttons, text="Launch", command=self._launch, state=tk.DISABLED
+            self.buttons,
+            text="",
+            command=self._launch,
+            state=tk.DISABLED,
         )
         self.launch_button.pack(side=tk.LEFT)
         self.cancel_button = ttk.Button(
             self.buttons,
-            text="Cancel",
+            text="",
             command=self._cancel_download,
             state=tk.DISABLED,
         )
@@ -142,12 +356,52 @@ class DownloaderApp:
         self.log = tk.Text(frame, height=6, state=tk.DISABLED, wrap=tk.WORD)
         self.log.pack(fill=tk.BOTH, expand=True, pady=(12, 0))
 
+    def _on_language(self, _event: object = None) -> None:
+        """Switch the UI language from the selector.
+
+        Args:
+            _event: Tk event (unused).
+        """
+        self.lang = "zh" if self.language_combo.get() == "中文" else "en"
+        self._apply_language()
+
+    def _apply_language(self) -> None:
+        """Apply the selected language to all widgets."""
+        self.root.title(f"{APP_TITLE} ({'中文' if self.lang == 'zh' else 'English'})")
+        self.language_label.configure(text=f"{self.tr('language')}:")
+        self.platform_label.configure(text=f"{self.tr('platform')}: {self.platform}")
+        self.info_frame.configure(text=self.tr("release"))
+        self.save_label.configure(text=f"{self.tr('save_to')}:")
+        self.browse_button.configure(text=self.tr("browse"))
+        self.token_label.configure(text=f"{self.tr('token')}:")
+        self.token_hint.configure(text=self.tr("token_hint"))
+        self.download_button.configure(text=self.tr("download"))
+        self.open_button.configure(text=self.tr("open_folder"))
+        self.launch_button.configure(text=self.tr("launch"))
+        self.cancel_button.configure(text=self.tr("cancel"))
+        self.status.set(self.tr(self.status_key, **self.status_args))
+        self._update_info_text()
+
+    def _update_info_text(self) -> None:
+        """Refresh the release info panel in the current language."""
+        if self.release is None:
+            return
+        tags = self.release.get("tag_name", self.version)
+        self.info_label.configure(
+            text=self.tr(
+                "release_info",
+                tag=tags,
+                count=len(self.assets),
+                size=self.total_bytes / (1024 * 1024),
+                target=self.target_dir.get(),
+            )
+        )
+
     def _append_log(self, message: str) -> None:
         """Append a line to the log pane.
 
         Args:
             message: Text to append.
-
         """
         self.log.configure(state=tk.NORMAL)
         self.log.insert(tk.END, message + "\n")
@@ -158,7 +412,7 @@ class DownloaderApp:
         """Ask the user for an extraction directory."""
         selected = filedialog.askdirectory(initialdir=str(Path.home()))
         if selected:
-            self.target_dir.set(str(Path(selected) / f"StanzaWeaver-{self.version}"))
+            self.target_dir.set(selected)
 
     def _load_release(self) -> None:
         """Fetch release metadata in a background thread."""
@@ -179,9 +433,9 @@ class DownloaderApp:
                     self.release, self.assets = payload
                     self._show_release()
                 elif kind == "error":
-                    self.status.set(f"Error: {payload}")
+                    self._set_status("failed")
                     self._append_log(str(payload))
-                    messagebox.showerror(APP_TITLE, str(payload))
+                    messagebox.showerror(APP_TITLE, f"{self.tr('error')}: {payload}")
                 elif kind == "progress":
                     current, total = payload
                     self.downloaded_bytes += current
@@ -190,32 +444,40 @@ class DownloaderApp:
                             min(100.0, self.downloaded_bytes * 100.0 / total)
                         )
                     else:
-                        self.status.set(
-                            f"Downloaded {self.downloaded_bytes / (1024 * 1024):.1f} MB"
-                        )
+                        self._set_status("downloading", count=len(self.assets))
                 elif kind == "status":
-                    self.status.set(str(payload))
-                    self._append_log(str(payload))
+                    if isinstance(payload, dict):
+                        key = str(payload.get("key", "ready"))
+                        args = payload.get("args")
+                        self._set_status(
+                            key, **(args if isinstance(args, dict) else {})
+                        )
+                        self._append_log(self.tr(key))
+                    else:
+                        self._set_status(str(payload))
+                        self._append_log(self.tr(str(payload)))
                 elif kind == "done":
                     self.progress.set(100.0)
-                    self.status.set("Download complete")
-                    self._append_log(f"Extracted to {payload}")
+                    self._set_status("complete")
+                    self._append_log(f"{self.tr('extracted')} {payload}")
                     self.open_button.configure(state=tk.NORMAL)
                     self.launch_button.configure(state=tk.NORMAL)
                     self.download_button.configure(state=tk.NORMAL)
                     self.cancel_button.configure(state=tk.DISABLED)
-                    messagebox.showinfo(APP_TITLE, f"Downloaded to:\n{payload}")
+                    messagebox.showinfo(
+                        APP_TITLE, f"{self.tr('extracted')}:\n{payload}"
+                    )
                 elif kind == "cancelled":
-                    self.status.set("Download cancelled; partial files kept for resume")
-                    self._append_log(str(payload))
+                    self._set_status("cancelled")
+                    self._append_log(self.tr("cancelled"))
                     self.download_button.configure(state=tk.NORMAL)
                     self.cancel_button.configure(state=tk.DISABLED)
                 elif kind == "failed":
-                    self.status.set("Download failed")
+                    self._set_status("failed")
                     self._append_log(str(payload))
                     self.download_button.configure(state=tk.NORMAL)
                     self.cancel_button.configure(state=tk.DISABLED)
-                    messagebox.showerror(APP_TITLE, str(payload))
+                    messagebox.showerror(APP_TITLE, f"{self.tr('error')}: {payload}")
         except queue.Empty:
             pass
         self.root.after(100, self._poll_messages)
@@ -225,16 +487,8 @@ class DownloaderApp:
         if self.release is None:
             return
         self.total_bytes = sum(int(a.get("size", 0)) for a in self.assets)
-        tags = self.release.get("tag_name", self.version)
-        self.info_label.configure(
-            text=(
-                f"Release: {tags}\n"
-                f"Platform assets: {len(self.assets)} volume(s)\n"
-                f"Download size: {self.total_bytes / (1024 * 1024):.1f} MB\n"
-                f"Target: {self.target_dir.get()}"
-            )
-        )
-        self.status.set("Ready to download")
+        self._set_status("ready")
+        self._update_info_text()
         self.download_button.configure(state=tk.NORMAL)
 
     def _start_download(self) -> None:
@@ -247,7 +501,7 @@ class DownloaderApp:
             and any(target.iterdir())
             and not messagebox.askyesno(
                 APP_TITLE,
-                f"Target folder is not empty:\n{target}\n\nContinue and overwrite?",
+                self.tr("target_not_empty", path=target),
             )
         ):
             return
@@ -274,7 +528,6 @@ class DownloaderApp:
 
         Args:
             target: Extraction directory.
-
         """
         try:
             target.mkdir(parents=True, exist_ok=True)
@@ -285,12 +538,18 @@ class DownloaderApp:
                 self.messages.put(
                     (
                         "status",
-                        f"Resuming from {resume_bytes / (1024 * 1024):.1f} MB...",
+                        {
+                            "key": "resuming",
+                            "args": {"size": resume_bytes / (1024 * 1024)},
+                        },
                     )
                 )
             else:
                 self.messages.put(
-                    ("status", f"Downloading {len(self.assets)} volume(s)...")
+                    (
+                        "status",
+                        {"key": "downloading", "args": {"count": len(self.assets)}},
+                    )
                 )
             parts = download_release_assets(
                 self.assets,
@@ -301,12 +560,12 @@ class DownloaderApp:
                 cancel=self.cancel_event.is_set,
                 token=self.token.get().strip(),
             )
-            self.messages.put(("status", "Verifying and extracting..."))
+            self.messages.put(("status", {"key": "verifying", "args": {}}))
             extract_release(parts, target)
             shutil.rmtree(cache, ignore_errors=True)
             self.messages.put(("done", str(target)))
-        except DownloaderCancelled as e:
-            self.messages.put(("cancelled", str(e)))
+        except DownloaderCancelled:
+            self.messages.put(("cancelled", ""))
         except Exception as e:  # noqa: BLE001 - shown in the GUI
             self.messages.put(("failed", str(e)))
 
@@ -314,7 +573,7 @@ class DownloaderApp:
         """Request cancellation of the current download."""
         self.cancel_event.set()
         self.cancel_button.configure(state=tk.DISABLED)
-        self.status.set("Cancelling...")
+        self._set_status("cancelled")
 
     def _open_folder(self) -> None:
         """Open the extraction directory in the platform file manager."""
@@ -323,16 +582,10 @@ class DownloaderApp:
             return
         try:
             if sys.platform == "win32":
-                import os
-
                 os.startfile(str(path))
             elif sys.platform == "darwin":
-                import subprocess
-
                 subprocess.Popen(["open", str(path)])
             else:
-                import subprocess
-
                 subprocess.Popen(["xdg-open", str(path)])
         except Exception as e:  # noqa: BLE001 - optional convenience
             messagebox.showerror(APP_TITLE, str(e))
@@ -351,15 +604,14 @@ class DownloaderApp:
             messagebox.showerror(APP_TITLE, "Could not find StanzaWeaver executable")
             return
         try:
-            import subprocess
-
             subprocess.Popen([str(executable)])
         except Exception as e:  # noqa: BLE001 - optional convenience
             messagebox.showerror(APP_TITLE, str(e))
 
 
 def main() -> None:
-    """Run the downloader GUI."""
+    """Require elevation and run the downloader GUI."""
+    ensure_admin()
     root = tk.Tk()
     DownloaderApp(root)
     root.mainloop()
