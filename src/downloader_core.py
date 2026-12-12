@@ -41,10 +41,49 @@ _DATA_DESCRIPTOR = b"PK\x07\x08"
 ProgressCallback = Callable[[int, int | None], None]
 Opener = Callable[[Request], Any]
 JsonFetcher = Callable[[str], dict[str, Any]]
+CancelCallback = Callable[[], bool]
 
 
 class DownloaderError(RuntimeError):
     """Raised when a release cannot be downloaded or extracted safely."""
+
+
+class DownloaderCancelled(DownloaderError):
+    """Raised when the user cancels an in-progress download."""
+
+
+def _check_cancel(cancel: CancelCallback | None) -> None:
+    """Raise DownloaderCancelled when the callback reports cancellation.
+
+    Args:
+        cancel: Optional cancellation predicate.
+
+    Raises:
+        DownloaderCancelled: When cancellation was requested.
+
+    """
+    if cancel is not None and cancel():
+        raise DownloaderCancelled("Download cancelled")
+
+
+def partial_download_bytes(assets: list[dict[str, Any]], directory: Path) -> int:
+    """Return the number of bytes already downloaded into ``.part`` files.
+
+    Args:
+        assets: Ordered release assets.
+        directory: Cache directory holding partial files.
+
+    Returns:
+        Total partial size in bytes.
+
+    """
+    total = 0
+    for asset in assets:
+        name = str(asset.get("name", "asset"))
+        partial = directory / (name + ".part")
+        if partial.exists():
+            total += partial.stat().st_size
+    return total
 
 
 def platform_name(system: str | None = None) -> str:
@@ -187,6 +226,9 @@ def _download_one(
     destination: Path,
     progress: ProgressCallback | None,
     opener: Opener | None,
+    *,
+    cancel: CancelCallback | None = None,
+    token: str = "",
 ) -> Path:
     """Download and verify one release volume, resuming a partial file.
 
@@ -195,12 +237,15 @@ def _download_one(
         destination: Final file path.
         progress: Optional cumulative progress callback.
         opener: Optional injected opener for tests.
+        cancel: Optional cancellation predicate.
+        token: Optional GitHub token for authenticated requests.
 
     Returns:
         Destination path.
 
     Raises:
         DownloaderError: When verification fails or the response is invalid.
+        DownloaderCancelled: When cancellation is requested.
 
     """
     expected = _digest_value(asset)
@@ -209,6 +254,8 @@ def _download_one(
     partial = destination.with_name(destination.name + ".part")
     offset = partial.stat().st_size if partial.exists() else 0
     headers = {"User-Agent": "StanzaWeaver-Downloader"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     if offset:
         headers["Range"] = f"bytes={offset}-"
     request = Request(url, headers=headers)
@@ -223,6 +270,7 @@ def _download_one(
             mode = "ab" if offset else "wb"
             with partial.open(mode) as handle:
                 while True:
+                    _check_cancel(cancel)
                     chunk = response.read(1024 * 1024)
                     if not chunk:
                         break
@@ -245,6 +293,8 @@ def download_release_assets(
     *,
     progress: ProgressCallback | None = None,
     opener: Opener | None = None,
+    cancel: CancelCallback | None = None,
+    token: str = "",
 ) -> list[Path]:
     """Download every asset in order and verify each digest.
 
@@ -253,28 +303,37 @@ def download_release_assets(
         directory: Destination directory.
         progress: Optional cumulative progress callback.
         opener: Optional injected opener for tests.
+        cancel: Optional cancellation predicate.
+        token: Optional GitHub token for API/asset requests.
 
     Returns:
         Paths of downloaded volumes in order.
 
     Raises:
         DownloaderError: On any failed download or digest mismatch.
+        DownloaderCancelled: When cancellation is requested.
 
     """
     paths: list[Path] = []
     for asset in assets:
+        _check_cancel(cancel)
         name = str(asset.get("name", "asset"))
         path = directory / name
-        paths.append(_download_one(asset, path, progress, opener))
+        paths.append(
+            _download_one(asset, path, progress, opener, cancel=cancel, token=token)
+        )
     return paths
 
 
-def _http_json(url: str, fetcher: JsonFetcher | None = None) -> dict[str, Any]:
+def _http_json(
+    url: str, fetcher: JsonFetcher | None = None, *, token: str = ""
+) -> dict[str, Any]:
     """Fetch a JSON object from GitHub.
 
     Args:
         url: HTTPS URL.
         fetcher: Optional injected fetcher for tests.
+        token: Optional GitHub token for authenticated requests.
 
     Returns:
         Parsed JSON object.
@@ -288,13 +347,13 @@ def _http_json(url: str, fetcher: JsonFetcher | None = None) -> dict[str, Any]:
         if not isinstance(data, dict):
             raise DownloaderError("GitHub returned unexpected release metadata")
         return data
-    request = Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "StanzaWeaver-Downloader",
-        },
-    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "StanzaWeaver-Downloader",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = Request(url, headers=headers)
     try:
         with urlopen(request, timeout=30) as response:
             data = json.loads(response.read().decode("utf-8"))
@@ -308,12 +367,15 @@ def _http_json(url: str, fetcher: JsonFetcher | None = None) -> dict[str, Any]:
 def fetch_release(
     version: str,
     fetcher: JsonFetcher | None = None,
+    *,
+    token: str = "",
 ) -> dict[str, Any]:
     """Fetch the GitHub release matching the downloader version.
 
     Args:
         version: Application version without a leading ``v``.
         fetcher: Optional injected fetcher for tests.
+        token: Optional GitHub token for authenticated requests.
 
     Returns:
         Release dictionary.
@@ -323,7 +385,7 @@ def fetch_release(
 
     """
     url = RELEASE_API + version.lstrip("v")
-    payload = _http_json(url, fetcher)
+    payload = _http_json(url, fetcher, token=token)
     if not isinstance(payload.get("assets"), list):
         raise DownloaderError("Release metadata has no assets")
     return payload

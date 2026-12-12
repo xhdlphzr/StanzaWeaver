@@ -10,6 +10,7 @@ downloads every platform archive volume before extracting it safely.
 
 from __future__ import annotations
 
+import os
 import queue
 import shutil
 import sys
@@ -20,10 +21,12 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
 from src.downloader_core import (
+    DownloaderCancelled,
     collect_platform_assets,
     download_release_assets,
     extract_release,
     fetch_release,
+    partial_download_bytes,
     platform_name,
 )
 from src.version import get_version
@@ -57,6 +60,8 @@ class DownloaderApp:
         self.messages: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.total_bytes = 0
         self.downloaded_bytes = 0
+        self.token = tk.StringVar(value=os.environ.get("GITHUB_TOKEN", ""))
+        self.cancel_event = threading.Event()
         self._build_ui()
         self.root.after(100, self._poll_messages)
         threading.Thread(target=self._load_release, daemon=True).start()
@@ -92,6 +97,17 @@ class DownloaderApp:
             side=tk.LEFT
         )
 
+        token_row = ttk.Frame(frame)
+        token_row.pack(fill=tk.X, pady=(8, 0))
+        ttk.Label(token_row, text="GitHub token (optional):").pack(side=tk.LEFT)
+        ttk.Entry(token_row, textvariable=self.token, show="*").pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=8
+        )
+        ttk.Label(
+            token_row,
+            text="Helps when GitHub API rate-limits anonymous checks",
+        ).pack(side=tk.LEFT)
+
         bar = ttk.Progressbar(
             frame, variable=self.progress, maximum=100.0, mode="determinate"
         )
@@ -115,6 +131,13 @@ class DownloaderApp:
             self.buttons, text="Launch", command=self._launch, state=tk.DISABLED
         )
         self.launch_button.pack(side=tk.LEFT)
+        self.cancel_button = ttk.Button(
+            self.buttons,
+            text="Cancel",
+            command=self._cancel_download,
+            state=tk.DISABLED,
+        )
+        self.cancel_button.pack(side=tk.LEFT, padx=8)
 
         self.log = tk.Text(frame, height=6, state=tk.DISABLED, wrap=tk.WORD)
         self.log.pack(fill=tk.BOTH, expand=True, pady=(12, 0))
@@ -140,7 +163,7 @@ class DownloaderApp:
     def _load_release(self) -> None:
         """Fetch release metadata in a background thread."""
         try:
-            release = fetch_release(self.version)
+            release = fetch_release(self.version, token=self.token.get().strip())
             assets = collect_platform_assets(release.get("assets"), self.platform)
         except Exception as e:  # noqa: BLE001 - shown in the GUI
             self.messages.put(("error", str(e)))
@@ -179,11 +202,19 @@ class DownloaderApp:
                     self._append_log(f"Extracted to {payload}")
                     self.open_button.configure(state=tk.NORMAL)
                     self.launch_button.configure(state=tk.NORMAL)
+                    self.download_button.configure(state=tk.NORMAL)
+                    self.cancel_button.configure(state=tk.DISABLED)
                     messagebox.showinfo(APP_TITLE, f"Downloaded to:\n{payload}")
+                elif kind == "cancelled":
+                    self.status.set("Download cancelled; partial files kept for resume")
+                    self._append_log(str(payload))
+                    self.download_button.configure(state=tk.NORMAL)
+                    self.cancel_button.configure(state=tk.DISABLED)
                 elif kind == "failed":
                     self.status.set("Download failed")
                     self._append_log(str(payload))
                     self.download_button.configure(state=tk.NORMAL)
+                    self.cancel_button.configure(state=tk.DISABLED)
                     messagebox.showerror(APP_TITLE, str(payload))
         except queue.Empty:
             pass
@@ -223,8 +254,15 @@ class DownloaderApp:
         self.download_button.configure(state=tk.DISABLED)
         self.open_button.configure(state=tk.DISABLED)
         self.launch_button.configure(state=tk.DISABLED)
-        self.downloaded_bytes = 0
-        self.progress.set(0.0)
+        self.cancel_event.clear()
+        self.cancel_button.configure(state=tk.NORMAL)
+        cache = target / ".download"
+        self.downloaded_bytes = partial_download_bytes(self.assets, cache)
+        self.progress.set(
+            min(100.0, self.downloaded_bytes * 100.0 / self.total_bytes)
+            if self.total_bytes
+            else 0.0
+        )
         threading.Thread(
             target=self._download_worker,
             args=(target,),
@@ -242,22 +280,41 @@ class DownloaderApp:
             target.mkdir(parents=True, exist_ok=True)
             cache = target / ".download"
             cache.mkdir(parents=True, exist_ok=True)
-            self.messages.put(
-                ("status", f"Downloading {len(self.assets)} volume(s)...")
-            )
+            resume_bytes = partial_download_bytes(self.assets, cache)
+            if resume_bytes:
+                self.messages.put(
+                    (
+                        "status",
+                        f"Resuming from {resume_bytes / (1024 * 1024):.1f} MB...",
+                    )
+                )
+            else:
+                self.messages.put(
+                    ("status", f"Downloading {len(self.assets)} volume(s)...")
+                )
             parts = download_release_assets(
                 self.assets,
                 cache,
                 progress=lambda current, _total: self.messages.put(
                     ("progress", (current, self.total_bytes or None))
                 ),
+                cancel=self.cancel_event.is_set,
+                token=self.token.get().strip(),
             )
             self.messages.put(("status", "Verifying and extracting..."))
             extract_release(parts, target)
             shutil.rmtree(cache, ignore_errors=True)
             self.messages.put(("done", str(target)))
+        except DownloaderCancelled as e:
+            self.messages.put(("cancelled", str(e)))
         except Exception as e:  # noqa: BLE001 - shown in the GUI
             self.messages.put(("failed", str(e)))
+
+    def _cancel_download(self) -> None:
+        """Request cancellation of the current download."""
+        self.cancel_event.set()
+        self.cancel_button.configure(state=tk.DISABLED)
+        self.status.set("Cancelling...")
 
     def _open_folder(self) -> None:
         """Open the extraction directory in the platform file manager."""

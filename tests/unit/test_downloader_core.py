@@ -148,6 +148,77 @@ def test_safe_target_rejects_escape(tmp_path: Path) -> None:
             core._safe_target(tmp_path, name)
 
 
+def test_partial_download_bytes(tmp_path: Path) -> None:
+    """Partial volume sizes are reported for resume status."""
+    assets = [
+        _asset("StanzaWeaver-Windows.z01", b"one"),
+        _asset("StanzaWeaver-Windows.zip", b"two"),
+    ]
+    assert core.partial_download_bytes(assets, tmp_path) == 0
+    (tmp_path / "StanzaWeaver-Windows.z01.part").write_bytes(b"abc")
+    assert core.partial_download_bytes(assets, tmp_path) == 3
+
+
+def test_download_one_cancel_and_token(tmp_path: Path) -> None:
+    """Cancellation raises and token is attached to the request."""
+    payload = b"hello"
+    asset = _asset("StanzaWeaver-Windows.zip", payload)
+    checks = {"calls": 0}
+
+    def cancel() -> bool:
+        checks["calls"] += 1
+        return checks["calls"] > 1
+
+    class _MultiChunkResponse(_Response):
+        def read(self, size: int = -1) -> bytes:
+            return super().read(2)
+
+    with pytest.raises(core.DownloaderCancelled):
+        core._download_one(
+            asset,
+            tmp_path / "cancelled.zip",
+            None,
+            lambda _request: _MultiChunkResponse(payload),
+            cancel=cancel,
+            token="secret",
+        )
+
+    seen: dict[str, Any] = {}
+
+    def opener(request: Any) -> _Response:
+        seen["auth"] = request.get_header("Authorization")
+        return _Response(payload)
+
+    core._download_one(asset, tmp_path / "token.zip", None, opener, token="secret")
+    assert seen["auth"] == "Bearer secret"
+
+
+def test_download_release_assets_cancels_between_assets(tmp_path: Path) -> None:
+    """Cancellation between volumes stops before the next asset."""
+    first = _asset("StanzaWeaver-Windows.z01", b"one")
+    second = _asset("StanzaWeaver-Windows.zip", b"two")
+    with pytest.raises(core.DownloaderCancelled):
+        core.download_release_assets(
+            [first, second],
+            tmp_path,
+            opener=lambda _request: _Response(b"one"),
+            cancel=lambda: True,
+        )
+
+
+def test_http_json_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A supplied token is sent in the Authorization header."""
+    seen: dict[str, Any] = {}
+
+    def opener(request: Any, **_kwargs: Any) -> _Response:
+        seen["auth"] = request.get_header("Authorization")
+        return _Response(b'{"ok": 1}')
+
+    monkeypatch.setattr(core, "urlopen", opener)
+    assert core._http_json("https://example.test", token="secret") == {"ok": 1}
+    assert seen["auth"] == "Bearer secret"
+
+
 def test_download_one_resume_and_verify(tmp_path: Path) -> None:
     """A partial file is resumed with a Range request and verified."""
     payload = b"hello world"
