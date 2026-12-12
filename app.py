@@ -1807,29 +1807,44 @@ def _init_history_db() -> None:
         topic TEXT,
         template_name TEXT,
         poem TEXT,
-        created_at TEXT DEFAULT (datetime('now','localtime'))
+        created_at TEXT DEFAULT (datetime('now','localtime')),
+        pinned INTEGER NOT NULL DEFAULT 0
     )"""
     )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(history)")}
+    if "pinned" not in columns:
+        conn.execute("ALTER TABLE history ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
     conn.commit()
     conn.close()
 
 
 @app.route("/api/history", methods=["GET"])
 def api_get_history() -> Any:
-    """Read history records (latest 50).
+    """Read history records, optionally filtered by a search query.
 
     Returns:
-        JSON Response, list of history records.
+        JSON Response, list of history records (pinned first).
 
     """
     import sqlite3
 
     _init_history_db()
     hdb = get_history_db_path()
+    query = request.args.get("q", "").strip()
     conn = sqlite3.connect(str(hdb))
-    rows = conn.execute(
-        "SELECT id, topic, template_name, poem, created_at FROM history ORDER BY id DESC LIMIT 50"
-    ).fetchall()
+    if query:
+        pattern = f"%{query}%"
+        rows = conn.execute(
+            "SELECT id, topic, template_name, poem, created_at, pinned "
+            "FROM history WHERE topic LIKE ? OR template_name LIKE ? "
+            "OR poem LIKE ? ORDER BY pinned DESC, id DESC LIMIT 50",
+            (pattern, pattern, pattern),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT id, topic, template_name, poem, created_at, pinned "
+            "FROM history ORDER BY pinned DESC, id DESC LIMIT 50"
+        ).fetchall()
     conn.close()
     return jsonify(
         [
@@ -1839,10 +1854,43 @@ def api_get_history() -> Any:
                 "template_name": r[2],
                 "poem": r[3],
                 "created_at": r[4],
+                "pinned": bool(r[5]),
             }
             for r in rows
         ]
     )
+
+
+@app.route("/api/history/pin", methods=["POST"])
+def api_pin_history() -> Any:
+    """Pin or unpin one history record.
+
+    Returns:
+        JSON Response (success or error).
+
+    Raises:
+        400: Invalid request format.
+        403: CSRF token validation failed.
+
+    """
+    import sqlite3
+
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Invalid request format"}), 400
+    try:
+        record_id = int(str(data.get("id")))
+    except TypeError, ValueError:
+        return jsonify({"status": "error", "message": "Invalid record id"}), 400
+    pinned = bool(data.get("pinned"))
+    _init_history_db()
+    conn = sqlite3.connect(str(get_history_db_path()))
+    conn.execute("UPDATE history SET pinned = ? WHERE id = ?", (int(pinned), record_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"status": "ok", "pinned": pinned})
 
 
 @app.route("/api/history", methods=["POST"])

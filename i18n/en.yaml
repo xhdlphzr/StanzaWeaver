@@ -91,6 +91,11 @@ config_modal:
 
 history_modal:
   title: History
+  search: "Search"
+  search_placeholder: "Search topic, template, or poem..."
+  pin: "Pin"
+  unpin: "Unpin"
+  export_image: "Export image"
   close: Close
   empty: No records yet
 
