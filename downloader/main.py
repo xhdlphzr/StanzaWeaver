@@ -39,6 +39,20 @@ from src.version import get_version
 
 APP_TITLE = "StanzaWeaver Downloader"
 
+
+def resource_path(*parts: str) -> Path:
+    """Resolve a bundled resource path.
+
+    Args:
+        *parts: Path components below the resource root.
+
+    Returns:
+        Resource path.
+    """
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+    return root.joinpath(*parts)
+
+
 STRINGS: dict[str, dict[str, str]] = {
     "zh": {
         "language": "语言",
@@ -216,6 +230,14 @@ class DownloaderApp:
         self.root = root
         self.root.geometry("760x500")
         self.root.minsize(640, 420)
+        self.icon_image: tk.PhotoImage | None = None
+        icon_path = resource_path("assets", "Franx.png")
+        if icon_path.is_file():
+            try:
+                self.icon_image = tk.PhotoImage(file=str(icon_path))
+                self.root.iconphoto(True, self.icon_image)
+            except tk.TclError:
+                self.icon_image = None
         self.version = get_version()
         self.platform = platform_name()
         self.lang = detect_language()
@@ -452,7 +474,12 @@ class DownloaderApp:
                         self._set_status(
                             key, **(args if isinstance(args, dict) else {})
                         )
-                        self._append_log(self.tr(key))
+                        self._append_log(
+                            self.tr(
+                                key,
+                                **(args if isinstance(args, dict) else {}),
+                            )
+                        )
                     else:
                         self._set_status(str(payload))
                         self._append_log(self.tr(str(payload)))

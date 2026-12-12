@@ -11,6 +11,14 @@ from pathlib import Path
 root = Path(SPECPATH).parent
 version_json = root / "downloader" / "version.json"
 datas = [(str(version_json), ".")] if version_json.exists() else []
+for icon_name in ("Franx.png", "Franx.ico", "Franx.icns"):
+    icon_path = root / "assets" / icon_name
+    if icon_path.exists():
+        datas.append((str(icon_path), "assets"))
+icon_file = {
+    "win32": root / "assets" / "Franx.ico",
+    "darwin": root / "assets" / "Franx.icns",
+}.get(sys.platform)
 
 a = Analysis(
     [str(root / "downloader" / "main.py")],
@@ -41,6 +49,7 @@ exe = EXE(
     upx=False,
     # Keep macOS/Linux as a raw single-file executable; Windows hides the console.
     console=sys.platform != "win32",
+    icon=[str(icon_file)] if icon_file and icon_file.exists() else None,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

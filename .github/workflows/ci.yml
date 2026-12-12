@@ -90,6 +90,9 @@ jobs:
       - name: Build downloader smoke test
         run: uv run python scripts/build_downloader.py
 
+      - name: Build uninstaller smoke test
+        run: uv run python scripts/build_uninstaller.py
+
   # ------------------------------------------------------------------
   # CD: triggered on Release; after tests pass, package across platforms and
   #     upload split zips
@@ -160,6 +163,27 @@ jobs:
 
       - name: Build single-file downloader
         run: uv run python scripts/build_downloader.py
+
+      - name: Build uninstaller
+        run: uv run python scripts/build_uninstaller.py
+
+      - name: Install uninstaller into application directory
+        shell: bash
+        run: |
+          case "${RUNNER_OS}" in
+            Windows)
+              cp dist/StanzaWeaver-Uninstaller.exe dist/StanzaWeaver/StanzaWeaver-Uninstaller.exe
+              ;;
+            macOS|Linux)
+              cp dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller
+              chmod +x dist/StanzaWeaver/StanzaWeaver-Uninstaller
+              ;;
+            *)
+              echo "Unsupported runner: ${RUNNER_OS}" >&2
+              exit 1
+              ;;
+          esac
+          uv run python -c "from pathlib import Path; Path('dist/StanzaWeaver/.stanzaweaver-install').touch()"
 
       - name: Rename downloader asset
         shell: bash
