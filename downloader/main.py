@@ -76,6 +76,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "failed": "下载失败",
         "error": "错误",
         "extracted": "已解压到",
+        "shortcut_created": "已创建开始菜单快捷方式",
+        "shortcut_failed": "无法创建开始菜单快捷方式：{error}",
         "target_not_empty": "目标目录不是空的：\n{path}\n\n继续并覆盖？",
         "release_info": "版本：{tag}\n平台分卷：{count}\n下载大小：{size:.1f} MB\n目标：{target}",
         "no_admin": "需要管理员权限才能安装到系统目录。",
@@ -103,6 +105,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "failed": "Download failed",
         "error": "Error",
         "extracted": "Extracted to",
+        "shortcut_created": "Start Menu shortcut created",
+        "shortcut_failed": "Could not create Start Menu shortcut: {error}",
         "target_not_empty": "Target folder is not empty:\n{path}\n\nContinue and overwrite?",
         "release_info": "Release: {tag}\nPlatform assets: {count} volume(s)\nDownload size: {size:.1f} MB\nTarget: {target}",
         "no_admin": "Administrator privileges are required to install into a system directory.",
@@ -216,6 +220,93 @@ def default_target() -> Path:
     if sys.platform == "darwin":
         return Path("/Applications")
     return Path("/opt")
+
+
+def find_executable(root: Path) -> Path | None:
+    """Find the extracted StanzaWeaver executable.
+
+    Args:
+        root: Directory containing the extracted application tree.
+
+    Returns:
+        Executable path, or None.
+    """
+    candidates = [
+        root / "StanzaWeaver" / "StanzaWeaver.exe",
+        root / "StanzaWeaver" / "StanzaWeaver",
+        root / "StanzaWeaver.exe",
+        root / "StanzaWeaver",
+    ]
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def _powershell_quote(value: str) -> str:
+    """Quote a value for a PowerShell single-quoted string."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+def create_start_menu_shortcut(target: Path) -> Path:
+    """Create a Start Menu shortcut for the extracted application.
+
+    Args:
+        target: Directory containing the extracted application tree.
+
+    Returns:
+        Shortcut path.
+
+    Raises:
+        RuntimeError: When the executable or Start Menu directory is missing,
+            or PowerShell cannot create the shortcut.
+    """
+    executable = find_executable(target)
+    if executable is None:
+        raise RuntimeError("StanzaWeaver executable was not found")
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        raise RuntimeError("APPDATA is not set")
+    shortcut = (
+        Path(appdata)
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / "StanzaWeaver"
+        / "StanzaWeaver.lnk"
+    )
+    shortcut.parent.mkdir(parents=True, exist_ok=True)
+    script = (
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut("
+        + _powershell_quote(str(shortcut))
+        + ");"
+        + "$s.TargetPath="
+        + _powershell_quote(str(executable))
+        + ";"
+        + "$s.WorkingDirectory="
+        + _powershell_quote(str(executable.parent))
+        + ";"
+        + "$s.IconLocation="
+        + _powershell_quote(f"{executable},0")
+        + ";"
+        + "$s.Save()"
+    )
+    completed = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(completed.stderr.strip() or "PowerShell failed")
+    return shortcut
 
 
 class DownloaderApp:
@@ -589,6 +680,28 @@ class DownloaderApp:
             )
             self.messages.put(("status", {"key": "verifying", "args": {}}))
             extract_release(parts, target)
+            if sys.platform == "win32":
+                try:
+                    shortcut = create_start_menu_shortcut(target)
+                    self.messages.put(
+                        (
+                            "status",
+                            {
+                                "key": "shortcut_created",
+                                "args": {"path": str(shortcut)},
+                            },
+                        )
+                    )
+                except Exception as e:  # noqa: BLE001 - shortcut is best effort
+                    self.messages.put(
+                        (
+                            "status",
+                            {
+                                "key": "shortcut_failed",
+                                "args": {"error": str(e)},
+                            },
+                        )
+                    )
             shutil.rmtree(cache, ignore_errors=True)
             self.messages.put(("done", str(target)))
         except DownloaderCancelled:
@@ -620,13 +733,7 @@ class DownloaderApp:
     def _launch(self) -> None:
         """Launch the extracted application executable."""
         root = Path(self.target_dir.get()).expanduser()
-        candidates = [
-            root / "StanzaWeaver" / "StanzaWeaver.exe",
-            root / "StanzaWeaver" / "StanzaWeaver",
-            root / "StanzaWeaver.exe",
-            root / "StanzaWeaver",
-        ]
-        executable = next((p for p in candidates if p.is_file()), None)
+        executable = find_executable(root)
         if executable is None:
             messagebox.showerror(APP_TITLE, "Could not find StanzaWeaver executable")
             return

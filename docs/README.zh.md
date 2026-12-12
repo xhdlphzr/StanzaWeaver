@@ -159,6 +159,8 @@ flowchart TD
 
 ## 桌面下载与更新检查
 
+Windows 下载完成后会在**开始菜单**中添加快捷方式；卸载器会显示卸载进度，并删除应用文件和快捷方式。
+
 解压后的应用目录里包含 `StanzaWeaver-Uninstaller`，双击后会弹出确认框；确认后删除应用文件，但保留 `~/.stanza_weaver` 用户数据。
 
 下载器提供中文/English 语言切换，并在启动时申请管理员权限，默认安装到 Windows 的 `Program Files`、macOS 的 `/Applications` 或 Linux 的 `/opt`。

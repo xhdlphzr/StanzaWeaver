@@ -5,23 +5,26 @@
 
 The uninstaller lives inside the application directory. It asks for
 confirmation, copies itself to a temporary location so Windows can release the
-running executable, then removes the application directory. User data in
-``~/.stanza_weaver`` is intentionally preserved.
+running executable, then shows a progress window while removing every file in
+the application directory. User data in ``~/.stanza_weaver`` is intentionally
+preserved.
 """
 
 from __future__ import annotations
 
 import ctypes
 import os
+import queue
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from typing import Any
 
 APP_TITLE = "StanzaWeaver Uninstaller"
@@ -118,68 +121,167 @@ def _set_icon(root: tk.Tk) -> tk.PhotoImage | None:
         return None
 
 
-def _delete_root(root: Path) -> None:
-    """Delete an installation directory, retrying transient Windows locks.
+def _shortcut_paths() -> list[Path]:
+    """Return Start Menu shortcut paths created by the downloader."""
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return []
+    programs = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    return [
+        programs / "StanzaWeaver.lnk",
+        programs / "StanzaWeaver" / "StanzaWeaver.lnk",
+    ]
 
-    Args:
-        root: Installation directory.
-    """
-    try:
-        os.chdir(tempfile.gettempdir())
-    except OSError:
-        pass
 
-    def _on_remove_error(function: Any, path: str, _error: BaseException) -> None:
+def _remove_shortcuts() -> list[str]:
+    """Remove Start Menu shortcuts and return non-fatal errors."""
+    errors: list[str] = []
+    for path in _shortcut_paths():
         try:
-            os.chmod(path, 0o700)
-            function(path)
-        except OSError:
-            pass
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            errors.append(f"{path}: {e}")
+        if path.parent.name == "StanzaWeaver":
+            try:
+                path.parent.rmdir()
+            except OSError:
+                pass
+    return errors
 
-    last_error: Exception | None = None
-    for _ in range(20):
+
+def _retry_remove_file(path: Path) -> None:
+    """Remove one file with retries for transient Windows locks."""
+    last_error: OSError | None = None
+    for _ in range(10):
         try:
-            shutil.rmtree(root, onexc=_on_remove_error)
-            return
-        except FileNotFoundError:
+            path.unlink(missing_ok=True)
             return
         except OSError as e:
             last_error = e
-            time.sleep(0.3)
-    # The contents may be gone while Windows still holds the directory handle.
-    # Remove the now-empty directory explicitly once more.
-    for _ in range(20):
-        if not root.exists():
-            return
-        try:
-            root.rmdir()
-            return
-        except OSError as e:
-            last_error = e
-            time.sleep(0.3)
+            try:
+                os.chmod(path, 0o700)
+            except OSError:
+                pass
+            time.sleep(0.2)
     if last_error is not None:
         raise last_error
 
 
-def _perform_delete(root: Path) -> None:
-    """Delete the installation directory and report the result.
+def _delete_tree(root: Path, progress: Any) -> list[str]:
+    """Delete every entry under root while reporting progress.
 
     Args:
         root: Installation directory.
+        progress: Callback ``(done, total)``.
+
+    Returns:
+        Non-fatal deletion errors.
     """
-    try:
-        _delete_root(root)
-    except OSError as e:
-        hidden = tk.Tk()
-        hidden.withdraw()
-        messagebox.showerror(APP_TITLE, f"Uninstall failed:\n{e}")
-        hidden.destroy()
-        raise SystemExit(1) from e
+    entries: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+        current = Path(dirpath)
+        entries.extend(current / name for name in filenames)
+        entries.extend(current / name for name in dirnames)
+    total = max(len(entries), 1)
+    errors: list[str] = []
+    for index, path in enumerate(entries, 1):
+        try:
+            if path.is_dir() and not path.is_symlink():
+                path.rmdir()
+            else:
+                _retry_remove_file(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            errors.append(f"{path}: {e}")
+        progress(index, total)
+    for _ in range(20):
+        if not root.exists():
+            break
+        try:
+            root.rmdir()
+            break
+        except OSError:
+            time.sleep(0.2)
+    return errors
 
 
-def _run_delete_mode(root: Path) -> None:
-    """Run the temporary copy that removes the old installation."""
-    _perform_delete(root)
+class _UninstallWindow:
+    """Progress window for the temporary uninstaller process."""
+
+    def __init__(self, root: Path) -> None:
+        """Create the progress window and start deletion.
+
+        Args:
+            root: Installation directory.
+        """
+        self.install_root = root
+        self.window = tk.Tk()
+        self.window.title(APP_TITLE)
+        self.window.geometry("460x160")
+        self.window.resizable(False, False)
+        self.icon = _set_icon(self.window)
+        self.status = tk.StringVar(value="Removing application files...")
+        self.progress = tk.DoubleVar(value=0.0)
+        ttk.Label(
+            self.window,
+            text="Uninstalling StanzaWeaver",
+            font=("", 14, "bold"),
+        ).pack(anchor=tk.W, padx=20, pady=(18, 4))
+        ttk.Label(self.window, textvariable=self.status).pack(anchor=tk.W, padx=20)
+        ttk.Progressbar(
+            self.window,
+            variable=self.progress,
+            maximum=100.0,
+            mode="determinate",
+        ).pack(fill=tk.X, padx=20, pady=10)
+        self.messages: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self.window.after(80, self._poll)
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def _worker(self) -> None:
+        """Delete files in a background thread."""
+        shortcut_errors = _remove_shortcuts()
+        errors = _delete_tree(
+            self.install_root,
+            lambda done, total: self.messages.put(("progress", (done, total))),
+        )
+        self.messages.put(("done", shortcut_errors + errors))
+
+    def _poll(self) -> None:
+        """Update the progress UI from worker messages."""
+        try:
+            while True:
+                kind, payload = self.messages.get_nowait()
+                if kind == "progress":
+                    done, total = payload
+                    self.progress.set(min(100.0, done * 100.0 / total))
+                    self.status.set(f"Removing application files... {done}/{total}")
+                elif kind == "done":
+                    self.progress.set(100.0)
+                    errors = list(payload)
+                    if errors:
+                        self.status.set("Uninstall completed with errors")
+                        messagebox.showerror(
+                            APP_TITLE,
+                            "Some files could not be removed:\n\n"
+                            + "\n".join(errors[:8]),
+                        )
+                    else:
+                        self.status.set("Uninstall complete")
+                        messagebox.showinfo(
+                            APP_TITLE,
+                            "StanzaWeaver has been uninstalled.",
+                        )
+                    self.window.destroy()
+                    return
+        except queue.Empty:
+            pass
+        self.window.after(80, self._poll)
+
+    def run(self) -> None:
+        """Run the progress window."""
+        self.window.mainloop()
 
 
 def _copy_and_relaunch(root: Path) -> None:
@@ -197,6 +299,11 @@ def _copy_and_relaunch(root: Path) -> None:
         [str(target), "--delete-root", str(root)],
         cwd=str(temp_dir),
     )
+
+
+def _run_delete_mode(root: Path) -> None:
+    """Run the temporary copy that removes the old installation."""
+    _UninstallWindow(root).run()
 
 
 def main() -> None:
