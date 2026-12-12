@@ -91,6 +91,11 @@ config_modal:
 
 history_modal:
   title: 历史记录
+  search: "搜索"
+  search_placeholder: "搜索主题、模板或诗句..."
+  pin: "置顶"
+  unpin: "取消置顶"
+  export_image: "导出图片"
   close: 关闭
   empty: 暂无记录
 

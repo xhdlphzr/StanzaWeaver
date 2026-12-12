@@ -352,6 +352,21 @@
     <div id="history-modal" class="modal hidden">
       <div class="modal-content modal-wide">
         <h2 data-i18n="history_modal.title">历史记录</h2>
+        <div class="history-search-row">
+          <input
+            id="history-search"
+            type="text"
+            data-i18n-placeholder="history_modal.search_placeholder"
+            placeholder="搜索主题、模板或诗句..."
+          />
+          <button
+            id="btn-history-search"
+            class="btn-secondary"
+            data-i18n="history_modal.search"
+          >
+            搜索
+          </button>
+        </div>
         <div id="history-list" class="history-list"></div>
         <div class="modal-actions">
           <button
@@ -821,6 +836,14 @@
         document
           .getElementById("btn-close-history")
           .addEventListener("click", closeHistory);
+        document
+          .getElementById("btn-history-search")
+          .addEventListener("click", openHistory);
+        document
+          .getElementById("history-search")
+          .addEventListener("keydown", function (e) {
+            if (e.key === "Enter") openHistory();
+          });
 
         const topicEl = document.getElementById("topic");
         topicEl.addEventListener("input", function () {
@@ -2334,9 +2357,70 @@
         });
       }
 
+      function pinHistory(item) {
+        fetch("/api/history/pin", {
+          method: "POST",
+          headers: Object.assign(
+            { "Content-Type": "application/json" },
+            csrfHeaders(),
+          ),
+          body: JSON.stringify({ id: item.id, pinned: !item.pinned }),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (resp) {
+            if (resp && resp.status === "ok") openHistory();
+          })
+          .catch(function () {
+            showToast(t("toast.error_default"), "error");
+          });
+      }
+
+      function exportHistoryImage(item) {
+        const canvas = document.createElement("canvas");
+        const width = 1000;
+        const lines = String(item.poem || "").split("\n");
+        const bodyLineHeight = 54;
+        const height = 260 + Math.max(1, lines.length) * bodyLineHeight;
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.fillStyle = "#fbf6ec";
+        ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = "#3d3226";
+        ctx.textAlign = "center";
+        ctx.font = '34px "Noto Serif SC", "SimSun", serif';
+        ctx.fillText(item.topic || "StanzaWeaver", width / 2, 80);
+        ctx.font = '18px "Noto Serif SC", "SimSun", serif';
+        ctx.fillStyle = "#8b7355";
+        ctx.fillText(
+          String(item.template_name || "") + " · " + String(item.created_at || ""),
+          width / 2,
+          125,
+        );
+        ctx.fillStyle = "#3d3226";
+        ctx.font = '30px "Noto Serif SC", "SimSun", serif';
+        lines.forEach(function (line, index) {
+          ctx.fillText(line, width / 2, 210 + index * bodyLineHeight);
+        });
+        canvas.toBlob(function (blob) {
+          if (!blob) return;
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(blob);
+          link.download = "stanzaweaver-history-" + item.id + ".png";
+          link.click();
+          setTimeout(function () {
+            URL.revokeObjectURL(link.href);
+          }, 1000);
+        });
+      }
+
       function openHistory() {
         document.getElementById("history-modal").classList.remove("hidden");
-        fetch("/api/history")
+        const query = document.getElementById("history-search").value.trim();
+        fetch("/api/history?q=" + encodeURIComponent(query))
           .then(function (r) {
             return r.json();
           })
@@ -2350,22 +2434,48 @@
             list.innerHTML = "";
             data.forEach(function (item) {
               const div = document.createElement("div");
-              div.className = "history-item";
-              div.innerHTML =
-                '<div class="history-meta">' +
-                '<span class="history-topic">' +
-                escapeHtml(item.topic) +
-                "</span>" +
-                '<span class="history-template">' +
-                escapeHtml(item.template_name) +
-                "</span>" +
-                '<span class="history-time">' +
-                escapeHtml(item.created_at) +
-                "</span>" +
-                "</div>" +
-                '<div class="history-poem">' +
-                escapeHtml(item.poem).replace(/\n/g, "<br>") +
-                "</div>";
+              div.className =
+                "history-item" + (item.pinned ? " history-item-pinned" : "");
+              const meta = document.createElement("div");
+              meta.className = "history-meta";
+              const topic = document.createElement("span");
+              topic.className = "history-topic";
+              topic.textContent = item.topic || "";
+              const template = document.createElement("span");
+              template.className = "history-template";
+              template.textContent = item.template_name || "";
+              const time = document.createElement("span");
+              time.className = "history-time";
+              time.textContent = item.created_at || "";
+              meta.appendChild(topic);
+              meta.appendChild(template);
+              meta.appendChild(time);
+              div.appendChild(meta);
+              const poem = document.createElement("div");
+              poem.className = "history-poem";
+              poem.textContent = item.poem || "";
+              div.appendChild(poem);
+              const actions = document.createElement("div");
+              actions.className = "history-actions";
+              const pin = document.createElement("button");
+              pin.className = "history-action" + (item.pinned ? " active" : "");
+              pin.textContent = "\uD83D\uDCCC";
+              pin.title = t(
+                item.pinned ? "history_modal.unpin" : "history_modal.pin",
+              );
+              pin.addEventListener("click", function () {
+                pinHistory(item);
+              });
+              const exportButton = document.createElement("button");
+              exportButton.className = "history-action";
+              exportButton.textContent = "\uD83D\uDDBC\uFE0F";
+              exportButton.title = t("history_modal.export_image");
+              exportButton.addEventListener("click", function () {
+                exportHistoryImage(item);
+              });
+              actions.appendChild(pin);
+              actions.appendChild(exportButton);
+              div.appendChild(actions);
               list.appendChild(div);
             });
           })
