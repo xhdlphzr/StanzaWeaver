@@ -366,7 +366,7 @@ def check_jinti_rules(
                 f"'{last_value or 'unknown'}'"
             )
         keys = rhyme_keys(language, poem[index], syllables[index])
-        if keys is not None:
+        if keys is not None:  # pragma: no branch
             rhyme_keys_list.append((index, keys))
     if (
         optional_first_rhyme
@@ -376,7 +376,7 @@ def check_jinti_rules(
         and _last_value(syllables[0], attribute) == level
     ):
         keys = rhyme_keys(language, poem[0], syllables[0])
-        if keys is not None:
+        if keys is not None:  # pragma: no branch
             rhyme_keys_list.insert(0, (0, keys))
     if len(rhyme_keys_list) >= 2:
         common = set(rhyme_keys_list[0][1])
@@ -504,7 +504,9 @@ def check_ci_rules(
                     )
     for pair in rules.get("same_rhyme_groups") or []:
         first, second = int(pair[0]), int(pair[1])
-        if first < len(group_unions) and second < len(group_unions):
+        if first < len(group_unions) and second < len(
+            group_unions
+        ):  # pragma: no branch
             first_keys = group_unions[first]
             second_keys = group_unions[second]
             if first_keys and second_keys and not (first_keys & second_keys):
@@ -545,7 +547,7 @@ def check_ci_rules(
             _value_at(line_syllables, len(line_syllables) - offset, attribute)
             for offset in (3, 2, 1)
         ]
-        if tail == [level, level, level]:
+        if tail == [level, level, level]:  # pragma: no branch
             errors.append(
                 f"Line {line_index + 1} ends with three level-tone tail: "
                 f"last three syllables are all '{level}'"

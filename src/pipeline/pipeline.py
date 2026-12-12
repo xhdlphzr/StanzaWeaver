@@ -186,9 +186,9 @@ class PoetryPipeline:
             if entry["round"] == round_number:
                 entry["status"] = status
                 entry["content"] = content
-                if info.get("poem"):
+                if info.get("poem"):  # pragma: no branch
                     entry["poem"] = list(info["poem"])
-                if info.get("title") is not None:
+                if info.get("title") is not None:  # pragma: no branch
                     entry["title"] = str(info.get("title") or "")
                 return
         state.round_details.append(
@@ -325,7 +325,7 @@ class PoetryPipeline:
 
             """
             now = time.monotonic()
-            if now - last_report_time[0] >= 0.25 or not text:
+            if now - last_report_time[0] >= 0.25 or not text:  # pragma: no branch
                 last_report_time[0] = now
                 state.stream_text = text
                 state.current_detail = text

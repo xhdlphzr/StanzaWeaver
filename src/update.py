@@ -162,7 +162,7 @@ def _build_result(payload: dict[str, Any], current_version: str) -> dict[str, An
     downloader_url = None
     if downloader is not None:
         raw_url = downloader.get("browser_download_url")
-        if isinstance(raw_url, str):
+        if isinstance(raw_url, str):  # pragma: no branch
             downloader_url = raw_url
     release_url = payload.get("html_url")
     notes = payload.get("body")

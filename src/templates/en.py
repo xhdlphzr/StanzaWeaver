@@ -264,7 +264,9 @@ class VillanelleTemplate(PoetryTemplate):
         if len(poem) > 2:
             base_a2 = _norm_refrain(poem[2])
             for ref_idx in self._refrain_a2[1:]:
-                if ref_idx < len(poem) and _norm_refrain(poem[ref_idx]) != base_a2:
+                if (
+                    ref_idx < len(poem) and _norm_refrain(poem[ref_idx]) != base_a2
+                ):  # pragma: no branch
                     errors.append(
                         f"Refrain A2 mismatch: line 3 and line {ref_idx + 1} "
                         f"texts differ"

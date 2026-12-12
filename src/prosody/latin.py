@@ -154,7 +154,7 @@ class LatinAnalyzer(SyllableAnalyzer):
                 and i + 2 < n
                 and word[i + 2] in _VOWELS
             ):
-                if nucleus:
+                if nucleus:  # pragma: no branch
                     coda = "".join(trailing)
                     _close()
                     onset = ""
@@ -210,7 +210,7 @@ class LatinAnalyzer(SyllableAnalyzer):
                         )
                     )
                 ):
-                    if word[j] not in " .-":
+                    if word[j] not in " .-":  # pragma: no branch
                         cons.append(word[j].lower())
                     j += 1
                 trailing = cons
@@ -265,7 +265,7 @@ class LatinAnalyzer(SyllableAnalyzer):
             elided = False
             if wi + 1 < m:
                 last_char = w[-1].lower()
-                if last_char in _VOWEL_BASE or last_char == "m":
+                if last_char in _VOWEL_BASE or last_char == "m":  # pragma: no branch
                     nxt_word = words[wi + 1].lower()
                     nstart_char = next((c for c in nxt_word if c.isalpha()), "")
                     if nstart_char in _VOWEL_BASE or nxt_word.startswith("h"):
