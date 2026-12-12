@@ -124,6 +124,7 @@ class _FakeWriter(WriterAI):
             start_round: Starting round number (unused).
             title: Current title (returned unchanged).
             punctuation: Current punctuation (returned unchanged).
+            pause: Optional pause callback (unused in this fake).
 
         Returns:
             Preset RefineResult (title/punctuation come from the arguments).
