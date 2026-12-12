@@ -129,9 +129,7 @@ def _delete_root(root: Path) -> None:
     except OSError:
         pass
 
-    def _on_remove_error(
-        function: Any, path: str, _error: BaseException
-    ) -> None:
+    def _on_remove_error(function: Any, path: str, _error: BaseException) -> None:
         try:
             os.chmod(path, 0o700)
             function(path)
