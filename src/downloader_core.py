@@ -66,9 +66,7 @@ def _check_cancel(cancel: CancelCallback | None) -> None:
         raise DownloaderCancelled("Download cancelled")
 
 
-def partial_download_bytes(
-    assets: list[dict[str, Any]], directory: Path
-) -> int:
+def partial_download_bytes(assets: list[dict[str, Any]], directory: Path) -> int:
     """Return the number of bytes already downloaded into ``.part`` files.
 
     Args:
