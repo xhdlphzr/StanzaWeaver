@@ -103,6 +103,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
+    env:
+      WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      MACOS_CERT_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+      MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+      MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -173,6 +183,49 @@ jobs:
               ;;
           esac
           mv "$src" "$dst"
+
+      # ---------- Optional Windows Authenticode signing ----------
+      - name: Sign Windows binaries
+        if: runner.os == 'Windows' && env.WINDOWS_CERT_BASE64 != ''
+        shell: pwsh
+        run: |
+          $cert = Join-Path $env:RUNNER_TEMP "stanzaweaver.pfx"
+          [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          foreach ($file in @("dist\StanzaWeaver\StanzaWeaver.exe", "dist\StanzaWeaver-Downloader-Windows.exe")) {
+            if (Test-Path $file) {
+              & $signtool.FullName sign /fd sha256 /f $cert /p $env:WINDOWS_CERT_PASSWORD `
+                /tr http://timestamp.digicert.com /td sha256 $file
+              if ($LASTEXITCODE -ne 0) { throw "Signing failed for $file" }
+            }
+          }
+
+      # ---------- Optional macOS codesign / notarization ----------
+      - name: Sign macOS binaries
+        if: runner.os == 'macOS' && env.MACOS_CERT_BASE64 != ''
+        shell: bash
+        run: |
+          CERT="$RUNNER_TEMP/stanzaweaver.p12"
+          echo "$MACOS_CERT_BASE64" | base64 --decode > "$CERT"
+          KEYCHAIN="$RUNNER_TEMP/stanzaweaver.keychain-db"
+          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT" -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          for target in "dist/StanzaWeaver/StanzaWeaver" "dist/StanzaWeaver-Downloader-macOS"; do
+            if [ -f "$target" ]; then
+              codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$target"
+              codesign --verify --strict --verbose=2 "$target"
+            fi
+          done
+          if [ -n "$MACOS_NOTARY_APPLE_ID" ] && [ -n "$MACOS_NOTARY_PASSWORD" ] && [ -n "$MACOS_NOTARY_TEAM_ID" ]; then
+            ditto -c -k --keepParent dist/StanzaWeaver "$RUNNER_TEMP/StanzaWeaver-notarize.zip"
+            xcrun notarytool submit "$RUNNER_TEMP/StanzaWeaver-notarize.zip"               --apple-id "$MACOS_NOTARY_APPLE_ID"               --password "$MACOS_NOTARY_PASSWORD"               --team-id "$MACOS_NOTARY_TEAM_ID" --wait
+          fi
 
       # ---------- Split compression (uniform zip -s 1g) ----------
       - name: Compress into 1GB volumes
