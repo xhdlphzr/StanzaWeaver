@@ -46,6 +46,22 @@ sequence:
   per_label: 逐首格律
   poem_ordinal: "第{n}首"
 
+editor:
+  open: 编辑诗稿
+  title: 编辑诗稿
+  title_label: 标题
+  lines_label: 诗句（每行一句）
+  pause: 暂停 AI
+  resume: 继续 AI
+  pausing: 正在暂停...
+  save: 应用修改
+  cancel: 取消
+  saved: 修改已保存
+  valid: 格律通过
+  invalid: 格律未通过
+  syllables: "字数：{counts}"
+  validation_failed: 校验失败，请稍后重试
+
 update:
   title: 检查更新
   current: "当前版本：{version}"
@@ -175,6 +191,10 @@ steps:
   step_title_format: "第 {n} 步：{name}"
   refine_round_label: "第 {n} 轮"
   refine_round_waiting: "等待本轮消息…"
+  manual_edit_label: "手动修改"
+  use_round: "采用此轮"
+  revert_round: "回退上一轮"
+  round_applied: "已采用该轮诗稿"
 
 tools:
   search_words: 搜索候选词

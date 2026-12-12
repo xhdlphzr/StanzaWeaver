@@ -192,6 +192,13 @@
             >
               开始生成
             </button>
+            <button
+              id="btn-pause"
+              class="btn-secondary hidden"
+              data-i18n="editor.pause"
+            >
+              暂停
+            </button>
           </div>
         </section>
 
@@ -218,6 +225,14 @@
               title="复制诗稿"
             >
               &#128203;
+            </button>
+            <button
+              id="btn-edit-poem"
+              class="btn-copy"
+              data-i18n-title="editor.open"
+              title="编辑诗稿"
+            >
+              &#9998;
             </button>
           </div>
           <div id="poem-display"></div>
@@ -375,6 +390,38 @@
             data-i18n="history_modal.close"
           >
             关闭
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="poem-editor-modal" class="modal hidden">
+      <div class="modal-content modal-wide">
+        <h2 data-i18n="editor.title">编辑诗稿</h2>
+        <div class="field">
+          <label data-i18n="editor.title_label">标题</label>
+          <input id="poem-editor-title" type="text" />
+        </div>
+        <div class="field">
+          <label data-i18n="editor.lines_label">诗句（每行一句）</label>
+          <textarea id="poem-editor-lines" class="poem-editor-lines"></textarea>
+        </div>
+        <div id="poem-editor-status" class="update-status"></div>
+        <div id="poem-editor-errors" class="poem-editor-errors"></div>
+        <div class="modal-actions">
+          <button
+            id="btn-save-poem"
+            class="btn-primary"
+            data-i18n="editor.save"
+          >
+            应用修改
+          </button>
+          <button
+            id="btn-close-poem"
+            class="btn-secondary"
+            data-i18n="editor.cancel"
+          >
+            取消
           </button>
         </div>
       </div>
@@ -634,6 +681,8 @@
         return { "X-CSRF-Token": CSRF_TOKEN };
       }
       let isGenerating = false;
+      let isPaused = false;
+      let lastTitle = "";
       let llmDisabled = true;
       let llmConnected = false;
       let lastPoem = [];
@@ -662,6 +711,16 @@
           gen.textContent = t("generate.button");
         }
         document.getElementById("btn-feedback").disabled = llmDisabled;
+        const pause = document.getElementById("btn-pause");
+        if (pause) {
+          pause.classList.toggle("hidden", !isGenerating);
+          pause.disabled = false;
+          pause.textContent = isPaused
+            ? t("editor.resume")
+            : t("editor.pause");
+        }
+        const edit = document.getElementById("btn-edit-poem");
+        if (edit) edit.classList.toggle("hidden", !lastPoem.length);
       }
 
       document.addEventListener("DOMContentLoaded", () => {
@@ -690,6 +749,24 @@
         document
           .getElementById("btn-generate")
           .addEventListener("click", startGenerate);
+        document
+          .getElementById("btn-pause")
+          .addEventListener("click", togglePauseGeneration);
+        document
+          .getElementById("btn-edit-poem")
+          .addEventListener("click", openPoemEditor);
+        document
+          .getElementById("btn-save-poem")
+          .addEventListener("click", savePoemEdit);
+        document
+          .getElementById("btn-close-poem")
+          .addEventListener("click", closePoemEditor);
+        document
+          .getElementById("poem-editor-lines")
+          .addEventListener("input", function () {
+            clearTimeout(manualEditTimer);
+            manualEditTimer = setTimeout(validatePoemDraft, 300);
+          });
         document
           .getElementById("mode-select")
           .addEventListener("change", applyMode);
@@ -916,6 +993,16 @@
           });
 
         socket.on("progress", handleProgress);
+        socket.on("paused", handlePaused);
+        socket.on("pause_requested", function () {
+          document.getElementById("btn-pause").disabled = true;
+          showToast(t("editor.pausing"), "warning");
+        });
+        socket.on("manual_edit_saved", handleManualEditSaved);
+        socket.on("manual_edit_error", function (data) {
+          document.getElementById("poem-editor-errors").textContent =
+            (data.errors || []).join("\n");
+        });
         socket.on("done", handleDone);
         socket.on("sequence_progress", handleSequenceProgress);
         socket.on("sequence_done", handleSequenceDone);
@@ -1455,6 +1542,7 @@
             }
           }
           isGenerating = true;
+          isPaused = false;
           applyButtonStates();
           document.getElementById("progress-section").classList.add("hidden");
           document.getElementById("poem-section").classList.add("hidden");
@@ -1482,6 +1570,8 @@
         }
 
         isGenerating = true;
+        isPaused = false;
+        lastTitle = "";
         applyButtonStates();
         document.getElementById("progress-section").classList.remove("hidden");
         document.getElementById("poem-section").classList.remove("hidden");
@@ -1559,6 +1649,7 @@
         if (!feedback || isGenerating) return;
 
         isGenerating = true;
+        isPaused = false;
         applyButtonStates();
         document.getElementById("checker-inline").classList.add("hidden");
         document.getElementById("tool-status").classList.add("hidden");
@@ -1684,6 +1775,14 @@
           roundBody.className = "step-round-body collapsed";
           const pre = document.createElement("pre");
           roundBody.appendChild(pre);
+          const diff = document.createElement("div");
+          diff.className = "step-round-diff hidden";
+          const diffPre = document.createElement("pre");
+          diff.appendChild(diffPre);
+          roundBody.appendChild(diff);
+          const actions = document.createElement("div");
+          actions.className = "step-round-actions";
+          roundBody.appendChild(actions);
           card.appendChild(header);
           card.appendChild(roundBody);
           body.appendChild(card);
@@ -1710,13 +1809,77 @@
           : "running";
         card.classList.add(status);
         const roundTitle = card.querySelector(".step-round-title");
-        roundTitle.textContent = t("steps.refine_round_label", {
-          n: roundNumber,
-        });
-        const pre = card.querySelector(".step-round-body pre");
+        roundTitle.textContent =
+          round.status === "manual"
+            ? t("steps.manual_edit_label")
+            : t("steps.refine_round_label", { n: roundNumber });
+        const pre = card.querySelector(".step-round-body > pre");
         const content = round.content || t("steps.refine_round_waiting");
         if (pre.textContent !== content) pre.textContent = content;
+        card._round = round;
         updateRoundCaret(card);
+      }
+
+      function poemDiff(previous, current) {
+        const oldLines = Array.isArray(previous) ? previous : [];
+        const newLines = Array.isArray(current) ? current : [];
+        const total = Math.max(oldLines.length, newLines.length);
+        const diff = [];
+        for (let i = 0; i < total; i++) {
+          if ((oldLines[i] || "") !== (newLines[i] || "")) {
+            if (oldLines[i]) diff.push("- " + oldLines[i]);
+            if (newLines[i]) diff.push("+ " + newLines[i]);
+          }
+        }
+        return diff.join("\n");
+      }
+
+      function applyRoundSnapshot(round) {
+        if (!round || !Array.isArray(round.poem) || !round.poem.length) return;
+        lastTitle = round.title || "";
+        lastPoem = lastTitle ? [lastTitle].concat(round.poem) : round.poem.slice();
+        renderPoemContent(
+          document.getElementById("poem-display"),
+          lastTitle,
+          "",
+          round.poem,
+          true,
+          true,
+        );
+        socket.emit("manual_edit", {
+          title: lastTitle,
+          lines: round.poem,
+        });
+        showToast(t("steps.round_applied"), "success");
+        applyButtonStates();
+      }
+
+      function renderRoundDiff(card, round, previous) {
+        const diffBox = card.querySelector(".step-round-diff");
+        const diffPre = diffBox.querySelector("pre");
+        const text = poemDiff(previous, round.poem);
+        diffPre.textContent = text;
+        diffBox.classList.toggle("hidden", !text);
+        const actions = card.querySelector(".step-round-actions");
+        actions.innerHTML = "";
+        if (!Array.isArray(round.poem) || !round.poem.length) return;
+        const use = document.createElement("button");
+        use.className = "history-action";
+        use.textContent = t("steps.use_round");
+        use.addEventListener("click", function () {
+          applyRoundSnapshot(round);
+        });
+        actions.appendChild(use);
+        if (Array.isArray(previous) && previous.length) {
+          const previousRound = { poem: previous, title: round.title };
+          const back = document.createElement("button");
+          back.className = "history-action";
+          back.textContent = t("steps.revert_round");
+          back.addEventListener("click", function () {
+            applyRoundSnapshot(previousRound);
+          });
+          actions.appendChild(back);
+        }
       }
 
       function renderRefineRounds(list, rounds) {
@@ -1727,9 +1890,17 @@
           el.remove();
         });
         let latest = 0;
+        let previousPoem = null;
         rounds.forEach(function (round) {
           latest = Math.max(latest, Number(round.round) || 0);
           ensureRefineRound(body, round);
+          const card = body.querySelector(
+            '.step-round[data-round="' + round.round + '"]',
+          );
+          if (card) renderRoundDiff(card, round, previousPoem);
+          if (Array.isArray(round.poem) && round.poem.length) {
+            previousPoem = round.poem;
+          }
         });
         const title = item.querySelector(".step-title");
         title.textContent = stepTitleText(3) + " (" + latest + ")";
@@ -1952,6 +2123,8 @@
 
       function handleDone(data) {
         isGenerating = false;
+        isPaused = false;
+        lastTitle = data.title || "";
         applyButtonStates();
 
         const poem = data.final_poem || data.draft || [];
@@ -2141,6 +2314,7 @@
       function handleError(data) {
         showToast(data.message || t("toast.error_default"), "error");
         isGenerating = false;
+        isPaused = false;
         applyButtonStates();
       }
 
@@ -2415,6 +2589,138 @@
             URL.revokeObjectURL(link.href);
           }, 1000);
         });
+      }
+
+      let manualEditTimer = null;
+
+      function togglePauseGeneration() {
+        if (!isGenerating) return;
+        if (isPaused) {
+          isPaused = false;
+          applyButtonStates();
+          socket.emit("resume_generation");
+        } else {
+          socket.emit("pause_generation");
+          document.getElementById("btn-pause").disabled = true;
+        }
+      }
+
+      function handlePaused(data) {
+        isPaused = true;
+        isGenerating = true;
+        if (Array.isArray(data.draft) && data.draft.length) {
+          lastPoem = data.draft.slice();
+          lastTitle = data.title || "";
+          renderPoemContent(
+            document.getElementById("poem-display"),
+            lastTitle,
+            data.formatted_poem,
+            lastPoem,
+            true,
+            true,
+          );
+        }
+        applyButtonStates();
+        document.getElementById("btn-pause").disabled = false;
+        document.getElementById("btn-pause").textContent = t("editor.resume");
+        openPoemEditor();
+      }
+
+      function openPoemEditor() {
+        let body = lastPoem.slice();
+        if (lastTitle && body.length && String(body[0]).trim() === lastTitle.trim()) {
+          body = body.slice(1);
+        }
+        document.getElementById("poem-editor-title").value = lastTitle;
+        document.getElementById("poem-editor-lines").value = body.join("\n");
+        document.getElementById("poem-editor-errors").textContent = "";
+        document.getElementById("poem-editor-status").textContent = "";
+        document.getElementById("poem-editor-modal").classList.remove("hidden");
+        validatePoemDraft();
+      }
+
+      function closePoemEditor() {
+        document.getElementById("poem-editor-modal").classList.add("hidden");
+      }
+
+      function validatePoemDraft() {
+        const key = getSelectedTemplate();
+        const lines = document
+          .getElementById("poem-editor-lines")
+          .value.split("\n")
+          .filter(function (line) {
+            return line.trim().length > 0;
+          });
+        if (!key || !lines.length) {
+          document.getElementById("poem-editor-status").textContent = "";
+          return;
+        }
+        fetch("/api/validate-poem", {
+          method: "POST",
+          headers: Object.assign(
+            { "Content-Type": "application/json" },
+            csrfHeaders(),
+          ),
+          body: JSON.stringify({ template_key: key, lines: lines }),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            if (!data || data.status !== "ok") return;
+            const counts = (data.syllable_counts || []).join(" / ");
+            document.getElementById("poem-editor-status").textContent =
+              (data.passed ? t("editor.valid") : t("editor.invalid")) +
+              " · " +
+              t("editor.syllables", { counts: counts });
+            document.getElementById("poem-editor-errors").textContent =
+              (data.errors || []).join("\n");
+          })
+          .catch(function () {
+            document.getElementById("poem-editor-status").textContent =
+              t("editor.validation_failed");
+          });
+      }
+
+      function savePoemEdit() {
+        const title = document.getElementById("poem-editor-title").value.trim();
+        const lines = document
+          .getElementById("poem-editor-lines")
+          .value.split("\n")
+          .filter(function (line) {
+            return line.trim().length > 0;
+          });
+        if (!lines.length) return;
+        lastTitle = title;
+        lastPoem = title ? [title].concat(lines) : lines;
+        renderPoemContent(
+          document.getElementById("poem-display"),
+          title,
+          "",
+          lines,
+          true,
+          true,
+        );
+        socket.emit("manual_edit", { title: title, lines: lines });
+        closePoemEditor();
+        applyButtonStates();
+      }
+
+      function handleManualEditSaved(data) {
+        if (Array.isArray(data.draft) && data.draft.length) {
+          lastPoem = data.draft.slice();
+          lastTitle = data.title || lastTitle;
+          renderPoemContent(
+            document.getElementById("poem-display"),
+            lastTitle,
+            data.formatted_poem,
+            lastPoem,
+            true,
+            true,
+          );
+        }
+        showToast(t("editor.saved"), "success");
+        applyButtonStates();
       }
 
       function openHistory() {

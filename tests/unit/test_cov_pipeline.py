@@ -108,6 +108,7 @@ class _FakeWriter(WriterAI):
         start_round: int = 0,
         title: str = "",
         punctuation: list[str] | None = None,
+        pause: Any = None,
     ) -> RefineResult:
         """Return one preset refine result and fire the on_step callback.
 
@@ -123,6 +124,7 @@ class _FakeWriter(WriterAI):
             start_round: Starting round number (unused).
             title: Current title (returned unchanged).
             punctuation: Current punctuation (returned unchanged).
+            pause: Optional pause callback (unused in this fake).
 
         Returns:
             Preset RefineResult (title/punctuation come from the arguments).
@@ -259,6 +261,19 @@ def test_run_full_with_fakes() -> None:
     assert checker.calls[0]["user_feedback"] == ""
 
 
+def test_pipeline_pause_raises() -> None:
+    """A set pause event aborts the pipeline before it starts."""
+    import threading
+
+    from src.pipeline.pipeline import GenerationPaused
+
+    event = threading.Event()
+    event.set()
+    pipeline = _make_pipeline(_FakeWriter([]), _FakeChecker([]))
+    with pytest.raises(GenerationPaused):
+        pipeline.run("主题", "zh_wujue", pause_event=event)
+
+
 def test_step_details_use_i18n_title_keys() -> None:
     """Step details carry i18n keys and a structured checker verdict, not English UI text."""
     writer = _FakeWriter([(["窗前明月光", "疑是地上霜"], [], "炼句详情", 1)])
@@ -271,7 +286,13 @@ def test_step_details_use_i18n_title_keys() -> None:
     # Step 3 is rendered from per-round data, not an aggregate record.
     assert 3 not in details
     assert state.round_details == [
-        {"round": 1, "status": "success", "content": "炼句详情"}
+        {
+            "round": 1,
+            "status": "success",
+            "content": "炼句详情",
+            "poem": ["窗前明月光", "疑是地上霜"],
+            "title": "测试标题",
+        }
     ]
     assert details[4]["title_key"] == "steps.step4_check"
     assert all("title" not in d for d in state.step_details)

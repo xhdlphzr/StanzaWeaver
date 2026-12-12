@@ -26,6 +26,11 @@ from ..prosody.meter_validator import MeterValidator
 from ..templates import get as get_template
 
 ProgressCallback = Callable[[dict[str, Any]], None] | None
+StateCallback = Callable[["PipelineState"], None] | None
+
+
+class GenerationPaused(RuntimeError):
+    """Raised when the user pauses a running generation."""
 
 
 @dataclass
@@ -181,10 +186,31 @@ class PoetryPipeline:
             if entry["round"] == round_number:
                 entry["status"] = status
                 entry["content"] = content
+                if info.get("poem"):
+                    entry["poem"] = list(info["poem"])
+                if info.get("title") is not None:
+                    entry["title"] = str(info.get("title") or "")
                 return
         state.round_details.append(
-            {"round": round_number, "status": status, "content": content}
+            {
+                "round": round_number,
+                "status": status,
+                "content": content,
+                "poem": list(info.get("poem") or []),
+                "title": str(info.get("title") or ""),
+            }
         )
+
+    def _raise_if_paused(self) -> None:
+        """Raise GenerationPaused when the pause event is set.
+
+        Raises:
+            GenerationPaused: When the user requested a pause.
+
+        """
+        event = getattr(self, "_pause_event", None)
+        if event is not None and event.is_set():
+            raise GenerationPaused("Generation paused by user")
 
     def _report(self, state: PipelineState) -> None:
         """Push a progress event to the frontend.
@@ -215,6 +241,9 @@ class PoetryPipeline:
                     "round_details": state.round_details,
                 }
             )
+        callback = getattr(self, "_on_state", None)
+        if callback is not None:
+            callback(state)
 
     def run(
         self,
@@ -223,6 +252,8 @@ class PoetryPipeline:
         user_feedback: str = "",
         existing_state: PipelineState | None = None,
         on_progress: ProgressCallback = None,
+        on_state: StateCallback = None,
+        pause_event: Any = None,
     ) -> PipelineState:
         """Run the full flow (or resume with feedback).
 
@@ -232,15 +263,20 @@ class PoetryPipeline:
             user_feedback: User feedback (provided when resuming).
             existing_state: Existing state (provided when resuming).
             on_progress: Progress callback.
+            on_state: Optional state callback (used for pause/manual editing).
+            pause_event: Optional threading.Event checked at safe points.
 
         Returns:
             Final pipeline state.
 
         """
         self._on_progress = on_progress
+        self._on_state = on_state
+        self._pause_event = pause_event
         self._init_agents()
 
-        if existing_state and user_feedback:
+        self._raise_if_paused()
+        if existing_state is not None:
             state = existing_state
             state.user_feedback = user_feedback
             self._detail_seq = len(state.step_details)
@@ -256,8 +292,11 @@ class PoetryPipeline:
         )
         self._detail_seq = 0
         messages = []
+        self._raise_if_paused()
         self._run_step1(state, messages)
+        self._raise_if_paused()
         self._run_step2(state, messages)
+        self._raise_if_paused()
         self._run_refine_loop(state, messages)
         state.messages = messages
         return state
@@ -374,6 +413,7 @@ class PoetryPipeline:
         checker_feedback = state.user_feedback
 
         while True:
+            self._raise_if_paused()
             state.current_step = 3
             self._report(state)
 
@@ -435,6 +475,7 @@ class PoetryPipeline:
                     start_round=state.refine_rounds,
                     title=state.title,
                     punctuation=state.punctuation,
+                    pause=self._raise_if_paused,
                 )
             )
 
@@ -451,6 +492,7 @@ class PoetryPipeline:
                 self._report(state)
                 break
 
+            self._raise_if_paused()
             state.current_step = 4
             state.stream_text = ""
             self._report(state)
@@ -502,6 +544,8 @@ class PoetryPipeline:
         state: PipelineState,
         user_feedback: str,
         on_progress: ProgressCallback = None,
+        on_state: StateCallback = None,
+        pause_event: Any = None,
     ) -> PipelineState:
         """Resume with user feedback (send the draft back to Step 3 for refinement).
 
@@ -509,6 +553,8 @@ class PoetryPipeline:
             state: Existing state.
             user_feedback: User feedback text.
             on_progress: Progress callback.
+            on_state: Optional state callback.
+            pause_event: Optional pause event.
 
         Returns:
             State after resuming.
@@ -521,6 +567,8 @@ class PoetryPipeline:
             user_feedback=user_feedback,
             existing_state=state,
             on_progress=on_progress,
+            on_state=on_state,
+            pause_event=pause_event,
         )
 
 
