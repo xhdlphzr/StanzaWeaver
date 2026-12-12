@@ -239,12 +239,15 @@ def _download_one(
         destination: Final file path.
         progress: Optional cumulative progress callback.
         opener: Optional injected opener for tests.
+        cancel: Optional cancellation predicate.
+        token: Optional GitHub token for authenticated requests.
 
     Returns:
         Destination path.
 
     Raises:
         DownloaderError: When verification fails or the response is invalid.
+        DownloaderCancelled: When cancellation is requested.
 
     """
     expected = _digest_value(asset)
