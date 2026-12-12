@@ -167,7 +167,7 @@ flowchart TD
 
 下载器版本在构建时从 `pyproject.toml` 读取并嵌入。运行后它会解析对应 Release，下载该平台**全部**应用分卷（`StanzaWeaver-<OS>.z01`、`.z02`……以及最后的 `.zip`，卷数不固定），校验 GitHub asset digest 后解压到用户选择的目录。macOS/Linux 下载后可能需要 `chmod +x`。
 
-当 Release 提供 core/UI 组件包时，下载器支持组件级更新，并跳过未变化的组件。下载器支持取消、断点续传，并可选填 GitHub Token 以避免 API 限流（也可设置 `GITHUB_TOKEN`）。打包后的桌面应用只负责检查新版本并打开对应下载器/发布页，不会静默替换正在运行的应用；源码运行、Docker 或设置 `STANZAWEAVER_UPDATE_DISABLED=1` 时不检查更新。
+下载器支持取消、断点续传，并可选填 GitHub Token 以避免 API 限流（也可设置 `GITHUB_TOKEN`）。打包后的桌面应用只负责检查新版本并打开对应下载器/发布页，不会静默替换正在运行的应用；源码运行、Docker 或设置 `STANZAWEAVER_UPDATE_DISABLED=1` 时不检查更新。
 
 ## 功能演示
 
