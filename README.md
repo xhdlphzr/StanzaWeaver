@@ -159,6 +159,8 @@ Why it works: constraints are symbolic, so each candidate line is validated dete
 
 ## Desktop Downloads and Update Checks
 
+On Windows the downloader also adds a **Start Menu shortcut** after extraction. The bundled uninstaller shows a progress window and removes the application files and shortcut.
+
 The extracted application includes a `StanzaWeaver-Uninstaller` executable; it asks for confirmation and removes the application files while keeping `~/.stanza_weaver` user data.
 
 The downloader has an English/Chinese language selector and requests administrator privileges at startup so it can install into `Program Files` on Windows, `/Applications` on macOS, or `/opt` on Linux by default.
