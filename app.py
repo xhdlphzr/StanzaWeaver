@@ -2166,6 +2166,28 @@ def start_server() -> None:
     socketio.run(app, host=host, port=port, allow_unsafe_werkzeug=True)
 
 
+def _exit_desktop() -> None:
+    """Terminate the desktop process after its window closes.
+
+    Flask-SocketIO and the WebView2 runtime may keep non-daemon threads or
+    child processes alive after ``webview.start()`` returns. A desktop app must
+    leave no background process behind, so exit the process explicitly.
+    """
+    os._exit(0)
+
+
+def _register_close_handler(window: Any) -> None:
+    """Register an immediate process exit when the desktop window closes.
+
+    Args:
+        window: pywebview window object (or a test fake).
+    """
+    events = getattr(window, "events", None)
+    if events is None:
+        return
+    events.closed += _exit_desktop
+
+
 def main() -> None:
     """Entry point: prefer the pywebview window, else a plain HTTP service.
 
@@ -2186,14 +2208,16 @@ def main() -> None:
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
     try:
-        webview.create_window(
+        window = webview.create_window(
             "StanzaWeaver",
             "http://127.0.0.1:5000",
             width=900,
             height=700,
             min_size=(700, 500),
         )
+        _register_close_handler(window)
         webview.start()
+        _exit_desktop()
     except Exception as e:  # noqa: BLE001 - GUI-init fallback: use HTTP
         logger.warning("GUI initialization failed; falling back to HTTP mode: %s", e)
         t.join()
