@@ -35,6 +35,7 @@ exe = EXE(
     [],
     name="StanzaWeaver-Downloader",
     debug=False,
+    uac_admin=sys.platform == "win32",
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,

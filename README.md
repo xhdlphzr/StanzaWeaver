@@ -159,6 +159,8 @@ Why it works: constraints are symbolic, so each candidate line is validated dete
 
 ## Desktop Downloads and Update Checks
 
+The downloader has an English/Chinese language selector and requests administrator privileges at startup so it can install into `Program Files` on Windows, `/Applications` on macOS, or `/opt` on Linux by default.
+
 Each GitHub Release publishes a standalone, single-file GUI downloader for Windows, macOS, and Linux:
 
 - `StanzaWeaver-Downloader-Windows.exe`
