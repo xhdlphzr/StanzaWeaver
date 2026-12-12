@@ -22,6 +22,7 @@ import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox
+from typing import Any
 
 APP_TITLE = "StanzaWeaver Uninstaller"
 MARKER_NAME = ".stanzaweaver-install"
@@ -123,12 +124,35 @@ def _delete_root(root: Path) -> None:
     Args:
         root: Installation directory.
     """
+    try:
+        os.chdir(tempfile.gettempdir())
+    except OSError:
+        pass
+
+    def _on_remove_error(function: Any, path: str, _error: BaseException) -> None:
+        try:
+            os.chmod(path, 0o700)
+            function(path)
+        except OSError:
+            pass
+
     last_error: Exception | None = None
     for _ in range(20):
         try:
-            shutil.rmtree(root)
+            shutil.rmtree(root, onexc=_on_remove_error)
             return
         except FileNotFoundError:
+            return
+        except OSError as e:
+            last_error = e
+            time.sleep(0.3)
+    # The contents may be gone while Windows still holds the directory handle.
+    # Remove the now-empty directory explicitly once more.
+    for _ in range(20):
+        if not root.exists():
+            return
+        try:
+            root.rmdir()
             return
         except OSError as e:
             last_error = e
@@ -169,7 +193,10 @@ def _copy_and_relaunch(root: Path) -> None:
     shutil.copy2(sys.executable, target)
     if sys.platform != "win32":
         target.chmod(0o755)
-    subprocess.Popen([str(target), "--delete-root", str(root)])
+    subprocess.Popen(
+        [str(target), "--delete-root", str(root)],
+        cwd=str(temp_dir),
+    )
 
 
 def main() -> None:
