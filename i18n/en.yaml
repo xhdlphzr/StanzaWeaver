@@ -46,6 +46,22 @@ sequence:
   per_label: Meter per poem
   poem_ordinal: "Poem {n}"
 
+editor:
+  open: Edit poem
+  title: Edit Poem
+  title_label: Title
+  lines_label: Lines (one per line)
+  pause: Pause AI
+  resume: Resume AI
+  pausing: Pausing...
+  save: Apply changes
+  cancel: Cancel
+  saved: Changes saved
+  valid: Meter valid
+  invalid: Meter invalid
+  syllables: "Syllables: {counts}"
+  validation_failed: Validation failed; please try again
+
 update:
   title: Check for Updates
   current: "Current version: {version}"
@@ -175,6 +191,10 @@ steps:
   step_title_format: "Step {n}: {name}"
   refine_round_label: "Round {n}"
   refine_round_waiting: "Waiting for messages in this round…"
+  manual_edit_label: "Manual edit"
+  use_round: "Use this round"
+  revert_round: "Revert to previous"
+  round_applied: "Round applied"
 
 tools:
   search_words: Search words

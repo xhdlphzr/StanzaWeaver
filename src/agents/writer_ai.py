@@ -507,6 +507,7 @@ class WriterAI:
         start_round: int = 0,
         title: str = "",
         punctuation: list[str] | None = None,
+        pause: Callable[[], None] | None = None,
     ) -> RefineResult:
         """ReAct polishing loop (Step 3, no round limit, until meter checks pass).
 
@@ -528,6 +529,7 @@ class WriterAI:
             start_round: Starting round number (for resumed runs).
             title: Current title.
             punctuation: Current punctuation.
+            pause: Optional callback that raises when the user pauses.
 
         Returns:
             (poem, tool history, log, executed rounds, title, punctuation).
@@ -599,6 +601,8 @@ class WriterAI:
             )
 
         while True:
+            if pause is not None:
+                pause()
             round_num = start_round + executed_rounds + 1
             if on_stream:
                 on_stream("")

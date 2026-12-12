@@ -147,6 +147,7 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
 _active_states: dict[str, dict[str, Any]] = {}
 _active_sequences: dict[str, dict[str, Any]] = {}
+_pause_events: dict[str, Any] = {}
 _CSRF_TOKEN = secrets.token_hex(16)
 _llm_status: dict[str, str] = {
     "writer": "unknown",
@@ -988,6 +989,32 @@ def handle_connect() -> None:
     """
 
 
+def _state_payload(state: Any, event: str = "state") -> dict[str, Any]:
+    """Build a serializable payload for paused/manual-edit events.
+
+    Args:
+        state: PipelineState.
+        event: Event name (for future extensions).
+
+    Returns:
+        JSON-serializable state payload.
+
+    """
+    return {
+        "event": event,
+        "step": state.current_step,
+        "draft": list(state.draft),
+        "title": state.title,
+        "formatted_poem": state.formatted_poem
+        or "\n".join([state.title, *state.draft] if state.title else state.draft),
+        "step_details": state.step_details,
+        "round_details": state.round_details,
+        "checker_pass": state.checker_pass,
+        "checker_suggestions": state.checker_suggestions,
+        "refine_rounds": state.refine_rounds,
+    }
+
+
 def _emit_done(session_id: str, result: Any) -> None:
     """Push a done event to the session.
 
@@ -1021,7 +1048,7 @@ def handle_generate(data: dict[str, Any]) -> None:
         data: Event payload (topic, template_key).
 
     """
-    from src.pipeline.pipeline import PoetryPipeline
+    from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
 
     topic = str(data.get("topic", ""))
     template_key = str(data.get("template_key", ""))
@@ -1039,6 +1066,9 @@ def handle_generate(data: dict[str, Any]) -> None:
     )
     pipeline = PoetryPipeline()
 
+    _pause_events[session_id] = threading.Event()
+    _active_states[session_id] = {}
+
     def on_progress(state_dict: dict[str, Any]) -> None:
         """Push pipeline progress to the session.
 
@@ -1048,6 +1078,15 @@ def handle_generate(data: dict[str, Any]) -> None:
         """
         socketio.emit("progress", state_dict, to=session_id)
 
+    def on_state(state: Any) -> None:
+        """Remember the live pipeline state for pause/manual editing.
+
+        Args:
+            state: PipelineState.
+
+        """
+        _active_states[session_id]["pipeline_state"] = state
+
     def run() -> None:
         """Run the four-step pipeline in a background thread and emit events."""
         try:
@@ -1055,7 +1094,14 @@ def handle_generate(data: dict[str, Any]) -> None:
                 topic=topic,
                 template_key=template_key,
                 on_progress=on_progress,
+                on_state=on_state,
+                pause_event=_pause_events.get(session_id),
             )
+        except GenerationPaused:
+            state = _active_states.get(session_id, {}).get("pipeline_state")
+            if state is not None:
+                socketio.emit("paused", _state_payload(state, "paused"), to=session_id)
+            return
         except Exception as e:  # noqa: BLE001 - generation thread: emit error
             logger.error("generate failed session=%s: %s", session_id, e)
             socketio.emit(
@@ -1071,6 +1117,126 @@ def handle_generate(data: dict[str, Any]) -> None:
             result.checker_pass,
             result.refine_rounds,
         )
+        _emit_done(session_id, result)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+@socketio.on("pause_generation")
+def handle_pause_generation() -> None:
+    """Request a pause at the next safe pipeline boundary."""
+    session_id = request.sid  # type: ignore[attr-defined]
+    event = _pause_events.get(session_id)
+    if event is None:
+        emit("error", {"message": "No active generation to pause"})
+        return
+    event.set()
+    emit("pause_requested")
+
+
+def _validate_manual_edit(
+    state: Any, lines: list[str], title: str
+) -> tuple[bool, list[str]]:
+    """Validate manually edited lines for the active template.
+
+    Args:
+        state: PipelineState.
+        lines: Edited poem lines.
+        title: Edited title.
+
+    Returns:
+        (passed, errors).
+
+    """
+    from src.prosody.meter_validator import MeterValidator
+    from src.templates import get as get_template
+
+    try:
+        template_obj = get_template(state.template_key)
+    except KeyError, ValueError:
+        return False, ["Unknown template"]
+    result = MeterValidator().validate(lines, template_obj.to_dict(), template_obj)
+    return result.passed, result.errors
+
+
+@socketio.on("manual_edit")
+def handle_manual_edit(data: dict[str, Any]) -> None:
+    """Apply a manual poem edit to the remembered pipeline state."""
+    session_id = request.sid  # type: ignore[attr-defined]
+    state = _active_states.get(session_id, {}).get("pipeline_state")
+    if state is None:
+        emit("error", {"message": "No active generation to edit"})
+        return
+    raw_lines = data.get("lines")
+    if not isinstance(raw_lines, list) or not raw_lines:
+        emit("error", {"message": "Poem lines must not be empty"})
+        return
+    lines = [str(line) for line in raw_lines]
+    title = str(data.get("title", state.title))
+    passed, errors = _validate_manual_edit(state, lines, title)
+    if not passed:
+        emit("manual_edit_error", {"errors": errors})
+        return
+    state.draft = lines
+    state.title = title
+    state.checker_pass = False
+    state.final_poem = []
+    state.formatted_poem = "\n".join([title, *lines] if title else lines)
+    state.round_details.append(
+        {
+            "round": max(
+                [int(item.get("round", 0)) for item in state.round_details] or [0]
+            )
+            + 1,
+            "status": "manual",
+            "content": "Manual edit",
+            "poem": list(lines),
+            "title": title,
+        }
+    )
+    emit("manual_edit_saved", _state_payload(state, "manual_edit"))
+
+
+@socketio.on("resume_generation")
+def handle_resume_generation() -> None:
+    """Resume a paused generation from the edited pipeline state."""
+    session_id = request.sid  # type: ignore[attr-defined]
+    state = _active_states.get(session_id, {}).get("pipeline_state")
+    if state is None:
+        emit("error", {"message": "No paused generation to resume"})
+        return
+    from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
+
+    event = threading.Event()
+    _pause_events[session_id] = event
+    pipeline = PoetryPipeline()
+
+    def on_progress(state_dict: dict[str, Any]) -> None:
+        socketio.emit("progress", state_dict, to=session_id)
+
+    def on_state(live: Any) -> None:
+        _active_states[session_id]["pipeline_state"] = live
+
+    def run() -> None:
+        try:
+            result = pipeline.continue_with_feedback(
+                state=state,
+                user_feedback="",
+                on_progress=on_progress,
+                on_state=on_state,
+                pause_event=event,
+            )
+        except GenerationPaused:
+            live = _active_states.get(session_id, {}).get("pipeline_state", state)
+            socketio.emit("paused", _state_payload(live, "paused"), to=session_id)
+            return
+        except Exception as e:  # noqa: BLE001 - resume thread: emit error
+            logger.error("resume failed session=%s: %s", session_id, e)
+            socketio.emit(
+                "error", {"message": f"Generation failed: {e}"}, to=session_id
+            )
+            return
+        _active_states[session_id] = {"pipeline_state": result}
         _emit_done(session_id, result)
 
     threading.Thread(target=run, daemon=True).start()
@@ -1765,6 +1931,52 @@ def handle_edit_template(data: dict[str, Any]) -> None:
             )
 
     threading.Thread(target=run, daemon=True).start()
+
+
+@app.route("/api/validate-poem", methods=["POST"])
+def api_validate_poem() -> Any:
+    """Validate manually edited poem lines against a template.
+
+    Returns:
+        JSON Response with pass status, errors and per-line syllable counts.
+
+    Raises:
+        400: Invalid request format or unknown template.
+        403: CSRF token validation failed.
+
+    """
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Invalid request format"}), 400
+    template_key = str(data.get("template_key", ""))
+    lines_raw = data.get("lines")
+    if not template_key or not isinstance(lines_raw, list):
+        return jsonify({"status": "error", "message": "Invalid poem payload"}), 400
+    lines = [str(line) for line in lines_raw]
+    from src.prosody.meter_validator import MeterValidator
+    from src.prosody.syllable_counter import analyze_line
+    from src.templates import get as get_template
+
+    try:
+        template_obj = get_template(template_key)
+    except KeyError, ValueError:
+        return jsonify({"status": "error", "message": "Unknown template"}), 400
+    template = template_obj.to_dict()
+    result = MeterValidator().validate(lines, template, template_obj)
+    language = str(template.get("language", "zh"))
+    syllable_counts = [
+        len(analyze_line(line, language)) if line else 0 for line in lines
+    ]
+    return jsonify(
+        {
+            "status": "ok",
+            "passed": result.passed,
+            "errors": result.errors,
+            "syllable_counts": syllable_counts,
+        }
+    )
 
 
 _HISTORY_DB_PATH: Path | None = None
