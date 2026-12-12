@@ -163,7 +163,7 @@ class LLMClient:
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta is None:
                 continue
-            if delta.content:  # pragma: no branch
+            if delta.content:
                 full_content += delta.content
                 if on_chunk:
                     on_chunk(full_content)

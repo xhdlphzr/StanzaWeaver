@@ -492,10 +492,10 @@ def _zip64_sizes(
         if tag == 0x0001:
             values = list(struct.unpack("<" + "Q" * (len(payload) // 8), payload))
             index = 0
-            if uncompressed == 0xFFFFFFFF and index < len(values):  # pragma: no branch
+            if uncompressed == 0xFFFFFFFF and index < len(values):
                 uncompressed = values[index]
                 index += 1
-            if compressed == 0xFFFFFFFF and index < len(values):  # pragma: no branch
+            if compressed == 0xFFFFFFFF and index < len(values):
                 compressed = values[index]
             return uncompressed, compressed, True
         position += 4 + size
@@ -586,7 +586,7 @@ def _extract_split_zip(archive_path: Path, target_dir: Path) -> None:
                     while remaining:
                         chunk = _read_exact(handle, min(1024 * 1024, remaining))
                         remaining -= len(chunk)
-                        if output_handle is not None:  # pragma: no branch
+                        if output_handle is not None:
                             output_handle.write(chunk)
                             crc_value = zlib.crc32(chunk, crc_value)
                 elif method == 8:
@@ -612,7 +612,7 @@ def _extract_split_zip(archive_path: Path, target_dir: Path) -> None:
                                     "Split archive entry is truncated"
                                 )
                             chunk = decompressor.decompress(raw)
-                            if output_handle is not None:  # pragma: no branch
+                            if output_handle is not None:
                                 output_handle.write(chunk)
                                 crc_value = zlib.crc32(chunk, crc_value)
                             if decompressor.eof and decompressor.unused_data:

@@ -112,9 +112,7 @@ class RondeauTemplate(PoetryTemplate):
             if ref_idx < len(poem):
                 first_words = " ".join(base_refrain.split()[:4])
                 last_words = " ".join(poem[ref_idx].split()[-4:])
-                if (
-                    first_words and last_words and first_words != last_words
-                ):  # pragma: no branch
+                if first_words and last_words and first_words != last_words:
                     errors.append(
                         f"Refrain mismatch: line 1 begins with '{first_words}' "
                         f"but line {ref_idx + 1} ends with '{last_words}'"
@@ -162,11 +160,11 @@ class TrioletTemplate(PoetryTemplate):
         """
         errors: list[str] = []
         if len(poem) >= 8:
-            if poem[0].strip() != poem[3].strip():  # pragma: no branch
+            if poem[0].strip() != poem[3].strip():
                 errors.append("Refrain mismatch: line 1 and line 4 texts differ")
-            if poem[0].strip() != poem[6].strip():  # pragma: no branch
+            if poem[0].strip() != poem[6].strip():
                 errors.append("Refrain mismatch: line 1 and line 7 texts differ")
-            if poem[1].strip() != poem[7].strip():  # pragma: no branch
+            if poem[1].strip() != poem[7].strip():
                 errors.append("Refrain mismatch: line 2 and line 8 texts differ")
         rhyme_groups = [
             ([0, 2, 3, 4, 6], "A"),

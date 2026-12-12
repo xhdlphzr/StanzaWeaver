@@ -263,21 +263,21 @@ class PoemSequencePipeline:
         """
         poem = state.poems[index]
         draft = info.get("draft")
-        if isinstance(draft, list):  # pragma: no branch
+        if isinstance(draft, list):
             poem.draft = [str(x) for x in draft]
         title = info.get("title")
-        if title:  # pragma: no branch
+        if title:
             poem.final_title = str(title)
         rounds = info.get("refine_rounds")
-        if isinstance(rounds, int):  # pragma: no branch
+        if isinstance(rounds, int):
             poem.rounds = rounds
-        if "checker_pass" in info:  # pragma: no branch
+        if "checker_pass" in info:
             poem.checker_pass = bool(info.get("checker_pass"))
         suggestions = info.get("checker_suggestions")
-        if suggestions is not None:  # pragma: no branch
+        if suggestions is not None:
             poem.checker_suggestions = str(suggestions)
         formatted = info.get("formatted_poem")
-        if formatted is not None:  # pragma: no branch
+        if formatted is not None:
             poem.formatted_poem = str(formatted)
         self._report(state)
 

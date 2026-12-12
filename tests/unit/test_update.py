@@ -202,3 +202,14 @@ def test_version_helpers_reject_bad_metadata(
     no_version_toml.write_text("[project]\nname = 'x'\n", encoding="utf-8")
     assert version._read_pyproject_version(no_version_toml) is None
     assert version._read_pyproject_version(tmp_path / "missing.toml") is None
+
+
+def test_build_result_missing_downloader_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A downloader asset without a URL yields no downloader link."""
+    monkeypatch.setattr(update, "detect_platform", lambda: "Windows")
+    payload = {
+        "tag_name": "v1.3.0",
+        "assets": [{"name": "StanzaWeaver-Downloader-Windows.exe"}],
+    }
+    result = update._build_result(payload, "1.2.0")
+    assert result["downloader_url"] is None

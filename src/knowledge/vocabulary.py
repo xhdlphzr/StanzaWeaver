@@ -196,7 +196,7 @@ def search_words(
 
     if onset or nucleus or coda or tone or stress or length:
         exist_conds: list[str] = []
-        if onset:  # pragma: no branch
+        if onset:
             exist_conds.append("json_extract(j.value, '$.onset') = ?")
             params.append(onset)
         if nucleus:
@@ -246,10 +246,8 @@ def search_words(
 
         match_idx: int | None = None
         if onset or nucleus or coda or tone or stress or length:
-            for idx, s in enumerate(syllables):  # pragma: no branch
-                if _syl_matches(
-                    s, onset, nucleus, coda, tone, stress, length
-                ):  # pragma: no branch
+            for idx, s in enumerate(syllables):
+                if _syl_matches(s, onset, nucleus, coda, tone, stress, length):
                     match_idx = idx
                     break
         results.append(

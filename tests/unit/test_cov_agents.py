@@ -1820,3 +1820,68 @@ def test_format_poem_langtaosha_with_punctuation() -> None:
     marks = ["，"] * 10
     result = t.format_poem(lines, marks)
     assert "句1，句2，句3，句4，句5，" in result
+
+
+def test_branch_chat_stream_empty_content() -> None:
+    """An empty content delta is skipped while the stream continues."""
+    c, client = _make_llm("https://api.openai.com/v1")
+    client.chat.completions.create = MagicMock(
+        return_value=[
+            _chunk("a"),
+            SimpleNamespace(
+                choices=[SimpleNamespace(delta=SimpleNamespace(content=""))]
+            ),
+        ]
+    )
+    assert c.chat_stream([{"role": "user", "content": "x"}])["content"] == "a"
+
+
+def test_branch_fire_stream_without_callback() -> None:
+    """_fire_stream handles a missing callback."""
+    from src.agents.writer_ai import _fire_stream
+
+    _fire_stream(None, "ignored")
+
+
+def test_branch_extract_poem_no_content_lines() -> None:
+    """Assistant content made only of blank lines yields no poem."""
+    from src.agents.writer_ai import _extract_poem_from_messages
+
+    assert _extract_poem_from_messages([{"role": "assistant", "content": "\n"}]) == []
+
+
+def test_branch_generate_draft_multiple_tool_calls() -> None:
+    """Draft tool-call loop skips non-submit tools before submit."""
+    writer, chat = _make_writer()
+    chat.chat.return_value = {
+        "content": "一二三四五\n六七八九十",
+        "tool_calls": [
+            {"id": "0", "name": "other", "arguments": {}},
+            {"id": "1", "name": "submit", "arguments": {"title": "测试标题"}},
+        ],
+    }
+    template = {
+        "language": "zh",
+        "lines": 2,
+        "syllables_per_line": [5, 5],
+        "syllable_constraints": None,
+    }
+    writer.generate_draft("主题", template, [])
+
+
+def test_branch_refine_unknown_tool_then_submit() -> None:
+    """Refine continues after an unknown tool result and then submits."""
+    writer, _ = _make_writer()
+    _refine_seq(
+        writer,
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    {"id": "0", "name": "other", "arguments": {}},
+                    {"id": "1", "name": "submit", "arguments": {"pass": True}},
+                ],
+            },
+        ],
+    )
+    writer.refine("主题", ["原"], {"language": "zh", "lines": 1}, [])
