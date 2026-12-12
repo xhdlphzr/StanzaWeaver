@@ -7,12 +7,13 @@ Goal: pytest coverage reaches 100% for ``src`` + ``app.py`` (root module).
 All SocketIO flows use stub LLMs / fake pipelines; no real network calls.
 """
 
+import os
 import runpy
 import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, Self, cast
 
 import pytest
 from flask.testing import FlaskClient
@@ -1385,6 +1386,7 @@ def test_main_webview_gui_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("threading.Thread", _FakeThread)
     monkeypatch.setitem(sys.modules, "webview", _Gui())
     monkeypatch.setattr(app_module, "start_server", lambda: None)
+    monkeypatch.setattr(app_module, "_exit_desktop", lambda: None)
     app_module.main()
     assert len(_FakeThread.instances) == 1
     assert _FakeThread.instances[0].started
@@ -1395,3 +1397,34 @@ def test_module_runs_as_main(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "webview", None)
     monkeypatch.setattr(SocketIO, "run", lambda self, *a, **k: None)
     runpy.run_path(str(Path(app_module.__file__)), run_name="__main__")
+
+
+def test_register_close_handler() -> None:
+    """The desktop close event is wired to the forced-exit callback."""
+
+    class _Closed:
+        def __init__(self) -> None:
+            self.handlers: list[Any] = []
+
+        def __iadd__(self, handler: Any) -> Self:
+            self.handlers.append(handler)
+            return self
+
+    closed = _Closed()
+    app_module._register_close_handler(
+        SimpleNamespace(events=SimpleNamespace(closed=closed))
+    )
+    assert closed.handlers == [app_module._exit_desktop]
+
+
+def test_register_close_handler_without_events() -> None:
+    """A window without events is ignored."""
+    app_module._register_close_handler(SimpleNamespace())
+
+
+def test_exit_desktop_calls_os_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The desktop exit helper terminates the process explicitly."""
+    calls: list[int] = []
+    monkeypatch.setattr(os, "_exit", calls.append)
+    app_module._exit_desktop()
+    assert calls == [0]
