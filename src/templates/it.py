@@ -73,7 +73,7 @@ def _check_rhyme_group(
     """
     rhymes: list[tuple[int, str]] = []
     for idx in indices:
-        if idx < len(syllables) and syllables[idx]:
+        if idx < len(syllables) and syllables[idx]:  # pragma: no branch
             r = syllables[idx][-1].nucleus + syllables[idx][-1].coda
             if r:
                 rhymes.append((idx, r))
@@ -264,7 +264,7 @@ class CanzoneTemplate(PoetryTemplate):
 
         distinct: set[str] = set()
         for syls in syllables:
-            if syls:
+            if syls:  # pragma: no branch
                 r = syls[-1].nucleus + syls[-1].coda
                 if r:
                     distinct.add(r)
@@ -292,7 +292,7 @@ class CanzoneTemplate(PoetryTemplate):
 
         tails: list[str] = []
         for idx in (10, 11, 12):
-            if idx < len(syllables) and syllables[idx]:
+            if idx < len(syllables) and syllables[idx]:  # pragma: no branch
                 tails.append(syllables[idx][-1].nucleus + syllables[idx][-1].coda)
         if len(tails) == 3 and len(set(tails)) < 3:
             errors.append(

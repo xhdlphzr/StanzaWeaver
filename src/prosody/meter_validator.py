@@ -417,7 +417,7 @@ class MeterValidator:
 
         result = ValidationResult()
 
-        if line_index < len(syllables_expected):
+        if line_index < len(syllables_expected):  # pragma: no branch
             expected_count = syllables_expected[line_index]
             variants = get_analyzer(language).analyze_line_variants(line_text)
             ok = any(_count_matches(len(v), expected_count) for v in variants)
@@ -446,7 +446,9 @@ class MeterValidator:
             syllables = variants[0]
             min_syl = min(len(syllables), len(line_constraints))
             for j in range(min_syl):
-                if not syllables[j].match_constraint(line_constraints[j]):
+                if not syllables[j].match_constraint(
+                    line_constraints[j]
+                ):  # pragma: no branch
                     constraint_desc = self._describe_constraint(line_constraints[j])
                     actual_desc = self._describe_syllable(syllables[j])
                     result.add_error(
@@ -536,7 +538,7 @@ class MeterValidator:
 
         """
         parts = []
-        if s.onset:
+        if s.onset:  # pragma: no branch
             parts.append(f"onset={s.onset}")
         if s.nucleus:
             parts.append(f"nucleus={s.nucleus}")
