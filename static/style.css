@@ -1395,6 +1395,27 @@ input[type="password"]::-ms-clear {
   display: none;
 }
 
+.round-diff-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.round-diff-pre {
+  margin: 4px 0 0;
+  padding: 10px;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid rgba(180, 150, 120, 0.25);
+  border-radius: 8px;
+  background: rgba(240, 230, 214, 0.35);
+  font-family: "Noto Serif SC", "SimSun", serif;
+  font-size: 15px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+
 /* ---- History ---- */
 
 .history-search-row {

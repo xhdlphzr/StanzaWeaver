@@ -427,6 +427,38 @@
       </div>
     </div>
 
+    <div id="round-diff-modal" class="modal hidden">
+      <div class="modal-content modal-wide">
+        <h2 data-i18n="steps.diff_title">轮次差异</h2>
+        <div id="round-diff-meta" class="update-current"></div>
+        <div class="round-diff-grid">
+          <div>
+            <div class="step-record-label" data-i18n="steps.previous_round">
+              上一轮
+            </div>
+            <pre id="round-diff-old" class="round-diff-pre"></pre>
+          </div>
+          <div>
+            <div class="step-record-label" data-i18n="steps.current_round">
+              当前轮
+            </div>
+            <pre id="round-diff-new" class="round-diff-pre"></pre>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-round-diff-use" class="btn-primary" data-i18n="steps.use_round">
+            采用此轮
+          </button>
+          <button id="btn-round-diff-back" class="btn-secondary" data-i18n="steps.revert_round">
+            回退上一轮
+          </button>
+          <button id="btn-close-round-diff" class="btn-secondary" data-i18n="update.close">
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div id="template-modal" class="modal hidden">
       <div class="modal-content modal-wide">
         <h2 data-i18n="template_modal.title">自定义格律模板</h2>
@@ -814,6 +846,17 @@
         document
           .getElementById("btn-close-update")
           .addEventListener("click", closeUpdateModal);
+        document
+          .getElementById("btn-close-round-diff")
+          .addEventListener("click", function () {
+            document.getElementById("round-diff-modal").classList.add("hidden");
+          });
+        document
+          .getElementById("btn-round-diff-use")
+          .addEventListener("click", applyRoundDiffUse);
+        document
+          .getElementById("btn-round-diff-back")
+          .addEventListener("click", applyRoundDiffBack);
         document
           .getElementById("update-modal")
           .addEventListener("click", function (e) {
@@ -1854,6 +1897,36 @@
         applyButtonStates();
       }
 
+      let roundDiffState = null;
+
+      function openRoundDiff(round, previous) {
+        roundDiffState = { round: round, previous: previous };
+        const oldLines = Array.isArray(previous) ? previous : [];
+        const newLines = Array.isArray(round.poem) ? round.poem : [];
+        document.getElementById("round-diff-meta").textContent = t(
+          "steps.refine_round_label",
+          { n: round.round },
+        );
+        document.getElementById("round-diff-old").textContent = oldLines.join("\n");
+        document.getElementById("round-diff-new").textContent = newLines.join("\n");
+        document.getElementById("round-diff-modal").classList.remove("hidden");
+      }
+
+      function applyRoundDiffUse() {
+        if (roundDiffState) applyRoundSnapshot(roundDiffState.round);
+        document.getElementById("round-diff-modal").classList.add("hidden");
+      }
+
+      function applyRoundDiffBack() {
+        if (roundDiffState && Array.isArray(roundDiffState.previous)) {
+          applyRoundSnapshot({
+            poem: roundDiffState.previous,
+            title: roundDiffState.round.title,
+          });
+        }
+        document.getElementById("round-diff-modal").classList.add("hidden");
+      }
+
       function renderRoundDiff(card, round, previous) {
         const diffBox = card.querySelector(".step-round-diff");
         const diffPre = diffBox.querySelector("pre");
@@ -1870,6 +1943,13 @@
           applyRoundSnapshot(round);
         });
         actions.appendChild(use);
+        const viewDiff = document.createElement("button");
+        viewDiff.className = "history-action";
+        viewDiff.textContent = t("steps.view_diff");
+        viewDiff.addEventListener("click", function () {
+          openRoundDiff(round, previous);
+        });
+        actions.appendChild(viewDiff);
         if (Array.isArray(previous) && previous.length) {
           const previousRound = { poem: previous, title: round.title };
           const back = document.createElement("button");

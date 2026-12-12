@@ -194,6 +194,10 @@ steps:
   manual_edit_label: "手动修改"
   use_round: "采用此轮"
   revert_round: "回退上一轮"
+  diff_title: "轮次差异"
+  previous_round: "上一轮"
+  current_round: "当前轮"
+  view_diff: "查看差异"
   round_applied: "已采用该轮诗稿"
 
 tools:

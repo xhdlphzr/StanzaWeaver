@@ -194,6 +194,10 @@ steps:
   manual_edit_label: "Manual edit"
   use_round: "Use this round"
   revert_round: "Revert to previous"
+  diff_title: "Round Diff"
+  previous_round: "Previous round"
+  current_round: "Current round"
+  view_diff: "View diff"
   round_applied: "Round applied"
 
 tools:
