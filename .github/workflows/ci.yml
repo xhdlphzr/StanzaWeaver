@@ -161,9 +161,6 @@ jobs:
       - name: Build single-file downloader
         run: uv run python scripts/build_downloader.py
 
-      - name: Build component update archives
-        run: uv run python scripts/build_components.py --platform "${{ runner.os }}"
-
       - name: Rename downloader asset
         shell: bash
         run: |
@@ -246,9 +243,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.event.release.tag_name }}" dist/StanzaWeaver-Downloader-* --repo "${{ github.repository }}" --clobber
-
-      - name: Upload components to Release
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/components/* --repo "${{ github.repository }}" --clobber

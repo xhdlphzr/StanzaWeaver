@@ -10,12 +10,10 @@ downloads every platform archive volume before extracting it safely.
 
 from __future__ import annotations
 
-import json
 import os
 import queue
 import shutil
 import sys
-import tempfile
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -24,14 +22,10 @@ from typing import Any
 
 from src.downloader_core import (
     DownloaderCancelled,
-    DownloaderError,
     collect_platform_assets,
-    component_manifest_asset,
-    download_components,
     download_release_assets,
     extract_release,
     fetch_release,
-    parse_component_manifest,
     partial_download_bytes,
     platform_name,
 )
@@ -58,7 +52,6 @@ class DownloaderApp:
         self.platform = platform_name()
         self.release: dict[str, Any] | None = None
         self.assets: list[dict[str, Any]] = []
-        self.component_manifest: dict[str, Any] | None = None
         self.target_dir = tk.StringVar(
             value=str(Path.home() / "Downloads" / f"StanzaWeaver-{self.version}")
         )
@@ -170,30 +163,12 @@ class DownloaderApp:
     def _load_release(self) -> None:
         """Fetch release metadata in a background thread."""
         try:
-            token = self.token.get().strip()
-            release = fetch_release(self.version, token=token)
-            raw_assets = release.get("assets")
-            manifest_asset = component_manifest_asset(raw_assets, self.platform)
-            manifest = None
-            if manifest_asset is not None:
-                with tempfile.TemporaryDirectory(
-                    prefix="stanzaweaver-manifest-"
-                ) as temp:
-                    path = download_release_assets(
-                        [manifest_asset], Path(temp), token=token
-                    )[0]
-                    manifest = parse_component_manifest(
-                        json.loads(path.read_text(encoding="utf-8"))
-                    )
-            assets = (
-                collect_platform_assets(raw_assets, self.platform)
-                if manifest is None
-                else []
-            )
+            release = fetch_release(self.version, token=self.token.get().strip())
+            assets = collect_platform_assets(release.get("assets"), self.platform)
         except Exception as e:  # noqa: BLE001 - shown in the GUI
             self.messages.put(("error", str(e)))
             return
-        self.messages.put(("release", (release, assets, manifest)))
+        self.messages.put(("release", (release, assets)))
 
     def _poll_messages(self) -> None:
         """Drain worker messages on the Tk thread."""
@@ -201,7 +176,7 @@ class DownloaderApp:
             while True:
                 kind, payload = self.messages.get_nowait()
                 if kind == "release":
-                    self.release, self.assets, self.component_manifest = payload
+                    self.release, self.assets = payload
                     self._show_release()
                 elif kind == "error":
                     self.status.set(f"Error: {payload}")
@@ -249,30 +224,14 @@ class DownloaderApp:
         """Display release and volume information."""
         if self.release is None:
             return
-        raw_assets = self.release.get("assets")
-        if self.component_manifest is not None:
-            by_name = (
-                {str(a.get("name")): a for a in raw_assets if isinstance(a, dict)}
-                if isinstance(raw_assets, list)
-                else {}
-            )
-            component_assets: list[dict[str, Any]] = []
-            for component in self.component_manifest["components"]:
-                for name in component["assets"]:
-                    if name in by_name:
-                        component_assets.append(by_name[name])
-            self.total_bytes = sum(int(a.get("size", 0)) for a in component_assets)
-            asset_info = f"Components: {len(self.component_manifest['components'])}\n"
-        else:
-            self.total_bytes = sum(int(a.get("size", 0)) for a in self.assets)
-            asset_info = f"Platform assets: {len(self.assets)} volume(s)\n"
+        self.total_bytes = sum(int(a.get("size", 0)) for a in self.assets)
         tags = self.release.get("tag_name", self.version)
         self.info_label.configure(
             text=(
                 f"Release: {tags}\n"
-                + asset_info
-                + f"Download size: {self.total_bytes / (1024 * 1024):.1f} MB\n"
-                + f"Target: {self.target_dir.get()}"
+                f"Platform assets: {len(self.assets)} volume(s)\n"
+                f"Download size: {self.total_bytes / (1024 * 1024):.1f} MB\n"
+                f"Target: {self.target_dir.get()}"
             )
         )
         self.status.set("Ready to download")
@@ -280,9 +239,7 @@ class DownloaderApp:
 
     def _start_download(self) -> None:
         """Start downloading and extracting in a worker thread."""
-        if self.release is None or (
-            not self.assets and self.component_manifest is None
-        ):
+        if self.release is None or not self.assets:
             return
         target = Path(self.target_dir.get()).expanduser()
         if (
@@ -323,19 +280,7 @@ class DownloaderApp:
             target.mkdir(parents=True, exist_ok=True)
             cache = target / ".download"
             cache.mkdir(parents=True, exist_ok=True)
-            release = self.release
-            if release is None:
-                raise DownloaderError("Release metadata is missing")
-            asset_list = (
-                self.assets
-                if self.component_manifest is None
-                else [
-                    asset
-                    for asset in release.get("assets", [])
-                    if isinstance(asset, dict)
-                ]
-            )
-            resume_bytes = partial_download_bytes(asset_list, cache)
+            resume_bytes = partial_download_bytes(self.assets, cache)
             if resume_bytes:
                 self.messages.put(
                     (
@@ -347,34 +292,18 @@ class DownloaderApp:
                 self.messages.put(
                     ("status", f"Downloading {len(self.assets)} volume(s)...")
                 )
-            progress_cb = lambda current, _total: self.messages.put(
-                ("progress", (current, self.total_bytes or None))
+            parts = download_release_assets(
+                self.assets,
+                cache,
+                progress=lambda current, _total: self.messages.put(
+                    ("progress", (current, self.total_bytes or None))
+                ),
+                cancel=self.cancel_event.is_set,
+                token=self.token.get().strip(),
             )
-            if self.component_manifest is not None:
-                if self.release is None:
-                    raise DownloaderError("Release metadata is missing")
-                raw_assets = self.release.get("assets")
-                if not isinstance(raw_assets, list):
-                    raise DownloaderError("Release assets are missing")
-                download_components(
-                    self.component_manifest,
-                    raw_assets,
-                    target,
-                    progress=progress_cb,
-                    cancel=self.cancel_event.is_set,
-                    token=self.token.get().strip(),
-                )
-            else:
-                parts = download_release_assets(
-                    self.assets,
-                    cache,
-                    progress=progress_cb,
-                    cancel=self.cancel_event.is_set,
-                    token=self.token.get().strip(),
-                )
-                self.messages.put(("status", "Verifying and extracting..."))
-                extract_release(parts, target)
-                shutil.rmtree(cache, ignore_errors=True)
+            self.messages.put(("status", "Verifying and extracting..."))
+            extract_release(parts, target)
+            shutil.rmtree(cache, ignore_errors=True)
             self.messages.put(("done", str(target)))
         except DownloaderCancelled as e:
             self.messages.put(("cancelled", str(e)))
