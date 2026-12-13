@@ -54,7 +54,7 @@ def test_update_endpoint_success(
     monkeypatch.setattr(
         app_module,
         "check_for_update",
-        lambda _version: {
+        lambda _version, **_kwargs: {
             "status": "ok",
             "available": True,
             "latest_version": "1.1.0",
@@ -73,10 +73,31 @@ def test_update_endpoint_error(
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(app_module, "get_version", lambda: "1.0.0")
 
-    def fail(_version: str) -> Any:
+    def fail(_version: str, **_kwargs: Any) -> Any:
         raise UpdateError("offline")
 
     monkeypatch.setattr(app_module, "check_for_update", fail)
     response = client.get("/api/update/check")
     assert response.status_code == 502
     assert response.get_json()["status"] == "error"
+
+
+def test_update_endpoint_passes_github_token(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The configured GitHub token is passed to the update checker."""
+    monkeypatch.delenv("STANZAWEAVER_UPDATE_DISABLED", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    seen: list[str] = []
+
+    def fake_check(_version: str, *, token: str = "") -> dict[str, Any]:
+        seen.append(token)
+        return {"status": "ok", "available": False}
+
+    from src.config import get_config
+
+    get_config().github_token = "tok"
+    monkeypatch.setattr(app_module, "check_for_update", fake_check)
+    response = client.get("/api/update/check")
+    assert response.status_code == 200
+    assert seen == ["tok"]

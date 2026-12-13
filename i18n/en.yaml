@@ -95,6 +95,8 @@ feedback:
 config_modal:
   title: LLM Configuration
   language: Language
+  github_token: "GitHub Token (optional)"
+  github_token_hint: "Used for update checks to raise the GitHub API rate limit; leave empty for anonymous access"
   lang_zh: Chinese
   lang_en: English
   writer: Writer AI

@@ -235,3 +235,38 @@ def test_build_result_missing_downloader_url(monkeypatch: pytest.MonkeyPatch) ->
     }
     result = update._build_result(payload, "1.2.0")
     assert result["downloader_url"] is None
+
+
+def test_fetch_latest_release_sends_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A token adds an Authorization header; an empty token does not."""
+    seen: list[str | None] = []
+
+    def fake_urlopen(request: Any, **_kwargs: Any) -> Any:
+        seen.append(request.headers.get("Authorization"))
+        return _response([{"tag_name": "v1.0.0"}])
+
+    monkeypatch.setattr(update, "urlopen", fake_urlopen)
+    update._fetch_latest_release(" tok ")
+    update._fetch_latest_release("")
+    assert seen[0] == "Bearer tok"
+    assert seen[1] is None
+
+
+def test_fetch_latest_release_rejects_unsafe_token() -> None:
+    """Embedded newlines are rejected instead of reaching an HTTP header."""
+    with pytest.raises(update.UpdateError):
+        update._fetch_latest_release("bad\r\ntoken")
+
+
+def test_update_cache_is_separate_per_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Changing the token bypasses a cache entry made for another token."""
+    update.clear_update_cache()
+    calls: list[int] = []
+
+    def fake_fetch() -> dict[str, Any]:
+        calls.append(1)
+        return {"tag_name": "v2.0.0", "assets": []}
+
+    update.check_for_update("1.0.0", fetch=fake_fetch, now=1.0, token="a")
+    update.check_for_update("1.0.0", fetch=fake_fetch, now=2.0, token="b")
+    assert len(calls) == 2

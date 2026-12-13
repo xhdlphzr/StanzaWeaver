@@ -208,3 +208,13 @@ def test_default_config_path_uses_home() -> None:
     """The default config path resolves under the user home directory."""
     expected = Path.home() / ".stanza_weaver" / "config.json"
     assert config_module._default_config_path() == expected
+
+
+def test_config_github_token(tmp_path: Path) -> None:
+    """The GitHub token is trimmed, persisted and defaults to empty."""
+    cfg = config_module.Config(config_path=tmp_path / "c.json")
+    assert cfg.github_token == ""
+    cfg.github_token = "  tok  "
+    assert cfg.github_token == "tok"
+    cfg._data["github_token"] = 123
+    assert cfg.github_token == ""
