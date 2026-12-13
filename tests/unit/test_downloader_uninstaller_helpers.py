@@ -771,6 +771,8 @@ def test_downloader_last_missing(monkeypatch: Any, tmp_path: Path) -> None:
         dl.os, "chown", lambda *_a: (_ for _ in ()).throw(OSError("x")), raising=False
     )
     dl.create_linux_desktop_entry(tmp_path)
+    monkeypatch.setattr(dl.os, "chown", None, raising=False)
+    dl.create_linux_desktop_entry(tmp_path)
 
 
 def test_uninstaller_last_missing(monkeypatch: Any, tmp_path: Path) -> None:
