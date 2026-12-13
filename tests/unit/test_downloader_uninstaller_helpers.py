@@ -495,6 +495,7 @@ def test_downloader_final_branches(monkeypatch: Any, tmp_path: Path) -> None:
     assert not dl.is_admin()
 
     # Registry errors when executable/uninstaller are missing.
+    monkeypatch.setattr(dl.importlib, "import_module", lambda _n: _FakeWinreg())
     app = tmp_path / "StanzaWeaver"
     app.mkdir()
     with pytest.raises(RuntimeError):
@@ -812,6 +813,20 @@ def test_uninstaller_last_missing(monkeypatch: Any, tmp_path: Path) -> None:
 
     # wait timeout / missing root.
     monkeypatch.setattr(ul.sys, "platform", "win32")
+
+    class _K0:
+        def OpenProcess(self, *_a: Any) -> int:
+            return 0
+
+        def WaitForSingleObject(self, *_a: Any) -> int:
+            return 0
+
+        def CloseHandle(self, *_a: Any) -> None:
+            return None
+
+    monkeypatch.setattr(
+        ul, "ctypes", SimpleNamespace(windll=SimpleNamespace(kernel32=_K0()))
+    )
     ul._wait_for_processes([1], timeout_seconds=0)
     assert ul._remove_root(tmp_path / "missing") == []
 
