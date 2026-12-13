@@ -57,3 +57,16 @@ xcrun stapler validate dist/StanzaWeaver-notarize.zip
 
 Each build publishes `SHA256SUMS-<OS>` alongside the release assets and
 creates a GitHub build-provenance attestation for the archives and downloader.
+
+
+## Native packages
+
+Release builds now publish native packages in addition to the legacy split zip:
+
+| Platform | Artifact | Tooling |
+| --- | --- | --- |
+| Windows | `StanzaWeaver-<version>.msi` | WiX Toolset 3.x (`heat`, `candle`, `light`) |
+| macOS | `StanzaWeaver.app` inside `StanzaWeaver-macOS.zip` plus `StanzaWeaver.dmg` | PyInstaller `BUNDLE`, `hdiutil` |
+| Linux | `StanzaWeaver-x86_64.AppImage` | `appimagetool` |
+
+The native packages are signed/attested with the same rules as the legacy assets.

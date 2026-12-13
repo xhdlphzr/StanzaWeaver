@@ -67,3 +67,12 @@ coll = COLLECT(
     upx_exclude=[],
     name='StanzaWeaver',
 )
+
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="StanzaWeaver.app",
+        icon="assets/Franx.icns",
+        bundle_identifier="com.stanzaweaver.app",
+    )

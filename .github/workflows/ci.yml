@@ -133,6 +133,13 @@ jobs:
       - name: "Install dependencies (incl. dev: pyinstaller)"
         run: uv sync --frozen
 
+      - name: Install WiX Toolset
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install wixtoolset --version=3.14.1 -y --no-progress
+          "C:\Program Files (x86)\WiX Toolset v3.14\bin" | Out-File -Append $env:GITHUB_PATH
+
       - name: Install zip (Windows)
         if: runner.os == 'Windows'
         run: choco install zip -y
@@ -178,7 +185,11 @@ jobs:
             Windows)
               cp dist/StanzaWeaver-Uninstaller.exe dist/StanzaWeaver/StanzaWeaver-Uninstaller.exe
               ;;
-            macOS|Linux)
+            macOS)
+              cp dist/StanzaWeaver-Uninstaller dist/StanzaWeaver.app/Contents/MacOS/StanzaWeaver-Uninstaller
+              chmod +x dist/StanzaWeaver.app/Contents/MacOS/StanzaWeaver-Uninstaller
+              ;;
+            Linux)
               cp dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller
               chmod +x dist/StanzaWeaver/StanzaWeaver-Uninstaller
               ;;
@@ -187,7 +198,11 @@ jobs:
               exit 1
               ;;
           esac
-          uv run python -c "from pathlib import Path; Path('dist/StanzaWeaver/.stanzaweaver-install').touch()"
+          uv run python - <<'PY'
+          from pathlib import Path
+          base = Path("dist/StanzaWeaver.app/Contents/MacOS") if __import__("os").environ["RUNNER_OS"] == "macOS" else Path("dist/StanzaWeaver")
+          (base / ".stanzaweaver-install").touch()
+          PY
 
       - name: Rename downloader asset
         shell: bash
@@ -248,23 +263,65 @@ jobs:
           security import "$CERT" -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          for target in \
-            "dist/StanzaWeaver/StanzaWeaver" \
-            "dist/StanzaWeaver/StanzaWeaver-Uninstaller" \
-            "dist/StanzaWeaver-Downloader-macOS"; do
-            if [ -f "$target" ]; then
-              codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$target"
-              codesign --verify --strict --verbose=2 "$target"
-            fi
-          done
-          if [ -n "$MACOS_NOTARY_APPLE_ID" ] && [ -n "$MACOS_NOTARY_PASSWORD" ] && [ -n "$MACOS_NOTARY_TEAM_ID" ]; then
-            ditto -c -k --keepParent dist/StanzaWeaver "$RUNNER_TEMP/StanzaWeaver-notarize.zip"
-            xcrun notarytool submit "$RUNNER_TEMP/StanzaWeaver-notarize.zip"               --apple-id "$MACOS_NOTARY_APPLE_ID"               --password "$MACOS_NOTARY_PASSWORD"               --team-id "$MACOS_NOTARY_TEAM_ID" --wait
+          if [ -d "dist/StanzaWeaver.app" ]; then
+            codesign --force --deep --options runtime --timestamp               --sign "$MACOS_SIGN_IDENTITY" "dist/StanzaWeaver.app"
+            codesign --verify --deep --strict --verbose=2 "dist/StanzaWeaver.app"
           fi
+          if [ -f "dist/StanzaWeaver-Downloader-macOS" ]; then
+            codesign --force --options runtime --timestamp               --sign "$MACOS_SIGN_IDENTITY" "dist/StanzaWeaver-Downloader-macOS"
+            codesign --verify --strict --verbose=2 "dist/StanzaWeaver-Downloader-macOS"
+          fi
+
+      - name: Build Windows MSI
+        if: runner.os == 'Windows'
+        run: uv run python scripts/build_msi.py
+
+      - name: Sign Windows MSI
+        if: runner.os == 'Windows' && env.WINDOWS_CERT_BASE64 != ''
+        shell: pwsh
+        run: |
+          $cert = Join-Path $env:RUNNER_TEMP "stanzaweaver.pfx"
+          [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          Get-ChildItem "dist\StanzaWeaver-*.msi" | ForEach-Object {
+            & $signtool.FullName sign /fd sha256 /f $cert /p $env:WINDOWS_CERT_PASSWORD `
+              /tr http://timestamp.digicert.com /td sha256 $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "MSI signing failed" }
+          }
+
+      - name: Build macOS DMG
+        if: runner.os == 'macOS'
+        run: uv run python scripts/build_macos_dmg.py
+
+      - name: Sign and notarize macOS DMG
+        if: runner.os == 'macOS' && env.MACOS_CERT_BASE64 != ''
+        shell: bash
+        run: |
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$RUNNER_TEMP/stanzaweaver.keychain-db"
+          codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" dist/StanzaWeaver.dmg
+          codesign --verify --strict --verbose=2 dist/StanzaWeaver.dmg
+          if [ -n "$MACOS_NOTARY_APPLE_ID" ] && [ -n "$MACOS_NOTARY_PASSWORD" ] && [ -n "$MACOS_NOTARY_TEAM_ID" ]; then
+            xcrun notarytool submit dist/StanzaWeaver.dmg               --apple-id "$MACOS_NOTARY_APPLE_ID"               --password "$MACOS_NOTARY_PASSWORD"               --team-id "$MACOS_NOTARY_TEAM_ID" --wait
+            xcrun stapler staple dist/StanzaWeaver.dmg
+          fi
+
+      - name: Build Linux AppImage
+        if: runner.os == 'Linux'
+        run: |
+          curl -L -o /tmp/appimagetool https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          APPIMAGETOOL=/tmp/appimagetool uv run python scripts/build_appimage.py
 
       # ---------- Split compression (uniform zip -s 1g) ----------
       - name: Compress into 1GB volumes
-        run: cd dist && zip -s 1g -r StanzaWeaver-${{ runner.os }}.zip StanzaWeaver/
+        shell: bash
+        run: |
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            cd dist && zip -s 1g -r StanzaWeaver-macOS.zip StanzaWeaver.app/
+          else
+            cd dist && zip -s 1g -r StanzaWeaver-${RUNNER_OS}.zip StanzaWeaver/
+          fi
 
       # ---------- Checksums and provenance attestation ----------
       - name: Generate SHA256 checksums
@@ -297,6 +354,9 @@ jobs:
             dist/StanzaWeaver-${{ runner.os }}.zip
             dist/StanzaWeaver-${{ runner.os }}.z*
             dist/StanzaWeaver-Downloader-*
+            dist/StanzaWeaver-*.msi
+            dist/StanzaWeaver.dmg
+            dist/StanzaWeaver-*.AppImage
 
       # ---------- Upload to Release assets ----------
       - name: Upload application to Release
@@ -304,6 +364,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.event.release.tag_name }}" dist/StanzaWeaver-${{ runner.os }}.z* --repo "${{ github.repository }}" --clobber
+
+      - name: Upload native package to Release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "${RUNNER_OS}" in
+            Windows) files=(dist/StanzaWeaver-*.msi) ;;
+            macOS) files=(dist/StanzaWeaver.dmg) ;;
+            Linux) files=(dist/StanzaWeaver-x86_64.AppImage) ;;
+            *) files=() ;;
+          esac
+          gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --repo "${{ github.repository }}" --clobber
 
       - name: Upload downloader to Release
         shell: bash
