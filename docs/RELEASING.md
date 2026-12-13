@@ -11,7 +11,7 @@ build but may show operating-system warnings.
 | `WINDOWS_CERTIFICATE_BASE64` | Base64-encoded `.pfx` code-signing certificate |
 | `WINDOWS_CERTIFICATE_PASSWORD` | Password for the `.pfx` file |
 
-The workflow signs `StanzaWeaver.exe` and the Windows single-file downloader
+The workflow signs `StanzaWeaver.exe`, `StanzaWeaver-Uninstaller.exe` and the Windows single-file downloader
 before the release assets are compressed and uploaded.
 
 ## macOS codesign / notarization
@@ -26,8 +26,8 @@ before the release assets are compressed and uploaded.
 | `MACOS_NOTARY_PASSWORD` | App-specific password for notarization |
 | `MACOS_NOTARY_TEAM_ID` | Apple Developer team ID |
 
-The workflow signs the application executable and the single-file macOS
-downloader. If the three notarization secrets are present, it submits a zip of
+The workflow signs the application executable, the uninstaller and the
+single-file macOS downloader. If the three notarization secrets are present, it submits a zip of
 the application directory to `notarytool`.
 
 ## Important macOS packaging note
@@ -51,3 +51,9 @@ macOS:
 codesign --verify --strict --verbose=2 dist/StanzaWeaver/StanzaWeaver
 xcrun stapler validate dist/StanzaWeaver-notarize.zip
 ```
+
+
+## Checksums and provenance
+
+Each build publishes `SHA256SUMS-<OS>` alongside the release assets and
+creates a GitHub build-provenance attestation for the archives and downloader.
