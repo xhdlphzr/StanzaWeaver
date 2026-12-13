@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -314,6 +315,55 @@ def create_start_menu_shortcut(target: Path) -> Path:
     return shortcut
 
 
+def register_windows_uninstall(target: Path) -> None:
+    """Register StanzaWeaver in Windows Settings > Apps.
+
+    Args:
+        target: Directory containing the extracted application tree.
+
+    Raises:
+        RuntimeError: When the executable or uninstaller is missing.
+    """
+    import winreg
+
+    executable = find_executable(target)
+    if executable is None:
+        raise RuntimeError("StanzaWeaver executable was not found")
+    uninstaller = executable.parent / "StanzaWeaver-Uninstaller.exe"
+    if not uninstaller.is_file():
+        raise RuntimeError("StanzaWeaver uninstaller was not found")
+    estimated_size = 0
+    for dirpath, _dirnames, filenames in os.walk(executable.parent):
+        for name in filenames:
+            try:
+                estimated_size += (Path(dirpath) / name).stat().st_size
+            except OSError:
+                pass
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StanzaWeaver"
+    access = winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, key_path, 0, access) as key:
+        for name, value in (
+            ("DisplayName", "StanzaWeaver"),
+            ("DisplayVersion", get_version()),
+            ("Publisher", "xhdlphzr"),
+            ("InstallLocation", str(executable.parent)),
+            ("DisplayIcon", f"{executable},0"),
+            ("UninstallString", f'"{uninstaller}"'),
+            ("URLInfoAbout", "https://github.com/xhdlphzr/StanzaWeaver"),
+            ("InstallDate", time.strftime("%Y%m%d")),
+        ):
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+        winreg.SetValueEx(key, "NoModify", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(key, "NoRepair", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(
+            key,
+            "EstimatedSize",
+            0,
+            winreg.REG_DWORD,
+            max(1, estimated_size // 1024),
+        )
+
+
 def _macos_console_user() -> str | None:
     """Return the currently logged-in macOS console user."""
     try:
@@ -561,7 +611,9 @@ def integrate_platform(target: Path) -> Path:
         RuntimeError: When the platform has no supported integration.
     """
     if sys.platform == "win32":
-        return create_start_menu_shortcut(target)
+        shortcut = create_start_menu_shortcut(target)
+        register_windows_uninstall(target)
+        return shortcut
     if sys.platform == "darwin":
         return create_macos_app_bundle(target)
     if sys.platform.startswith("linux"):

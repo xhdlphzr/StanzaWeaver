@@ -133,6 +133,28 @@ def _shortcut_paths() -> list[Path]:
     ]
 
 
+def _remove_windows_uninstall_entry() -> list[str]:
+    """Remove Windows Settings > Apps registry entries."""
+    errors: list[str] = []
+    try:
+        import winreg
+    except ImportError:
+        return errors
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StanzaWeaver"
+    for root, access in (
+        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY),
+        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
+        (winreg.HKEY_CURRENT_USER, 0),
+    ):
+        try:
+            winreg.DeleteKeyEx(root, key_path, access, 0)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            errors.append(f"Uninstall registry entry: {e}")
+    return errors
+
+
 def _linux_desktop_file() -> Path | None:
     """Return the current user's freedesktop entry for StanzaWeaver."""
     import pwd
@@ -150,6 +172,7 @@ def _remove_shortcuts(root: Path) -> list[str]:
     """Remove platform launchers and return non-fatal errors."""
     errors: list[str] = []
     if sys.platform == "win32":
+        errors.extend(_remove_windows_uninstall_entry())
         for path in _shortcut_paths():
             try:
                 path.unlink(missing_ok=True)

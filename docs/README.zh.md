@@ -159,6 +159,8 @@ flowchart TD
 
 ## 桌面下载与更新检查
 
+Windows 下载完成后会在**设置 → 应用 → 已安装的应用**中注册 StanzaWeaver，包含版本、图标和卸载命令。
+
 macOS 下载完成后会创建 `StanzaWeaver.app` 并加入程序坞；Linux 会创建 freedesktop `.desktop` 应用入口，并在 GNOME 下尽量加入收藏夹。
 
 Windows 下载完成后会在**开始菜单**中添加快捷方式；卸载器会显示卸载进度，并删除应用文件和快捷方式。
