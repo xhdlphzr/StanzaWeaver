@@ -159,31 +159,15 @@ flowchart TD
 
 ## 桌面下载与更新检查
 
-正式发布同时提供原生安装包：Windows MSI、macOS `.app` + DMG、Linux AppImage，并保留原有的分卷 zip。
+正式发布包为 Windows MSI、macOS DMG 和 Linux 分卷 zip；不再发布独立下载器和 AppImage。
 
 检查更新支持**正式版**和**预发布版**两个渠道：正式版只提示正式发布，预发布版还会包含 alpha/beta/rc/pre 版本；可在配置界面选择。
 
 可以在 LLM 配置中填写可选的 **GitHub Token**；检查更新时使用它来避免 GitHub API 限流。
 
-Windows 下载完成后会在**设置 → 应用 → 已安装的应用**中注册 StanzaWeaver，包含版本、图标和卸载命令。
-
-macOS 下载完成后会创建 `StanzaWeaver.app` 并加入程序坞；Linux 会创建 freedesktop `.desktop` 应用入口，并在 GNOME 下尽量加入收藏夹。
-
-Windows 下载完成后会在**开始菜单**中添加快捷方式；卸载器会显示卸载进度，并删除应用文件和快捷方式。
-
 解压后的应用目录里包含 `StanzaWeaver-Uninstaller`，双击后会弹出确认框；确认后删除应用文件，但保留 `~/.stanza_weaver` 用户数据。
 
-下载器提供中文/English 语言切换，并在启动时申请管理员权限，默认安装到 Windows 的 `Program Files`、macOS 的 `/Applications` 或 Linux 的 `/opt`。
-
-每个 GitHub Release 都会附带对应平台的**独立单文件 GUI 下载器**：
-
-- `StanzaWeaver-Downloader-Windows.exe`
-- `StanzaWeaver-Downloader-macOS`
-- `StanzaWeaver-Downloader-Linux`
-
-下载器版本在构建时从 `pyproject.toml` 读取并嵌入。运行后它会解析对应 Release，下载该平台**全部**应用分卷（`StanzaWeaver-<OS>.z01`、`.z02`……以及最后的 `.zip`，卷数不固定），校验 GitHub asset digest 后解压到用户选择的目录。macOS/Linux 下载后可能需要 `chmod +x`。
-
-下载器支持取消、断点续传，并可选填 GitHub Token 以避免 API 限流（也可设置 `GITHUB_TOKEN`）。打包后的桌面应用只负责检查新版本并打开对应下载器/发布页，不会静默替换正在运行的应用；源码运行、Docker 或设置 `STANZAWEAVER_UPDATE_DISABLED=1` 时不检查更新。
+MSI 与 DMG 包含开始菜单/程序坞集成；Linux zip 解压后包含应用目录和卸载器。
 
 ## 功能演示
 

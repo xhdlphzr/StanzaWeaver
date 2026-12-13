@@ -37,11 +37,10 @@ PLATFORM_NAMES: dict[str, str] = {
     "Linux": "Linux",
 }
 
-#: Single-file downloader names uploaded by the release workflow.
-DOWNLOADER_NAMES: dict[str, str] = {
-    "Windows": "StanzaWeaver-Downloader-Windows.exe",
-    "macOS": "StanzaWeaver-Downloader-macOS",
-    "Linux": "StanzaWeaver-Downloader-Linux",
+#: Native installer filename patterns for each platform.
+INSTALLER_PATTERNS: dict[str, str] = {
+    "Windows": "StanzaWeaver-{version}.msi",
+    "macOS": "StanzaWeaver-{version}.dmg",
 }
 
 FetchJson = Callable[[], dict[str, Any]]
@@ -183,20 +182,26 @@ def _fetch_latest_release(token: str = "", channel: str = "stable") -> dict[str,
     return max(allowed, key=lambda item: parse_version(item["tag_name"]))  # type: ignore[arg-type, return-value]
 
 
-def find_downloader_asset(assets: Any, platform_name: str) -> dict[str, Any] | None:
-    """Find the single-file downloader asset for a platform.
+def find_installer_asset(
+    assets: Any, platform_name: str, version: str
+) -> dict[str, Any] | None:
+    """Find the native installer asset for a platform.
+
+    Linux uses a split zip, which is not useful as a single update download;
+    the UI falls back to the release page for Linux.
 
     Args:
         assets: Release ``assets`` list from the GitHub API.
         platform_name: Platform name such as ``Windows`` or ``macOS``.
+        version: Release version used in the asset name.
 
     Returns:
         Matching asset dictionary, or None when it is absent.
-
     """
-    expected = DOWNLOADER_NAMES.get(platform_name)
-    if expected is None or not isinstance(assets, list):
+    pattern = INSTALLER_PATTERNS.get(platform_name)
+    if pattern is None or not isinstance(assets, list):
         return None
+    expected = pattern.format(version=version)
     for asset in assets:
         if isinstance(asset, dict) and asset.get("name") == expected:
             return asset
@@ -230,12 +235,12 @@ def _build_result(
     assert latest is not None  # guaranteed by is_release_allowed
     current = parse_version(current_version)
     platform_name = detect_platform()
-    downloader = find_downloader_asset(payload.get("assets"), platform_name)
-    downloader_url = None
-    if downloader is not None:
-        raw_url = downloader.get("browser_download_url")
+    installer = find_installer_asset(payload.get("assets"), platform_name, str(latest))
+    installer_url = None
+    if installer is not None:
+        raw_url = installer.get("browser_download_url")
         if isinstance(raw_url, str):
-            downloader_url = raw_url
+            installer_url = raw_url
     release_url = payload.get("html_url")
     notes = payload.get("body")
     return {
@@ -244,8 +249,12 @@ def _build_result(
         "latest_version": str(latest),
         "available": current is None or latest > current,
         "platform": platform_name,
-        "downloader_name": DOWNLOADER_NAMES.get(platform_name),
-        "downloader_url": downloader_url,
+        "installer_name": (
+            INSTALLER_PATTERNS[platform_name].format(version=str(latest))
+            if platform_name in INSTALLER_PATTERNS
+            else None
+        ),
+        "installer_url": installer_url,
         "release_url": release_url if isinstance(release_url, str) else "",
         "notes": notes if isinstance(notes, str) else "",
         "channel": channel,

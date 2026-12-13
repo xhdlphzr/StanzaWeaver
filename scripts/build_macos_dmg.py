@@ -7,18 +7,21 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 APP = DIST / "StanzaWeaver.app"
-OUTPUT = DIST / "StanzaWeaver.dmg"
 
 
 def main() -> None:
     """Build the DMG."""
     if not APP.is_dir():
         raise SystemExit(f"missing app bundle: {APP}")
+    with (ROOT / "pyproject.toml").open("rb") as handle:
+        version = str(tomllib.load(handle)["project"]["version"])
+    output = DIST / f"StanzaWeaver-{version}.dmg"
     subprocess.run(
         [
             "hdiutil",
@@ -30,11 +33,11 @@ def main() -> None:
             "-ov",
             "-format",
             "UDZO",
-            str(OUTPUT),
+            str(output),
         ],
         check=True,
     )
-    print(f"[dmg] built {OUTPUT}")
+    print(f"[dmg] built {output}")
 
 
 if __name__ == "__main__":

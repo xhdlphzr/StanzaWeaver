@@ -59,19 +59,20 @@ def test_detect_platform_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
     assert update.detect_platform() == "FreeBSD"
 
 
-def test_find_downloader_asset() -> None:
-    """The exact single-file downloader asset is selected per platform."""
+def test_find_installer_asset() -> None:
+    """Native MSI/DMG assets are selected; Linux has no single-file installer."""
     assets = [
-        {"name": "StanzaWeaver-Downloader-Windows.exe"},
-        {"name": "StanzaWeaver-Downloader-macOS"},
+        {"name": "StanzaWeaver-1.3.0.msi"},
+        {"name": "StanzaWeaver-1.3.0.dmg"},
         {"name": "other"},
     ]
-    windows = update.find_downloader_asset(assets, "Windows")
+    windows = update.find_installer_asset(assets, "Windows", "1.3.0")
     assert windows is not None
-    assert windows["name"].endswith(".exe")
-    assert update.find_downloader_asset(assets, "Linux") is None
-    assert update.find_downloader_asset("bad", "Windows") is None
-    assert update.find_downloader_asset(assets, "FreeBSD") is None
+    assert windows["name"].endswith(".msi")
+    assert update.find_installer_asset(assets, "macOS", "1.3.0") is not None
+    assert update.find_installer_asset(assets, "Linux", "1.3.0") is None
+    assert update.find_installer_asset("bad", "Windows", "1.3.0") is None
+    assert update.find_installer_asset(assets, "FreeBSD", "1.3.0") is None
 
 
 def test_is_stable_release() -> None:
@@ -124,14 +125,14 @@ def test_build_result_and_invalid_tag(monkeypatch: pytest.MonkeyPatch) -> None:
         "body": "notes",
         "assets": [
             {
-                "name": "StanzaWeaver-Downloader-Windows.exe",
-                "browser_download_url": "https://example.test/downloader.exe",
+                "name": "StanzaWeaver-1.3.0.msi",
+                "browser_download_url": "https://example.test/installer.msi",
             }
         ],
     }
     result = update._build_result(payload, "1.2.0")
     assert result["available"] is True
-    assert result["downloader_url"].endswith("downloader.exe")
+    assert result["installer_url"].endswith("installer.msi")
     assert result["release_url"].endswith("/release")
     assert result["notes"] == "notes"
 
@@ -226,15 +227,15 @@ def test_version_helpers_reject_bad_metadata(
     assert version._read_pyproject_version(tmp_path / "missing.toml") is None
 
 
-def test_build_result_missing_downloader_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A downloader asset without a URL yields no downloader link."""
+def test_build_result_missing_installer_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A native installer without a URL yields no installer link."""
     monkeypatch.setattr(update, "detect_platform", lambda: "Windows")
     payload = {
         "tag_name": "v1.3.0",
-        "assets": [{"name": "StanzaWeaver-Downloader-Windows.exe"}],
+        "assets": [{"name": "StanzaWeaver-1.3.0.msi"}],
     }
     result = update._build_result(payload, "1.2.0")
-    assert result["downloader_url"] is None
+    assert result["installer_url"] is None
 
 
 def test_fetch_latest_release_sends_token(monkeypatch: pytest.MonkeyPatch) -> None:
