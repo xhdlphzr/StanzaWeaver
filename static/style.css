@@ -1070,6 +1070,13 @@ html[lang="en"] .slogan {
   margin-bottom: 18px;
 }
 
+.config-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #8b7355;
+  opacity: 0.85;
+}
+
 .config-group h3 {
   font-size: 14px;
   color: #8b7355;

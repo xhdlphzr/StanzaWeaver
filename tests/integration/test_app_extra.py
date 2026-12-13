@@ -991,6 +991,7 @@ def test_config_post_success(
         json={
             "writer": {"base_url": "http://w", "api_key": "k", "model": "m"},
             "checker": {"base_url": "http://c", "api_key": "k", "model": "m"},
+            "github_token": "tok",
             "language": "zh",
         },
         headers=_csrf_headers(),
@@ -999,6 +1000,7 @@ def test_config_post_success(
     assert resp.get_json()["status"] == "ok"
     assert cfg.language == "zh"
     assert cfg.data["writer"]["model"] == "m"
+    assert cfg.github_token == "tok"
 
 
 def test_config_post_not_dict(
@@ -1428,3 +1430,18 @@ def test_exit_desktop_calls_os_exit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "_exit", calls.append)
     app_module._exit_desktop()
     assert calls == [0]
+
+
+def test_config_post_invalid_github_token(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A non-string GitHub token is rejected."""
+    cfg = Config(tmp_path / "cfg.json")
+    monkeypatch.setattr("src.config.get_config", lambda: cfg)
+    resp = client.post(
+        "/api/config",
+        json={"github_token": 1},
+        headers=_csrf_headers(),
+    )
+    assert resp.status_code == 400
+    assert cfg.github_token == ""

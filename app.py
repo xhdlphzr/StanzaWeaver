@@ -41,7 +41,7 @@ from src.templates.fr import register_french_templates
 from src.templates.it import register_italian_templates
 from src.templates.la import register_latin_templates
 from src.templates.zh import register_chinese_templates
-from src.update import UpdateError, check_for_update
+from src.update import UpdateError, check_for_update, clear_update_cache
 from src.version import get_version
 
 logger = get_logger(__name__)
@@ -515,7 +515,14 @@ def api_update_check() -> Any:
             }
         )
     try:
-        return jsonify(check_for_update(get_version()))
+        from src.config import get_config
+
+        return jsonify(
+            check_for_update(
+                get_version(),
+                token=get_config().github_token,
+            )
+        )
     except UpdateError as e:
         logger.warning("[StanzaWeaver] Update check failed: %s", e)
         return jsonify({"status": "error", "message": str(e)}), 502
@@ -931,6 +938,7 @@ def api_get_config() -> Any:
             "writer": config.writer,
             "checker": config.checker,
             "editor": config.editor,
+            "github_token": config.github_token,
             "language": config.language,
         }
     )
@@ -964,11 +972,17 @@ def api_save_config() -> Any:
                     {"status": "error", "message": f"Invalid format for {key} config"}
                 ), 400
             config.__setattr__(key, value)
+    if "github_token" in data:
+        token = data["github_token"]
+        if not isinstance(token, str):
+            return jsonify({"status": "error", "message": "Invalid GitHub token"}), 400
+        config.github_token = token
     if "language" in data:
         lang = data["language"]
         if lang in ("zh", "en"):
             config.language = lang
     config.save()
+    clear_update_cache()
     logger.info(
         "LLM configuration saved (writer.base_url=%s, checker.base_url=%s, "
         "editor.base_url=%s)",

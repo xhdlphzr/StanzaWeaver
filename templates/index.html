@@ -292,6 +292,16 @@
           </label>
         </div>
         <div class="config-group">
+          <label
+            ><span data-i18n="config_modal.github_token">GitHub Token</span>
+            <input type="password" id="cfg-github-token" autocomplete="off" />
+          </label>
+          <div
+            class="config-hint"
+            data-i18n="config_modal.github_token_hint"
+          ></div>
+        </div>
+        <div class="config-group">
           <label>Base URL <input type="text" id="cfg-writer-url" /></label>
           <label>API Key <input type="password" id="cfg-writer-key" /></label>
           <label>Model <input type="text" id="cfg-writer-model" /></label>
@@ -2524,6 +2534,8 @@
               editor.api_key || "";
             document.getElementById("cfg-editor-model").value =
               editor.model || "";
+            document.getElementById("cfg-github-token").value =
+              cfg.github_token || "";
             document.getElementById("cfg-language").value =
               cfg.language || "zh";
           });
@@ -2551,6 +2563,7 @@
             api_key: document.getElementById("cfg-editor-key").value,
             model: document.getElementById("cfg-editor-model").value,
           },
+          github_token: document.getElementById("cfg-github-token").value,
           language: document.getElementById("cfg-language").value,
         };
         var prevLang = CURRENT_LANG;

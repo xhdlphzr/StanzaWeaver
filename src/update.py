@@ -46,7 +46,7 @@ DOWNLOADER_NAMES: dict[str, str] = {
 
 FetchJson = Callable[[], dict[str, Any]]
 
-_CACHE: tuple[float, dict[str, Any]] | None = None
+_CACHE: tuple[float, str, dict[str, Any]] | None = None
 
 
 class UpdateError(RuntimeError):
@@ -107,8 +107,11 @@ def is_stable_release(payload: dict[str, Any]) -> bool:
     return parsed is not None and not parsed.is_prerelease
 
 
-def _fetch_latest_release() -> dict[str, Any]:
+def _fetch_latest_release(token: str = "") -> dict[str, Any]:
     """Fetch the newest stable release from GitHub.
+
+    Args:
+        token: Optional GitHub API token used to raise rate limits.
 
     Returns:
         Parsed stable release dictionary.
@@ -118,13 +121,16 @@ def _fetch_latest_release() -> dict[str, Any]:
             release exists.
 
     """
-    request = Request(
-        RELEASES_URL,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "StanzaWeaver-UpdateCheck",
-        },
-    )
+    token = token.strip()
+    if "\n" in token or "\r" in token:
+        raise UpdateError("Invalid GitHub token")
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "StanzaWeaver-UpdateCheck",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = Request(RELEASES_URL, headers=headers)
     try:
         with urlopen(request, timeout=REQUEST_TIMEOUT) as response:
             payload = json.loads(response.read().decode("utf-8"))
@@ -206,6 +212,7 @@ def check_for_update(
     *,
     fetch: FetchJson | None = None,
     now: float | None = None,
+    token: str = "",
 ) -> dict[str, Any]:
     """Check GitHub Releases for a newer version.
 
@@ -213,6 +220,7 @@ def check_for_update(
         current_version: Currently running application version.
         fetch: Optional fake release fetch used by tests.
         now: Optional monotonic-style timestamp used by tests.
+        token: Optional GitHub API token used to raise rate limits.
 
     Returns:
         Update result dictionary with ``status``, ``available`` and links.
@@ -223,9 +231,14 @@ def check_for_update(
     """
     global _CACHE
     moment = time.time() if now is None else now
-    if _CACHE is not None and moment - _CACHE[0] < CACHE_TTL:
-        return dict(_CACHE[1])
-    payload = fetch() if fetch is not None else _fetch_latest_release()
+    normalized_token = token.strip()
+    if (
+        _CACHE is not None
+        and _CACHE[1] == normalized_token
+        and moment - _CACHE[0] < CACHE_TTL
+    ):
+        return dict(_CACHE[2])
+    payload = fetch() if fetch is not None else _fetch_latest_release(normalized_token)
     result = _build_result(payload, current_version)
-    _CACHE = (moment, dict(result))
+    _CACHE = (moment, normalized_token, dict(result))
     return result

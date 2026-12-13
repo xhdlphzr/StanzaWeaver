@@ -191,6 +191,27 @@ class Config:
         self._data["language"] = value
 
     @property
+    def github_token(self) -> str:
+        """Return the optional GitHub token used for update checks.
+
+        Returns:
+            Token string (empty when unset).
+        """
+        self._ensure_loaded()
+        value = self._data.get("github_token", "")
+        return value.strip() if isinstance(value, str) else ""
+
+    @github_token.setter
+    def github_token(self, value: str) -> None:
+        """Set the optional GitHub token.
+
+        Args:
+            value: Token string.
+        """
+        self._ensure_loaded()
+        self._data["github_token"] = value.strip()
+
+    @property
     def data(self) -> dict[str, Any]:
         """Return the raw config data.
 
