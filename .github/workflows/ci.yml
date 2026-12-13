@@ -276,8 +276,8 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          cd dist
           VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          cd dist
           zip -s 1g -r "StanzaWeaver-Linux-${VERSION}.zip" StanzaWeaver/
 
       # ---------- Checksums and provenance attestation ----------

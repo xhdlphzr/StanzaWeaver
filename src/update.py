@@ -3,7 +3,7 @@
 
 """Check GitHub Releases for a newer StanzaWeaver version.
 
-The application only checks and links to the matching single-file downloader;
+The application only checks and links to the matching native installer or release page;
 it never downloads or installs release assets itself.
 """
 
