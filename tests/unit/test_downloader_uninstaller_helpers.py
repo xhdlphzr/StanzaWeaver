@@ -176,7 +176,7 @@ def test_register_windows_uninstall(monkeypatch: Any, tmp_path: Path) -> None:
 
 
 def test_macos_helpers(monkeypatch: Any, tmp_path: Path) -> None:
-    """macOS app bundle creation and Dock attempts are exercised."""
+    """Apple app bundle creation and Dock attempts are exercised."""
     target = tmp_path
     app = target / "StanzaWeaver"
     app.mkdir()
