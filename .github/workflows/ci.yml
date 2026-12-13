@@ -134,8 +134,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install wixtoolset --version=3.14.1 -y --no-progress
-          "C:\Program Files (x86)\WiX Toolset v3.14\bin" | Out-File -Append $env:GITHUB_PATH
+          $wixBin = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+          if (-not (Test-Path (Join-Path $wixBin "heat.exe"))) {
+            choco install wixtoolset -y --no-progress
+            $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin" -Directory |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not (Test-Path (Join-Path $wixBin "heat.exe"))) {
+            throw "WiX heat.exe not found"
+          }
+          $wixBin | Out-File -Append $env:GITHUB_PATH
 
       - name: Install zip (Windows)
         if: runner.os == 'Windows'
