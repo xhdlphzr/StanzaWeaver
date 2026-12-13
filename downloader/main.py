@@ -239,6 +239,7 @@ def find_executable(root: Path) -> Path | None:
         Executable path, or None.
     """
     candidates = [
+        root / "StanzaWeaver.app" / "Contents" / "MacOS" / "StanzaWeaver",
         root / "StanzaWeaver" / "StanzaWeaver.exe",
         root / "StanzaWeaver" / "StanzaWeaver",
         root / "StanzaWeaver.exe",
@@ -436,6 +437,9 @@ def _macos_add_to_dock(app_bundle: Path) -> None:
 def create_macos_app_bundle(target: Path) -> Path:
     """Create a macOS .app bundle and add it to the Dock.
 
+    If the release already contains a native ``StanzaWeaver.app``, use it
+    directly instead of creating a wrapper around the onedir build.
+
     Args:
         target: Directory containing the extracted application tree.
 
@@ -445,6 +449,10 @@ def create_macos_app_bundle(target: Path) -> Path:
     Raises:
         RuntimeError: When the executable is missing.
     """
+    existing = target / "StanzaWeaver.app"
+    if existing.is_dir():
+        _macos_add_to_dock(existing)
+        return existing
     executable = find_executable(target)
     if executable is None:
         raise RuntimeError("StanzaWeaver executable was not found")

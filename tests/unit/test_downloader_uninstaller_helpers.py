@@ -188,6 +188,10 @@ def test_macos_helpers(monkeypatch: Any, tmp_path: Path) -> None:
     )
     dl._macos_add_to_dock(target / "StanzaWeaver.app")
     monkeypatch.setattr(dl, "_macos_add_to_dock", lambda _bundle: None)
+    existing = target / "StanzaWeaver.app"
+    existing.mkdir()
+    assert dl.create_macos_app_bundle(target) == existing
+    existing.rmdir()
     bundle = dl.create_macos_app_bundle(target)
     assert (bundle / "Contents" / "Info.plist").exists()
 

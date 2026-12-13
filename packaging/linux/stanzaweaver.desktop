@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=StanzaWeaver
+Comment=Weaving Stanzas with Wisdom
+Exec=StanzaWeaver
+Icon=stanzaweaver
+Terminal=false
+Categories=Utility;Education;
+StartupNotify=true

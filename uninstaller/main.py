@@ -184,7 +184,7 @@ def _remove_shortcuts(root: Path) -> list[str]:
                     path.parent.rmdir()
                 except OSError:
                     pass
-    elif sys.platform == "darwin":
+    elif sys.platform == "darwin" and root.suffix != ".app":
         bundle = root.parent / "StanzaWeaver.app"
         try:
             shutil.rmtree(bundle, ignore_errors=True)
@@ -443,8 +443,8 @@ def main() -> None:  # pragma: no cover
         _run_delete_mode(Path(sys.argv[2]), _parse_wait_pids(sys.argv))
         return
 
-    root = Path(sys.executable).resolve().parent
-    if not (root / MARKER_NAME).exists():
+    executable_dir = Path(sys.executable).resolve().parent
+    if not (executable_dir / MARKER_NAME).exists():
         hidden = tk.Tk()
         hidden.withdraw()
         messagebox.showerror(
@@ -453,6 +453,11 @@ def main() -> None:  # pragma: no cover
         )
         hidden.destroy()
         raise SystemExit(1)
+    root = executable_dir
+    for parent in executable_dir.parents:
+        if parent.suffix == ".app":
+            root = parent
+            break
 
     ensure_admin()
     root_window = tk.Tk()

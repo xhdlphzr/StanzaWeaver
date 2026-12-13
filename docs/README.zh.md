@@ -159,6 +159,8 @@ flowchart TD
 
 ## 桌面下载与更新检查
 
+正式发布同时提供原生安装包：Windows MSI、macOS `.app` + DMG、Linux AppImage，并保留原有的分卷 zip。
+
 检查更新支持**正式版**和**预发布版**两个渠道：正式版只提示正式发布，预发布版还会包含 alpha/beta/rc/pre 版本；可在配置界面选择。
 
 可以在 LLM 配置中填写可选的 **GitHub Token**；检查更新时使用它来避免 GitHub API 限流。

@@ -159,6 +159,8 @@ Why it works: constraints are symbolic, so each candidate line is validated dete
 
 ## Desktop Downloads and Update Checks
 
+Native packages: Windows MSI, macOS `.app` + DMG, and Linux AppImage are published alongside the legacy split zip.
+
 Update checks support a **Stable** channel (final releases only) and a **Prerelease** channel (alpha/beta/rc/pre builds too); choose it in the configuration dialog.
 
 An optional **GitHub Token** can be set in the LLM configuration dialog; update checks use it to avoid GitHub API rate limits.
