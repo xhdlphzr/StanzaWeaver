@@ -202,3 +202,9 @@ def test_reset_config(tmp_path: Path) -> None:
     config_module.get_config()
     config_module.reset_config()
     assert config_module._config is None
+
+
+def test_default_config_path_uses_home() -> None:
+    """The default config path resolves under the user home directory."""
+    expected = Path.home() / ".stanza_weaver" / "config.json"
+    assert config_module._default_config_path() == expected
