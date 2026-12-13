@@ -21,8 +21,8 @@ from packaging.version import InvalidVersion, Version
 #: Repository that publishes release assets.
 REPO = "xhdlphzr/StanzaWeaver"
 
-#: GitHub API endpoint for the latest non-draft, non-prerelease release.
-LATEST_RELEASE_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+#: GitHub API endpoint for the release list.
+RELEASES_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=100"
 
 #: Default network timeout for update checks.
 REQUEST_TIMEOUT = 8.0
@@ -92,18 +92,34 @@ def parse_version(raw: Any) -> Version | None:
         return None
 
 
-def _fetch_latest_release() -> dict[str, Any]:
-    """Fetch the latest release JSON from GitHub.
+def is_stable_release(payload: dict[str, Any]) -> bool:
+    """Return whether a release payload represents a stable release.
+
+    Args:
+        payload: GitHub release JSON.
 
     Returns:
-        Parsed release dictionary.
+        True for non-draft, non-prerelease releases with stable version tags.
+    """
+    if payload.get("draft") or payload.get("prerelease"):
+        return False
+    parsed = parse_version(payload.get("tag_name"))
+    return parsed is not None and not parsed.is_prerelease
+
+
+def _fetch_latest_release() -> dict[str, Any]:
+    """Fetch the newest stable release from GitHub.
+
+    Returns:
+        Parsed stable release dictionary.
 
     Raises:
-        UpdateError: When the request or response cannot be read.
+        UpdateError: When the request or response cannot be read, or no stable
+            release exists.
 
     """
     request = Request(
-        LATEST_RELEASE_URL,
+        RELEASES_URL,
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": "StanzaWeaver-UpdateCheck",
@@ -114,9 +130,14 @@ def _fetch_latest_release() -> dict[str, Any]:
             payload = json.loads(response.read().decode("utf-8"))
     except Exception as e:
         raise UpdateError(f"Unable to reach GitHub Releases: {e}") from e
-    if not isinstance(payload, dict):
+    if not isinstance(payload, list):
         raise UpdateError("GitHub Releases returned an unexpected response")
-    return payload
+    stable = [
+        item for item in payload if isinstance(item, dict) and is_stable_release(item)
+    ]
+    if not stable:
+        raise UpdateError("No stable release available")
+    return max(stable, key=lambda item: parse_version(item["tag_name"]))  # type: ignore[arg-type, return-value]
 
 
 def find_downloader_asset(assets: Any, platform_name: str) -> dict[str, Any] | None:
@@ -153,9 +174,10 @@ def _build_result(payload: dict[str, Any], current_version: str) -> dict[str, An
         UpdateError: When the release tag cannot be parsed.
 
     """
+    if not is_stable_release(payload):
+        raise UpdateError("Latest release is not a stable release")
     latest = parse_version(payload.get("tag_name"))
-    if latest is None:
-        raise UpdateError("Latest release has no valid version tag")
+    assert latest is not None  # guaranteed by is_stable_release
     current = parse_version(current_version)
     platform_name = detect_platform()
     downloader = find_downloader_asset(payload.get("assets"), platform_name)

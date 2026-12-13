@@ -74,16 +74,36 @@ def test_find_downloader_asset() -> None:
     assert update.find_downloader_asset(assets, "FreeBSD") is None
 
 
+def test_is_stable_release() -> None:
+    """Draft, prerelease and pre-release tags are not stable."""
+    assert update.is_stable_release({"tag_name": "v1.2.3"})
+    assert not update.is_stable_release({"tag_name": "v1.2.3", "draft": True})
+    assert not update.is_stable_release({"tag_name": "v1.2.3", "prerelease": True})
+    assert not update.is_stable_release({"tag_name": "v1.2.3-beta.1"})
+    assert not update.is_stable_release({"tag_name": "nope"})
+    assert not update.is_stable_release({})
+
+
 def test_fetch_latest_release_success_and_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The network helper parses objects and raises UpdateError on failures."""
+    """The network helper picks the newest stable release and reports failures."""
+    releases = [
+        {"tag_name": "v2.0.0-beta.1", "prerelease": True},
+        {"tag_name": "v1.9.0", "prerelease": False},
+        {"tag_name": "v1.10.0", "prerelease": True},
+        {"tag_name": "v1.8.0", "prerelease": False},
+    ]
     monkeypatch.setattr(
-        update, "urlopen", lambda *_args, **_kwargs: _response({"x": 1})
+        update, "urlopen", lambda *_args, **_kwargs: _response(releases)
     )
-    assert update._fetch_latest_release() == {"x": 1}
+    assert update._fetch_latest_release()["tag_name"] == "v1.9.0"
 
     monkeypatch.setattr(update, "urlopen", lambda *_args, **_kwargs: _response([]))
+    with pytest.raises(update.UpdateError):
+        update._fetch_latest_release()
+
+    monkeypatch.setattr(update, "urlopen", lambda *_args, **_kwargs: _response({}))
     with pytest.raises(update.UpdateError):
         update._fetch_latest_release()
 
@@ -120,6 +140,8 @@ def test_build_result_and_invalid_tag(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(update.UpdateError):
         update._build_result({"tag_name": "nope"}, "1.2.0")
+    with pytest.raises(update.UpdateError):
+        update._build_result({"tag_name": "v1.4.0-rc.1"}, "1.2.0")
 
 
 def test_check_for_update_cache_and_clear(monkeypatch: pytest.MonkeyPatch) -> None:
