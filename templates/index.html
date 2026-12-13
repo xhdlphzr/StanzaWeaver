@@ -302,6 +302,26 @@
           ></div>
         </div>
         <div class="config-group">
+          <label
+            ><span data-i18n="config_modal.update_channel">更新渠道</span>
+            <select id="cfg-update-channel">
+              <option value="stable" data-i18n="config_modal.channel_stable">
+                正式版
+              </option>
+              <option
+                value="prerelease"
+                data-i18n="config_modal.channel_prerelease"
+              >
+                预发布版
+              </option>
+            </select>
+          </label>
+          <div
+            class="config-hint"
+            data-i18n="config_modal.update_channel_hint"
+          ></div>
+        </div>
+        <div class="config-group">
           <label>Base URL <input type="text" id="cfg-writer-url" /></label>
           <label>API Key <input type="password" id="cfg-writer-key" /></label>
           <label>Model <input type="text" id="cfg-writer-model" /></label>
@@ -2536,6 +2556,8 @@
               editor.model || "";
             document.getElementById("cfg-github-token").value =
               cfg.github_token || "";
+            document.getElementById("cfg-update-channel").value =
+              cfg.update_channel || "stable";
             document.getElementById("cfg-language").value =
               cfg.language || "zh";
           });
@@ -2564,6 +2586,7 @@
             model: document.getElementById("cfg-editor-model").value,
           },
           github_token: document.getElementById("cfg-github-token").value,
+          update_channel: document.getElementById("cfg-update-channel").value,
           language: document.getElementById("cfg-language").value,
         };
         var prevLang = CURRENT_LANG;

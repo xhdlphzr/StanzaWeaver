@@ -992,6 +992,7 @@ def test_config_post_success(
             "writer": {"base_url": "http://w", "api_key": "k", "model": "m"},
             "checker": {"base_url": "http://c", "api_key": "k", "model": "m"},
             "github_token": "tok",
+            "update_channel": "prerelease",
             "language": "zh",
         },
         headers=_csrf_headers(),
@@ -1001,6 +1002,7 @@ def test_config_post_success(
     assert cfg.language == "zh"
     assert cfg.data["writer"]["model"] == "m"
     assert cfg.github_token == "tok"
+    assert cfg.update_channel == "prerelease"
 
 
 def test_config_post_not_dict(
@@ -1445,3 +1447,18 @@ def test_config_post_invalid_github_token(
     )
     assert resp.status_code == 400
     assert cfg.github_token == ""
+
+
+def test_config_post_invalid_update_channel(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An unknown update channel is rejected."""
+    cfg = Config(tmp_path / "cfg.json")
+    monkeypatch.setattr("src.config.get_config", lambda: cfg)
+    resp = client.post(
+        "/api/config",
+        json={"update_channel": "nightly"},
+        headers=_csrf_headers(),
+    )
+    assert resp.status_code == 400
+    assert cfg.update_channel == "stable"

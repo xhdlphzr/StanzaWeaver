@@ -270,3 +270,45 @@ def test_update_cache_is_separate_per_token(monkeypatch: pytest.MonkeyPatch) -> 
     update.check_for_update("1.0.0", fetch=fake_fetch, now=1.0, token="a")
     update.check_for_update("1.0.0", fetch=fake_fetch, now=2.0, token="b")
     assert len(calls) == 2
+
+
+def test_release_channel_policy() -> None:
+    """Stable rejects prereleases; prerelease accepts stable and prerelease."""
+    stable = {"tag_name": "v6.5.0"}
+    pre = {"tag_name": "v6.6.0rc1"}
+    flagged = {"tag_name": "v6.6.0", "prerelease": True}
+    draft = {"tag_name": "v6.6.0", "draft": True}
+    assert update.is_release_allowed(stable, "stable")
+    assert not update.is_release_allowed(pre, "stable")
+    assert not update.is_release_allowed(flagged, "stable")
+    assert not update.is_release_allowed(draft, "prerelease")
+    assert update.is_release_allowed(pre, "prerelease")
+    assert update.is_release_allowed(stable, "prerelease")
+
+
+def test_fetch_latest_release_channel_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The prerelease channel can select a newer prerelease."""
+    releases = [
+        {"tag_name": "v6.5.0"},
+        {"tag_name": "v6.6.0rc1"},
+    ]
+    monkeypatch.setattr(
+        update, "urlopen", lambda *_args, **_kwargs: _response(releases)
+    )
+    assert update._fetch_latest_release(channel="stable")["tag_name"] == "v6.5.0"
+    assert update._fetch_latest_release(channel="prerelease")["tag_name"] == "v6.6.0rc1"
+
+
+def test_build_result_channel_policy() -> None:
+    """Result building enforces the requested channel."""
+    with pytest.raises(update.UpdateError):
+        update._build_result({"tag_name": "v6.6.0rc1"}, "6.5.0")
+    result = update._build_result(
+        {"tag_name": "v6.6.0rc1", "assets": []},
+        "6.5.0",
+        channel="prerelease",
+    )
+    assert result["available"] is True
+    assert result["channel"] == "prerelease"

@@ -212,6 +212,29 @@ class Config:
         self._data["github_token"] = value.strip()
 
     @property
+    def update_channel(self) -> str:
+        """Return the update channel ("stable" or "prerelease").
+
+        Returns:
+            Channel name; unknown values fall back to "stable".
+        """
+        self._ensure_loaded()
+        value = self._data.get("update_channel", "stable")
+        return value if value in ("stable", "prerelease") else "stable"
+
+    @update_channel.setter
+    def update_channel(self, value: str) -> None:
+        """Set the update channel.
+
+        Args:
+            value: "stable" or "prerelease".
+        """
+        self._ensure_loaded()
+        self._data["update_channel"] = (
+            value if value in ("stable", "prerelease") else "stable"
+        )
+
+    @property
     def data(self) -> dict[str, Any]:
         """Return the raw config data.
 

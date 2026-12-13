@@ -97,6 +97,10 @@ config_modal:
   language: Language
   github_token: "GitHub Token (optional)"
   github_token_hint: "Used for update checks to raise the GitHub API rate limit; leave empty for anonymous access"
+  update_channel: "Update channel"
+  channel_stable: "Stable"
+  channel_prerelease: "Prerelease"
+  update_channel_hint: "Stable only notifies final releases; Prerelease also includes alpha/beta/rc/pre builds"
   lang_zh: Chinese
   lang_en: English
   writer: Writer AI
