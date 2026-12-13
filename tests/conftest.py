@@ -62,6 +62,22 @@ def _redirect_history_db() -> Iterator[None]:
     app_module._HISTORY_DB_PATH = prev
 
 
+@pytest.fixture(autouse=True)
+def _isolate_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep every test away from the real ~/.stanza_weaver/config.json."""
+    import src.config as config_module
+
+    original_init = config_module.Config.__init__
+
+    def isolated_init(self: Any, config_path: Path | None = None) -> None:
+        original_init(self, config_path or (tmp_path / "config.json"))
+
+    config_module.reset_config()
+    monkeypatch.setattr(config_module.Config, "__init__", isolated_init)
+    yield
+    config_module.reset_config()
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _seed_offline_cmudict() -> None:
     """Session-scoped fixture: seed a few CMUdict entries offline."""
