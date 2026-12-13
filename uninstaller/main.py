@@ -123,7 +123,7 @@ def _set_icon(root: tk.Tk) -> tk.PhotoImage | None:
 
 
 def _shortcut_paths() -> list[Path]:
-    """Return Start Menu shortcut paths created by the downloader."""
+    """Return Start Menu shortcut paths created by the installer."""
     appdata = os.environ.get("APPDATA")
     if not appdata:
         return []

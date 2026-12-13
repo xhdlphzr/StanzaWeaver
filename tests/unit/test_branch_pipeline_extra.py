@@ -1,16 +1,12 @@
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
 
-"""Branch coverage tests for pipeline, sequence and downloader helpers."""
+"""Branch coverage tests for pipeline and sequence helpers."""
 
 from __future__ import annotations
 
-import struct
-import zlib
-from pathlib import Path
 from typing import Any
 
-from src import downloader_core as core
 from src.pipeline.pipeline import PipelineState, PoetryPipeline
 from src.pipeline.sequence import PoemSequencePipeline, SequenceState
 
@@ -64,58 +60,3 @@ def test_sequence_progress_with_missing_fields() -> None:
     pipeline._on_progress = None
     pipeline._on_poem_progress(state, 0, {})
     assert state.poems[0].draft == []
-
-
-def _local_header(
-    name: str,
-    data: bytes,
-    *,
-    method: int = 8,
-    flags: int = 0,
-    compressed: int = 0,
-    uncompressed: int = 0,
-    crc: int = 0,
-) -> bytes:
-    """Build a local ZIP header plus data."""
-    header = struct.pack(
-        "<4sHHHHHIIIHH",
-        b"PK\x03\x04",
-        20,
-        flags,
-        method,
-        0,
-        0,
-        crc,
-        compressed,
-        uncompressed,
-        len(name.encode("utf-8")),
-        0,
-    )
-    return header + name.encode("utf-8") + data
-
-
-def test_split_directory_stored_skip_write(tmp_path: Path) -> None:
-    """A stored directory entry consumes data without opening a file."""
-    archive = tmp_path / "dir-stored.zip"
-    archive.write_bytes(_local_header("dir/", b"x", method=0, compressed=1))
-    core._extract_split_zip(archive, tmp_path / "out")
-    assert (tmp_path / "out" / "dir").is_dir()
-
-
-def test_split_directory_streamed_skip_write(tmp_path: Path) -> None:
-    """A streamed directory entry consumes deflate data without a file handle."""
-    compressor = zlib.compressobj(wbits=-15)
-    data = compressor.compress(b"") + compressor.flush()
-    archive = tmp_path / "dir-stream.zip"
-    archive.write_bytes(_local_header("dir/", data, flags=8, compressed=0))
-    core._extract_split_zip(archive, tmp_path / "out")
-    assert (tmp_path / "out" / "dir").is_dir()
-
-
-def test_zip64_size_alternatives() -> None:
-    """Zip64 size fields handle only-compressed and only-uncompressed cases."""
-    one = struct.pack("<QQ", 5, 0)
-    only_compressed = struct.pack("<HH", 1, 8) + one[:8]
-    assert core._zip64_sizes(only_compressed, 0xFFFFFFFF, 10)[:2] == (10, 5)
-    only_uncompressed = struct.pack("<HH", 1, 16) + struct.pack("<QQ", 10, 0)
-    assert core._zip64_sizes(only_uncompressed, 5, 0xFFFFFFFF)[:2] == (10, 5)

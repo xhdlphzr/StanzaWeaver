@@ -502,7 +502,7 @@ def api_update_check() -> Any:
     """Check GitHub Releases for a newer downloadable version.
 
     Returns:
-        JSON Response with update availability and downloader link.
+        JSON Response with update availability and installer link.
 
     """
     if not _update_supported():
