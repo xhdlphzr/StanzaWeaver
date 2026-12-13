@@ -13,6 +13,7 @@ be a system application directory.
 from __future__ import annotations
 
 import ctypes
+import importlib
 import locale
 import os
 import plistlib
@@ -324,7 +325,7 @@ def register_windows_uninstall(target: Path) -> None:
     Raises:
         RuntimeError: When the executable or uninstaller is missing.
     """
-    import winreg
+    winreg = cast(Any, importlib.import_module("winreg"))
 
     executable = find_executable(target)
     if executable is None:

@@ -13,6 +13,7 @@ preserved.
 from __future__ import annotations
 
 import ctypes
+import importlib
 import os
 import queue
 import shlex
@@ -137,7 +138,7 @@ def _remove_windows_uninstall_entry() -> list[str]:
     """Remove Windows Settings > Apps registry entries."""
     errors: list[str] = []
     try:
-        import winreg
+        winreg = cast(Any, importlib.import_module("winreg"))
     except ImportError:
         return errors
     key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StanzaWeaver"
