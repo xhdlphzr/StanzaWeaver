@@ -15,6 +15,7 @@ from __future__ import annotations
 import ctypes
 import locale
 import os
+import plistlib
 import queue
 import shlex
 import shutil
@@ -24,7 +25,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Any
+from typing import Any, cast
 
 from src.downloader_core import (
     DownloaderCancelled,
@@ -78,6 +79,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "extracted": "已解压到",
         "shortcut_created": "已创建开始菜单快捷方式",
         "shortcut_failed": "无法创建开始菜单快捷方式：{error}",
+        "integration_created": "已添加到系统启动器：{path}",
+        "integration_failed": "无法添加到系统启动器：{error}",
         "target_not_empty": "目标目录不是空的：\n{path}\n\n继续并覆盖？",
         "release_info": "版本：{tag}\n平台分卷：{count}\n下载大小：{size:.1f} MB\n目标：{target}",
         "no_admin": "需要管理员权限才能安装到系统目录。",
@@ -107,6 +110,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "extracted": "Extracted to",
         "shortcut_created": "Start Menu shortcut created",
         "shortcut_failed": "Could not create Start Menu shortcut: {error}",
+        "integration_created": "Added to system launcher: {path}",
+        "integration_failed": "Could not add to system launcher: {error}",
         "target_not_empty": "Target folder is not empty:\n{path}\n\nContinue and overwrite?",
         "release_info": "Release: {tag}\nPlatform assets: {count} volume(s)\nDownload size: {size:.1f} MB\nTarget: {target}",
         "no_admin": "Administrator privileges are required to install into a system directory.",
@@ -307,6 +312,261 @@ def create_start_menu_shortcut(target: Path) -> Path:
     if completed.returncode != 0:
         raise RuntimeError(completed.stderr.strip() or "PowerShell failed")
     return shortcut
+
+
+def _macos_console_user() -> str | None:
+    """Return the currently logged-in macOS console user."""
+    try:
+        completed = subprocess.run(
+            ["stat", "-f", "%Su", "/dev/console"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    user = completed.stdout.strip()
+    if completed.returncode != 0 or not user or user in {"root", "_windowserver"}:
+        return None
+    return user
+
+
+def _macos_add_to_dock(app_bundle: Path) -> None:
+    """Best-effort add an app bundle to the logged-in user's Dock."""
+    user = _macos_console_user()
+    if user is None:
+        return
+    try:
+        read = subprocess.run(
+            [
+                "sudo",
+                "-u",
+                user,
+                "defaults",
+                "read",
+                "com.apple.dock",
+                "persistent-apps",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if str(app_bundle) in read.stdout:
+            return
+        entry = (
+            "<dict><key>tile-data</key><dict><key>file-data</key><dict>"
+            "<key>_CFURLString</key>"
+            f"<string>file://{app_bundle}</string>"
+            "<key>_CFURLStringType</key><integer>0</integer>"
+            "</dict></dict></dict>"
+        )
+        subprocess.run(
+            [
+                "sudo",
+                "-u",
+                user,
+                "defaults",
+                "write",
+                "com.apple.dock",
+                "persistent-apps",
+                "-array-add",
+                entry,
+            ],
+            check=True,
+        )
+        subprocess.run(
+            ["sudo", "-u", user, "killall", "Dock"],
+            check=False,
+        )
+    except OSError, subprocess.CalledProcessError:
+        return
+
+
+def create_macos_app_bundle(target: Path) -> Path:
+    """Create a macOS .app bundle and add it to the Dock.
+
+    Args:
+        target: Directory containing the extracted application tree.
+
+    Returns:
+        Path to the created app bundle.
+
+    Raises:
+        RuntimeError: When the executable is missing.
+    """
+    executable = find_executable(target)
+    if executable is None:
+        raise RuntimeError("StanzaWeaver executable was not found")
+    app_bundle = target / "StanzaWeaver.app"
+    contents = app_bundle / "Contents"
+    macos = contents / "MacOS"
+    resources = contents / "Resources"
+    macos.mkdir(parents=True, exist_ok=True)
+    resources.mkdir(parents=True, exist_ok=True)
+
+    launcher = macos / "StanzaWeaver"
+    launcher.write_text(
+        "#!/bin/sh\nexec " + shlex.quote(str(executable)) + ' "$@"\n',
+        encoding="utf-8",
+    )
+    launcher.chmod(0o755)
+    icon = resource_path("assets", "Franx.icns")
+    if icon.is_file():
+        shutil.copy2(icon, resources / "Franx.icns")
+    with (contents / "Info.plist").open("wb") as plist_handle:
+        plistlib.dump(
+            {
+                "CFBundleExecutable": "StanzaWeaver",
+                "CFBundleIdentifier": "com.stanzaweaver.app",
+                "CFBundleName": "StanzaWeaver",
+                "CFBundleDisplayName": "StanzaWeaver",
+                "CFBundleIconFile": "Franx.icns",
+                "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": get_version(),
+                "NSHighResolutionCapable": True,
+            },
+            plist_handle,
+        )
+    _macos_add_to_dock(app_bundle)
+    return app_bundle
+
+
+def _linux_desktop_user() -> tuple[int, int, Path] | None:
+    """Return the desktop user for a root/pkexec install."""
+    import pwd
+
+    raw_uid = os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID")
+    try:
+        uid = int(raw_uid) if raw_uid else int(getattr(os, "getuid", lambda: 0)())
+    except ValueError:
+        return None
+    if uid == 0:
+        return None
+    try:
+        entry = cast(Any, pwd).getpwuid(uid)
+    except KeyError:
+        return None
+    return uid, entry.pw_gid, Path(entry.pw_dir)
+
+
+def _desktop_quote(value: str) -> str:
+    """Quote a value for a freedesktop Exec field."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _gnome_add_favorite(uid: int, gid: int, desktop_id: str) -> None:
+    """Best-effort add a desktop file to GNOME Shell favorites."""
+    runtime = Path(f"/run/user/{uid}")
+    env = os.environ.copy()
+    env["XDG_RUNTIME_DIR"] = str(runtime)
+    env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={runtime}/bus"
+    try:
+        current = subprocess.run(
+            ["gsettings", "get", "org.gnome.shell", "favorite-apps"],
+            capture_output=True,
+            text=True,
+            check=False,
+            user=uid,
+            group=gid,
+            env=env,
+        )
+        if current.returncode != 0:
+            return
+        value = current.stdout.strip()
+        if desktop_id in value:
+            return
+        if value in {"[]", "@as []"}:
+            updated = f"['{desktop_id}']"
+        elif value.endswith("]"):
+            updated = value[:-1] + f", '{desktop_id}']"
+        else:
+            return
+        subprocess.run(
+            ["gsettings", "set", "org.gnome.shell", "favorite-apps", updated],
+            check=False,
+            user=uid,
+            group=gid,
+            env=env,
+        )
+    except OSError:
+        return
+
+
+def create_linux_desktop_entry(target: Path) -> Path:
+    """Create a freedesktop application entry for Linux.
+
+    Args:
+        target: Directory containing the extracted application tree.
+
+    Returns:
+        Path to the .desktop file.
+
+    Raises:
+        RuntimeError: When the executable or desktop user is unavailable.
+    """
+    executable = find_executable(target)
+    if executable is None:
+        raise RuntimeError("StanzaWeaver executable was not found")
+    user = _linux_desktop_user()
+    if user is None:
+        raise RuntimeError("Cannot determine the desktop user for the launcher")
+    uid, gid, home = user
+    icon = executable.parent / "Franx.png"
+    source_icon = resource_path("assets", "Franx.png")
+    if source_icon.is_file():
+        shutil.copy2(source_icon, icon)
+        chown = getattr(os, "chown", None)
+        if chown is not None:
+            try:
+                chown(icon, uid, gid)
+            except OSError:
+                pass
+    applications = home / ".local" / "share" / "applications"
+    applications.mkdir(parents=True, exist_ok=True)
+    desktop = applications / "stanzaweaver.desktop"
+    desktop.write_text(
+        "[Desktop Entry]\n"
+        "Version=1.0\n"
+        "Type=Application\n"
+        "Name=StanzaWeaver\n"
+        "Comment=Generate and refine multilingual poetry\n"
+        f"Exec={_desktop_quote(str(executable))} %U\n"
+        f"Icon={icon}\n"
+        "Terminal=false\n"
+        "Categories=Utility;Education;\n"
+        "StartupNotify=true\n",
+        encoding="utf-8",
+    )
+    desktop.chmod(0o755)
+    chown = getattr(os, "chown", None)
+    if chown is not None:
+        try:
+            chown(desktop, uid, gid)
+        except OSError:
+            pass
+    _gnome_add_favorite(uid, gid, "stanzaweaver.desktop")
+    return desktop
+
+
+def integrate_platform(target: Path) -> Path:
+    """Add the extracted application to the platform's launcher.
+
+    Args:
+        target: Directory containing the extracted application tree.
+
+    Returns:
+        Launcher path that was created.
+
+    Raises:
+        RuntimeError: When the platform has no supported integration.
+    """
+    if sys.platform == "win32":
+        return create_start_menu_shortcut(target)
+    if sys.platform == "darwin":
+        return create_macos_app_bundle(target)
+    if sys.platform.startswith("linux"):
+        return create_linux_desktop_entry(target)
+    raise RuntimeError(f"Unsupported platform: {sys.platform}")
 
 
 class DownloaderApp:
@@ -680,28 +940,27 @@ class DownloaderApp:
             )
             self.messages.put(("status", {"key": "verifying", "args": {}}))
             extract_release(parts, target)
-            if sys.platform == "win32":
-                try:
-                    shortcut = create_start_menu_shortcut(target)
-                    self.messages.put(
-                        (
-                            "status",
-                            {
-                                "key": "shortcut_created",
-                                "args": {"path": str(shortcut)},
-                            },
-                        )
+            try:
+                launcher = integrate_platform(target)
+                self.messages.put(
+                    (
+                        "status",
+                        {
+                            "key": "integration_created",
+                            "args": {"path": str(launcher)},
+                        },
                     )
-                except Exception as e:  # noqa: BLE001 - shortcut is best effort
-                    self.messages.put(
-                        (
-                            "status",
-                            {
-                                "key": "shortcut_failed",
-                                "args": {"error": str(e)},
-                            },
-                        )
+                )
+            except Exception as e:  # noqa: BLE001 - launcher is best effort
+                self.messages.put(
+                    (
+                        "status",
+                        {
+                            "key": "integration_failed",
+                            "args": {"error": str(e)},
+                        },
                     )
+                )
             shutil.rmtree(cache, ignore_errors=True)
             self.messages.put(("done", str(target)))
         except DownloaderCancelled:

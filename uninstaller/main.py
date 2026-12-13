@@ -25,7 +25,7 @@ import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any
+from typing import Any, cast
 
 APP_TITLE = "StanzaWeaver Uninstaller"
 MARKER_NAME = ".stanzaweaver-install"
@@ -133,19 +133,46 @@ def _shortcut_paths() -> list[Path]:
     ]
 
 
-def _remove_shortcuts() -> list[str]:
-    """Remove Start Menu shortcuts and return non-fatal errors."""
+def _linux_desktop_file() -> Path | None:
+    """Return the current user's freedesktop entry for StanzaWeaver."""
+    import pwd
+
+    raw_uid = os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID")
+    try:
+        uid = int(raw_uid) if raw_uid else int(getattr(os, "getuid", lambda: 0)())
+        home = Path(cast(Any, pwd).getpwuid(uid).pw_dir)
+    except ValueError, KeyError:
+        return None
+    return home / ".local" / "share" / "applications" / "stanzaweaver.desktop"
+
+
+def _remove_shortcuts(root: Path) -> list[str]:
+    """Remove platform launchers and return non-fatal errors."""
     errors: list[str] = []
-    for path in _shortcut_paths():
-        try:
-            path.unlink(missing_ok=True)
-        except OSError as e:
-            errors.append(f"{path}: {e}")
-        if path.parent.name == "StanzaWeaver":
+    if sys.platform == "win32":
+        for path in _shortcut_paths():
             try:
-                path.parent.rmdir()
-            except OSError:
-                pass
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                errors.append(f"{path}: {e}")
+            if path.parent.name == "StanzaWeaver":
+                try:
+                    path.parent.rmdir()
+                except OSError:
+                    pass
+    elif sys.platform == "darwin":
+        bundle = root.parent / "StanzaWeaver.app"
+        try:
+            shutil.rmtree(bundle, ignore_errors=True)
+        except OSError as e:
+            errors.append(f"{bundle}: {e}")
+    else:
+        desktop = _linux_desktop_file()
+        if desktop is not None:
+            try:
+                desktop.unlink(missing_ok=True)
+            except OSError as e:
+                errors.append(f"{desktop}: {e}")
     return errors
 
 
@@ -241,7 +268,7 @@ class _UninstallWindow:
 
     def _worker(self) -> None:
         """Delete files in a background thread."""
-        shortcut_errors = _remove_shortcuts()
+        shortcut_errors = _remove_shortcuts(self.install_root)
         errors = _delete_tree(
             self.install_root,
             lambda done, total: self.messages.put(("progress", (done, total))),
