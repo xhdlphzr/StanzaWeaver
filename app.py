@@ -521,6 +521,7 @@ def api_update_check() -> Any:
             check_for_update(
                 get_version(),
                 token=get_config().github_token,
+                channel=get_config().update_channel,
             )
         )
     except UpdateError as e:
@@ -939,6 +940,7 @@ def api_get_config() -> Any:
             "checker": config.checker,
             "editor": config.editor,
             "github_token": config.github_token,
+            "update_channel": config.update_channel,
             "language": config.language,
         }
     )
@@ -977,6 +979,13 @@ def api_save_config() -> Any:
         if not isinstance(token, str):
             return jsonify({"status": "error", "message": "Invalid GitHub token"}), 400
         config.github_token = token
+    if "update_channel" in data:
+        channel = data["update_channel"]
+        if channel not in ("stable", "prerelease"):
+            return jsonify(
+                {"status": "error", "message": "Invalid update channel"}
+            ), 400
+        config.update_channel = channel
     if "language" in data:
         lang = data["language"]
         if lang in ("zh", "en"):

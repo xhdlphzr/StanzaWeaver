@@ -46,7 +46,7 @@ DOWNLOADER_NAMES: dict[str, str] = {
 
 FetchJson = Callable[[], dict[str, Any]]
 
-_CACHE: tuple[float, str, dict[str, Any]] | None = None
+_CACHE: tuple[float, str, str, dict[str, Any]] | None = None
 
 
 class UpdateError(RuntimeError):
@@ -107,18 +107,52 @@ def is_stable_release(payload: dict[str, Any]) -> bool:
     return parsed is not None and not parsed.is_prerelease
 
 
-def _fetch_latest_release(token: str = "") -> dict[str, Any]:
+def normalize_channel(channel: str) -> str:
+    """Normalize an update-channel name.
+
+    Args:
+        channel: Channel value.
+
+    Returns:
+        ``stable`` or ``prerelease``.
+    """
+    return channel if channel in ("stable", "prerelease") else "stable"
+
+
+def is_release_allowed(payload: dict[str, Any], channel: str = "stable") -> bool:
+    """Return whether a release is visible for an update channel.
+
+    Args:
+        payload: GitHub release JSON.
+        channel: ``stable`` or ``prerelease``.
+
+    Returns:
+        True when the release is non-draft, has a valid tag, and matches the
+        channel's prerelease policy.
+    """
+    if payload.get("draft"):
+        return False
+    parsed = parse_version(payload.get("tag_name"))
+    if parsed is None:
+        return False
+    if normalize_channel(channel) == "stable":
+        return not parsed.is_prerelease and not bool(payload.get("prerelease"))
+    return True
+
+
+def _fetch_latest_release(token: str = "", channel: str = "stable") -> dict[str, Any]:
     """Fetch the newest stable release from GitHub.
 
     Args:
         token: Optional GitHub API token used to raise rate limits.
+        channel: Update channel (``stable`` or ``prerelease``).
 
     Returns:
-        Parsed stable release dictionary.
+        Parsed release dictionary for the requested channel.
 
     Raises:
-        UpdateError: When the request or response cannot be read, or no stable
-            release exists.
+        UpdateError: When the request or response cannot be read, or no
+            matching release exists.
 
     """
     token = token.strip()
@@ -138,12 +172,15 @@ def _fetch_latest_release(token: str = "") -> dict[str, Any]:
         raise UpdateError(f"Unable to reach GitHub Releases: {e}") from e
     if not isinstance(payload, list):
         raise UpdateError("GitHub Releases returned an unexpected response")
-    stable = [
-        item for item in payload if isinstance(item, dict) and is_stable_release(item)
+    channel = normalize_channel(channel)
+    allowed = [
+        item
+        for item in payload
+        if isinstance(item, dict) and is_release_allowed(item, channel)
     ]
-    if not stable:
-        raise UpdateError("No stable release available")
-    return max(stable, key=lambda item: parse_version(item["tag_name"]))  # type: ignore[arg-type, return-value]
+    if not allowed:
+        raise UpdateError(f"No release available for the {channel} channel")
+    return max(allowed, key=lambda item: parse_version(item["tag_name"]))  # type: ignore[arg-type, return-value]
 
 
 def find_downloader_asset(assets: Any, platform_name: str) -> dict[str, Any] | None:
@@ -166,12 +203,18 @@ def find_downloader_asset(assets: Any, platform_name: str) -> dict[str, Any] | N
     return None
 
 
-def _build_result(payload: dict[str, Any], current_version: str) -> dict[str, Any]:
+def _build_result(
+    payload: dict[str, Any],
+    current_version: str,
+    *,
+    channel: str = "stable",
+) -> dict[str, Any]:
     """Build the public update-check result from a release payload.
 
     Args:
         payload: GitHub release JSON.
         current_version: Currently running application version.
+        channel: Update channel used for filtering.
 
     Returns:
         JSON-serializable update result.
@@ -180,10 +223,11 @@ def _build_result(payload: dict[str, Any], current_version: str) -> dict[str, An
         UpdateError: When the release tag cannot be parsed.
 
     """
-    if not is_stable_release(payload):
-        raise UpdateError("Latest release is not a stable release")
+    channel = normalize_channel(channel)
+    if not is_release_allowed(payload, channel):
+        raise UpdateError(f"Latest release is not allowed for the {channel} channel")
     latest = parse_version(payload.get("tag_name"))
-    assert latest is not None  # guaranteed by is_stable_release
+    assert latest is not None  # guaranteed by is_release_allowed
     current = parse_version(current_version)
     platform_name = detect_platform()
     downloader = find_downloader_asset(payload.get("assets"), platform_name)
@@ -204,6 +248,7 @@ def _build_result(payload: dict[str, Any], current_version: str) -> dict[str, An
         "downloader_url": downloader_url,
         "release_url": release_url if isinstance(release_url, str) else "",
         "notes": notes if isinstance(notes, str) else "",
+        "channel": channel,
     }
 
 
@@ -213,6 +258,7 @@ def check_for_update(
     fetch: FetchJson | None = None,
     now: float | None = None,
     token: str = "",
+    channel: str = "stable",
 ) -> dict[str, Any]:
     """Check GitHub Releases for a newer version.
 
@@ -221,6 +267,7 @@ def check_for_update(
         fetch: Optional fake release fetch used by tests.
         now: Optional monotonic-style timestamp used by tests.
         token: Optional GitHub API token used to raise rate limits.
+        channel: Update channel (``stable`` or ``prerelease``).
 
     Returns:
         Update result dictionary with ``status``, ``available`` and links.
@@ -232,13 +279,19 @@ def check_for_update(
     global _CACHE
     moment = time.time() if now is None else now
     normalized_token = token.strip()
+    normalized_channel = normalize_channel(channel)
     if (
         _CACHE is not None
         and _CACHE[1] == normalized_token
+        and _CACHE[2] == normalized_channel
         and moment - _CACHE[0] < CACHE_TTL
     ):
-        return dict(_CACHE[2])
-    payload = fetch() if fetch is not None else _fetch_latest_release(normalized_token)
-    result = _build_result(payload, current_version)
-    _CACHE = (moment, normalized_token, dict(result))
+        return dict(_CACHE[3])
+    payload = (
+        fetch()
+        if fetch is not None
+        else _fetch_latest_release(normalized_token, normalized_channel)
+    )
+    result = _build_result(payload, current_version, channel=normalized_channel)
+    _CACHE = (moment, normalized_token, normalized_channel, dict(result))
     return result

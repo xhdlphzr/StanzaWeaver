@@ -97,6 +97,10 @@ config_modal:
   language: 语言
   github_token: "GitHub Token（可选）"
   github_token_hint: "用于检查更新，提高 GitHub API 限流额度；留空则匿名访问"
+  update_channel: "更新渠道"
+  channel_stable: "正式版"
+  channel_prerelease: "预发布版"
+  update_channel_hint: "正式版只提示正式发布；预发布版还会提示 alpha/beta/rc/pre 等预发布版本"
   lang_zh: 汉语
   lang_en: 英语
   writer: 编写AI

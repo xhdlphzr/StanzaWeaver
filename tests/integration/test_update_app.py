@@ -90,14 +90,18 @@ def test_update_endpoint_passes_github_token(
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     seen: list[str] = []
 
-    def fake_check(_version: str, *, token: str = "") -> dict[str, Any]:
-        seen.append(token)
+    def fake_check(
+        _version: str, *, token: str = "", channel: str = ""
+    ) -> dict[str, Any]:
+        seen.append(f"{token}:{channel}")
         return {"status": "ok", "available": False}
 
     from src.config import get_config
 
-    get_config().github_token = "tok"
+    config = get_config()
+    config.github_token = "tok"
+    config.update_channel = "prerelease"
     monkeypatch.setattr(app_module, "check_for_update", fake_check)
     response = client.get("/api/update/check")
     assert response.status_code == 200
-    assert seen == ["tok"]
+    assert seen == ["tok:prerelease"]

@@ -218,3 +218,13 @@ def test_config_github_token(tmp_path: Path) -> None:
     assert cfg.github_token == "tok"
     cfg._data["github_token"] = 123
     assert cfg.github_token == ""
+
+
+def test_config_update_channel(tmp_path: Path) -> None:
+    """The update channel defaults to stable and rejects unknown values."""
+    cfg = config_module.Config(config_path=tmp_path / "c.json")
+    assert cfg.update_channel == "stable"
+    cfg.update_channel = "prerelease"
+    assert cfg.update_channel == "prerelease"
+    cfg.update_channel = "invalid"
+    assert cfg.update_channel == "stable"
