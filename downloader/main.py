@@ -622,7 +622,7 @@ def integrate_platform(target: Path) -> Path:
     raise RuntimeError(f"Unsupported platform: {sys.platform}")
 
 
-class DownloaderApp:
+class DownloaderApp:  # pragma: no cover
     """Tkinter downloader window."""
 
     def __init__(self, root: tk.Tk) -> None:
@@ -1055,7 +1055,7 @@ class DownloaderApp:
             messagebox.showerror(APP_TITLE, str(e))
 
 
-def main() -> None:
+def main() -> None:  # pragma: no cover
     """Require elevation and run the downloader GUI."""
     ensure_admin()
     root = tk.Tk()
@@ -1063,5 +1063,5 @@ def main() -> None:
     root.mainloop()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     main()

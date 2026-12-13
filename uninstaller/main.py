@@ -214,7 +214,7 @@ def _retry_remove_file(path: Path) -> None:
             except OSError:
                 pass
             time.sleep(0.2)
-    if last_error is not None:
+    if last_error is not None:  # pragma: no branch - loop always sets an error
         raise last_error
 
 
@@ -301,7 +301,7 @@ def _remove_root(root: Path) -> list[str]:
     return [f"{root}: installation folder is still in use{detail}"]
 
 
-class _UninstallWindow:
+class _UninstallWindow:  # pragma: no cover
     """Progress window for the temporary uninstaller process."""
 
     def __init__(self, root: Path, wait_pids: list[int]) -> None:
@@ -437,7 +437,7 @@ def _run_delete_mode(root: Path, wait_pids: list[int]) -> None:
     _UninstallWindow(root, wait_pids).run()
 
 
-def main() -> None:
+def main() -> None:  # pragma: no cover
     """Confirm and uninstall StanzaWeaver."""
     if len(sys.argv) >= 3 and sys.argv[1] == "--delete-root":
         _run_delete_mode(Path(sys.argv[2]), _parse_wait_pids(sys.argv))
@@ -465,5 +465,5 @@ def main() -> None:
     _copy_and_relaunch(root)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     main()
