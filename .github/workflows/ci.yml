@@ -87,9 +87,6 @@ jobs:
       - name: ruff format --check
         run: uv run ruff format --check ./
 
-      - name: Build downloader smoke test
-        run: uv run python scripts/build_downloader.py
-
       - name: Build uninstaller smoke test
         run: uv run python scripts/build_uninstaller.py
 
@@ -172,9 +169,6 @@ jobs:
       - name: Build application with PyInstaller
         run: uv run pyinstaller StanzaWeaver.spec --clean
 
-      - name: Build single-file downloader
-        run: uv run python scripts/build_downloader.py
-
       - name: Build uninstaller
         run: uv run python scripts/build_uninstaller.py
 
@@ -204,29 +198,6 @@ jobs:
           (base / ".stanzaweaver-install").touch()
           PY
 
-      - name: Rename downloader asset
-        shell: bash
-        run: |
-          case "${RUNNER_OS}" in
-            Windows)
-              src="dist/StanzaWeaver-Downloader.exe"
-              dst="dist/StanzaWeaver-Downloader-Windows.exe"
-              ;;
-            macOS)
-              src="dist/StanzaWeaver-Downloader"
-              dst="dist/StanzaWeaver-Downloader-macOS"
-              ;;
-            Linux)
-              src="dist/StanzaWeaver-Downloader"
-              dst="dist/StanzaWeaver-Downloader-Linux"
-              ;;
-            *)
-              echo "Unsupported runner: ${RUNNER_OS}" >&2
-              exit 1
-              ;;
-          esac
-          mv "$src" "$dst"
-
       # ---------- Optional Windows Authenticode signing ----------
       - name: Sign Windows binaries
         if: runner.os == 'Windows' && env.WINDOWS_CERT_BASE64 != ''
@@ -239,8 +210,7 @@ jobs:
           if (-not $signtool) { throw "signtool.exe not found" }
           foreach ($file in @(
             "dist\StanzaWeaver\StanzaWeaver.exe",
-            "dist\StanzaWeaver\StanzaWeaver-Uninstaller.exe",
-            "dist\StanzaWeaver-Downloader-Windows.exe"
+            "dist\StanzaWeaver\StanzaWeaver-Uninstaller.exe"
           )) {
             if (Test-Path $file) {
               & $signtool.FullName sign /fd sha256 /f $cert /p $env:WINDOWS_CERT_PASSWORD `
@@ -266,10 +236,6 @@ jobs:
           if [ -d "dist/StanzaWeaver.app" ]; then
             codesign --force --deep --options runtime --timestamp               --sign "$MACOS_SIGN_IDENTITY" "dist/StanzaWeaver.app"
             codesign --verify --deep --strict --verbose=2 "dist/StanzaWeaver.app"
-          fi
-          if [ -f "dist/StanzaWeaver-Downloader-macOS" ]; then
-            codesign --force --options runtime --timestamp               --sign "$MACOS_SIGN_IDENTITY" "dist/StanzaWeaver-Downloader-macOS"
-            codesign --verify --strict --verbose=2 "dist/StanzaWeaver-Downloader-macOS"
           fi
 
       - name: Build Windows MSI
@@ -299,29 +265,20 @@ jobs:
         shell: bash
         run: |
           security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$RUNNER_TEMP/stanzaweaver.keychain-db"
-          codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" dist/StanzaWeaver.dmg
-          codesign --verify --strict --verbose=2 dist/StanzaWeaver.dmg
+          codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" dist/StanzaWeaver-*.dmg
+          codesign --verify --strict --verbose=2 dist/StanzaWeaver-*.dmg
           if [ -n "$MACOS_NOTARY_APPLE_ID" ] && [ -n "$MACOS_NOTARY_PASSWORD" ] && [ -n "$MACOS_NOTARY_TEAM_ID" ]; then
-            xcrun notarytool submit dist/StanzaWeaver.dmg               --apple-id "$MACOS_NOTARY_APPLE_ID"               --password "$MACOS_NOTARY_PASSWORD"               --team-id "$MACOS_NOTARY_TEAM_ID" --wait
-            xcrun stapler staple dist/StanzaWeaver.dmg
+            xcrun notarytool submit dist/StanzaWeaver-*.dmg               --apple-id "$MACOS_NOTARY_APPLE_ID"               --password "$MACOS_NOTARY_PASSWORD"               --team-id "$MACOS_NOTARY_TEAM_ID" --wait
+            xcrun stapler staple dist/StanzaWeaver-*.dmg
           fi
 
-      - name: Build Linux AppImage
+      - name: Compress Linux application zip
         if: runner.os == 'Linux'
-        run: |
-          curl -L -o /tmp/appimagetool https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x /tmp/appimagetool
-          APPIMAGETOOL=/tmp/appimagetool uv run python scripts/build_appimage.py
-
-      # ---------- Split compression (uniform zip -s 1g) ----------
-      - name: Compress into 1GB volumes
         shell: bash
         run: |
-          if [ "${RUNNER_OS}" = "macOS" ]; then
-            cd dist && zip -s 1g -r StanzaWeaver-macOS.zip StanzaWeaver.app/
-          else
-            cd dist && zip -s 1g -r StanzaWeaver-${RUNNER_OS}.zip StanzaWeaver/
-          fi
+          cd dist
+          VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          zip -s 1g -r "StanzaWeaver-Linux-${VERSION}.zip" StanzaWeaver/
 
       # ---------- Checksums and provenance attestation ----------
       - name: Generate SHA256 checksums
@@ -333,11 +290,16 @@ jobs:
 
           dist = Path("dist")
           names = sorted(
-              [p for p in dist.iterdir() if p.name.startswith("StanzaWeaver-")]
+              [
+                  p
+                  for p in dist.iterdir()
+                  if p.name.startswith("StanzaWeaver")
+                  and not p.name.startswith("SHA256SUMS")
+              ]
           )
           lines = []
           for path in names:
-              if not path.is_file() or path.name.startswith("SHA256SUMS"):
+              if not path.is_file():
                   continue
               digest = hashlib.sha256(path.read_bytes()).hexdigest()
               lines.append(f"{digest}  {path.name}")
@@ -351,20 +313,12 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            dist/StanzaWeaver-${{ runner.os }}.zip
-            dist/StanzaWeaver-${{ runner.os }}.z*
-            dist/StanzaWeaver-Downloader-*
             dist/StanzaWeaver-*.msi
-            dist/StanzaWeaver.dmg
-            dist/StanzaWeaver-*.AppImage
+            dist/StanzaWeaver-*.dmg
+            dist/StanzaWeaver-Linux-*.zip
+            dist/StanzaWeaver-Linux-*.z*
 
       # ---------- Upload to Release assets ----------
-      - name: Upload application to Release
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/StanzaWeaver-${{ runner.os }}.z* --repo "${{ github.repository }}" --clobber
-
       - name: Upload native package to Release
         shell: bash
         env:
@@ -372,18 +326,23 @@ jobs:
         run: |
           case "${RUNNER_OS}" in
             Windows) files=(dist/StanzaWeaver-*.msi) ;;
-            macOS) files=(dist/StanzaWeaver.dmg) ;;
-            Linux) files=(dist/StanzaWeaver-x86_64.AppImage) ;;
+            macOS) files=(dist/StanzaWeaver-*.dmg) ;;
+            Linux) files=() ;;
             *) files=() ;;
           esac
-          gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --repo "${{ github.repository }}" --clobber
+          if [ ${#files[@]} -gt 0 ]; then
+            gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --repo "${{ github.repository }}" --clobber
+          fi
 
-      - name: Upload downloader to Release
+      - name: Upload Linux application zip to Release
+        if: runner.os == 'Linux'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ github.event.release.tag_name }}" \
-            dist/StanzaWeaver-Downloader-* \
-            "dist/SHA256SUMS-${RUNNER_OS}" \
-            --repo "${{ github.repository }}" --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/StanzaWeaver-Linux-*.z* --repo "${{ github.repository }}" --clobber
+
+      - name: Upload checksums to Release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "dist/SHA256SUMS-${RUNNER_OS}" --repo "${{ github.repository }}" --clobber

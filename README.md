@@ -159,31 +159,15 @@ Why it works: constraints are symbolic, so each candidate line is validated dete
 
 ## Desktop Downloads and Update Checks
 
-Native packages: Windows MSI, macOS `.app` + DMG, and Linux AppImage are published alongside the legacy split zip.
+Release packages are Windows MSI, macOS DMG, and Linux split zip. The standalone downloader and AppImage are no longer published.
 
 Update checks support a **Stable** channel (final releases only) and a **Prerelease** channel (alpha/beta/rc/pre builds too); choose it in the configuration dialog.
 
 An optional **GitHub Token** can be set in the LLM configuration dialog; update checks use it to avoid GitHub API rate limits.
 
-On Windows the downloader registers StanzaWeaver under **Settings → Apps → Installed apps**, including version, icon and the uninstall command.
-
-On macOS the downloader creates a `StanzaWeaver.app` bundle and adds it to the Dock; on Linux it creates a freedesktop `.desktop` entry (and adds it to GNOME favorites when possible).
-
-On Windows the downloader also adds a **Start Menu shortcut** after extraction. The bundled uninstaller shows a progress window and removes the application files and shortcut.
-
 The extracted application includes a `StanzaWeaver-Uninstaller` executable; it asks for confirmation and removes the application files while keeping `~/.stanza_weaver` user data.
 
-The downloader has an English/Chinese language selector and requests administrator privileges at startup so it can install into `Program Files` on Windows, `/Applications` on macOS, or `/opt` on Linux by default.
-
-Each GitHub Release publishes a standalone, single-file GUI downloader for Windows, macOS, and Linux:
-
-- `StanzaWeaver-Downloader-Windows.exe`
-- `StanzaWeaver-Downloader-macOS`
-- `StanzaWeaver-Downloader-Linux`
-
-Run the downloader for the release you want. It reads the version embedded at build time from `pyproject.toml`, resolves the matching release, downloads **every** application archive volume (`StanzaWeaver-<OS>.z01`, `.z02`, … and the final `.zip`; the number of volumes is not fixed), verifies each GitHub asset digest, and extracts the application to a folder you choose. On macOS/Linux the single-file downloader may need `chmod +x` after downloading.
-
-The downloader supports cancellation, resuming partial volumes, and an optional GitHub token for API rate limits (or set `GITHUB_TOKEN`). The packaged desktop application itself only checks for newer releases and links to the matching downloader/release page. It does not silently replace or install the running application. Update checks are disabled in source runs, Docker, and when `STANZAWEAVER_UPDATE_DISABLED=1` is set.
+The MSI and DMG include Start Menu / Dock integration. The Linux zip contains an installed-style application directory and an uninstaller.
 
 ## Demo
 

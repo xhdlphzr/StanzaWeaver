@@ -2466,7 +2466,7 @@
         }
         var open = document.getElementById("btn-update-open");
         open.classList.remove("hidden");
-        open.textContent = data.downloader_url
+        open.textContent = data.installer_url
           ? t("update.download")
           : t("update.release_page");
       }
@@ -2486,7 +2486,7 @@
 
       function openUpdateDownload() {
         if (!UPDATE_INFO) return;
-        var url = UPDATE_INFO.downloader_url || UPDATE_INFO.release_url;
+        var url = UPDATE_INFO.installer_url || UPDATE_INFO.release_url;
         if (url) window.open(url, "_blank");
       }
 
