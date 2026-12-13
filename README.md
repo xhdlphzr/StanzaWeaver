@@ -159,6 +159,8 @@ Why it works: constraints are symbolic, so each candidate line is validated dete
 
 ## Desktop Downloads and Update Checks
 
+On macOS the downloader creates a `StanzaWeaver.app` bundle and adds it to the Dock; on Linux it creates a freedesktop `.desktop` entry (and adds it to GNOME favorites when possible).
+
 On Windows the downloader also adds a **Start Menu shortcut** after extraction. The bundled uninstaller shows a progress window and removes the application files and shortcut.
 
 The extracted application includes a `StanzaWeaver-Uninstaller` executable; it asks for confirmation and removes the application files while keeping `~/.stanza_weaver` user data.
