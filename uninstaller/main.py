@@ -218,8 +218,8 @@ def _retry_remove_file(path: Path) -> None:
         raise last_error
 
 
-def _delete_tree(root: Path, progress: Any) -> list[str]:
-    """Delete every entry under root while reporting progress.
+def _delete_contents(root: Path, progress: Any) -> list[str]:
+    """Delete every entry under root without removing root itself.
 
     Args:
         root: Installation directory.
@@ -246,27 +246,73 @@ def _delete_tree(root: Path, progress: Any) -> list[str]:
         except OSError as e:
             errors.append(f"{path}: {e}")
         progress(index, total)
-    for _ in range(20):
-        if not root.exists():
+    return errors
+
+
+def _wait_for_processes(pids: list[int], timeout_seconds: float = 20.0) -> None:
+    """Wait for the previous uninstaller processes to exit.
+
+    Args:
+        pids: Process IDs that may still use the installation directory as cwd.
+        timeout_seconds: Maximum total wait time.
+    """
+    if sys.platform != "win32" or not pids:
+        return
+    kernel32 = ctypes.windll.kernel32
+    synchronize = 0x00100000
+    deadline = time.monotonic() + timeout_seconds
+    for pid in pids:
+        if pid <= 0 or pid == os.getpid():
+            continue
+        remaining = int((deadline - time.monotonic()) * 1000)
+        if remaining <= 0:
             break
+        handle = kernel32.OpenProcess(synchronize, False, pid)
+        if not handle:
+            # The process already exited or is inaccessible.
+            time.sleep(0.1)
+            continue
+        try:
+            kernel32.WaitForSingleObject(handle, remaining)
+        finally:
+            kernel32.CloseHandle(handle)
+
+
+def _remove_root(root: Path) -> list[str]:
+    """Remove the now-empty installation root directory.
+
+    Args:
+        root: Installation directory.
+
+    Returns:
+        Error messages when the root could not be removed.
+    """
+    last_error: OSError | None = None
+    for _ in range(40):
+        if not root.exists():
+            return []
         try:
             root.rmdir()
-            break
-        except OSError:
-            time.sleep(0.2)
-    return errors
+            return []
+        except OSError as e:
+            last_error = e
+            time.sleep(0.25)
+    detail = f": {last_error}" if last_error is not None else ""
+    return [f"{root}: installation folder is still in use{detail}"]
 
 
 class _UninstallWindow:
     """Progress window for the temporary uninstaller process."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, wait_pids: list[int]) -> None:
         """Create the progress window and start deletion.
 
         Args:
             root: Installation directory.
+            wait_pids: Previous uninstaller process IDs to wait for.
         """
         self.install_root = root
+        self.wait_pids = wait_pids
         self.window = tk.Tk()
         self.window.title(APP_TITLE)
         self.window.geometry("460x160")
@@ -293,10 +339,14 @@ class _UninstallWindow:
     def _worker(self) -> None:
         """Delete files in a background thread."""
         shortcut_errors = _remove_shortcuts(self.install_root)
-        errors = _delete_tree(
+        errors = _delete_contents(
             self.install_root,
             lambda done, total: self.messages.put(("progress", (done, total))),
         )
+        self.messages.put(("status", "Waiting for the uninstaller process to exit..."))
+        _wait_for_processes(self.wait_pids)
+        self.messages.put(("status", "Removing installation folder..."))
+        errors.extend(_remove_root(self.install_root))
         self.messages.put(("done", shortcut_errors + errors))
 
     def _poll(self) -> None:
@@ -308,6 +358,8 @@ class _UninstallWindow:
                     done, total = payload
                     self.progress.set(min(100.0, done * 100.0 / total))
                     self.status.set(f"Removing application files... {done}/{total}")
+                elif kind == "status":
+                    self.status.set(str(payload))
                 elif kind == "done":
                     self.progress.set(100.0)
                     errors = list(payload)
@@ -346,21 +398,49 @@ def _copy_and_relaunch(root: Path) -> None:
     shutil.copy2(sys.executable, target)
     if sys.platform != "win32":
         target.chmod(0o755)
-    subprocess.Popen(
-        [str(target), "--delete-root", str(root)],
-        cwd=str(temp_dir),
-    )
+    command = [str(target), "--delete-root", str(root)]
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        pids: list[int] = []
+        for pid in (os.getpid(), os.getppid()):
+            if pid > 0 and pid not in pids:
+                pids.append(pid)
+        if pids:
+            command.extend(["--wait-pids", ",".join(str(pid) for pid in pids)])
+    subprocess.Popen(command, cwd=str(temp_dir))
 
 
-def _run_delete_mode(root: Path) -> None:
+def _parse_wait_pids(argv: list[str]) -> list[int]:
+    """Parse the optional --wait-pids argument.
+
+    Args:
+        argv: Command-line arguments.
+
+    Returns:
+        Process IDs to wait for.
+    """
+    if "--wait-pids" not in argv:
+        return []
+    index = argv.index("--wait-pids")
+    if index + 1 >= len(argv):
+        return []
+    pids: list[int] = []
+    for value in argv[index + 1].split(","):
+        try:
+            pids.append(int(value))
+        except ValueError:
+            continue
+    return pids
+
+
+def _run_delete_mode(root: Path, wait_pids: list[int]) -> None:
     """Run the temporary copy that removes the old installation."""
-    _UninstallWindow(root).run()
+    _UninstallWindow(root, wait_pids).run()
 
 
 def main() -> None:
     """Confirm and uninstall StanzaWeaver."""
     if len(sys.argv) >= 3 and sys.argv[1] == "--delete-root":
-        _run_delete_mode(Path(sys.argv[2]))
+        _run_delete_mode(Path(sys.argv[2]), _parse_wait_pids(sys.argv))
         return
 
     root = Path(sys.executable).resolve().parent
