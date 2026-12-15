@@ -1,7 +1,7 @@
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
 
-"""Build a Windows MSI package with WiX Toolset 5."""
+"""Build a Windows MSI package with WiX Toolset 7."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def _wix() -> str:
     candidate = Path.home() / ".dotnet" / "tools" / "wix"
     if candidate.exists():
         return str(candidate)
-    raise FileNotFoundError("wix not found; install WiX Toolset 5")
+    raise FileNotFoundError("wix not found; install WiX Toolset 7")
 
 
 def build() -> Path:
@@ -54,6 +54,8 @@ def build() -> Path:
         [
             _wix(),
             "build",
+            "-acceptEula",
+            "wix7",
             str(PRODUCT_WXS),
             "-arch",
             "x64",

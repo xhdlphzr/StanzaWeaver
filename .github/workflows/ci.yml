@@ -130,13 +130,13 @@ jobs:
       - name: "Install dependencies (incl. dev: pyinstaller)"
         run: uv sync --frozen
 
-      - name: Install WiX Toolset 5
+      - name: Install WiX Toolset 7
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          dotnet tool install --global wix --version 5.0.2
+          dotnet tool install --global wix --version 7.0.1
           if ($LASTEXITCODE -ne 0) {
-            dotnet tool update --global wix --version 5.0.2
+            dotnet tool update --global wix --version 7.0.1
           }
           "$env:USERPROFILE\.dotnet\tools" | Out-File -Append $env:GITHUB_PATH
 
