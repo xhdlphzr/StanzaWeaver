@@ -72,3 +72,6 @@ Release builds publish:
 The standalone downloader, AppImage and Windows/macOS split zips are no longer
 published. Linux update checks fall back to the GitHub Release page because a
 split zip is not a single downloadable installer.
+
+
+WiX v7 requires explicit EULA acceptance in non-interactive builds; the MSI build passes `-acceptEula wix7`.
