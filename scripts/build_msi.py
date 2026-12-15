@@ -69,6 +69,8 @@ def build() -> Path:
             "-sfrag",
             "-sreg",
             "-scom",
+            "-arch",
+            "x64",
             "-out",
             str(app_files),
         ],
