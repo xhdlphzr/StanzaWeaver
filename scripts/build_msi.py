@@ -9,6 +9,7 @@ Requires WiX Toolset 3.x (heat, candle, light) on PATH or in WIX_BIN.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,15 @@ def build() -> Path:
     # PyInstaller output so light does not depend on its working directory.
     generated = app_files.read_text(encoding="utf-8")
     generated = generated.replace('Source="SourceDir\\', f'Source="{APP_DIR}\\')
+    # heat does not mark every harvested component as 64-bit on all WiX 3
+    # versions. Force Win64 on components so ICE80 accepts them under
+    # ProgramFiles64Folder.
+    generated = generated.replace('Win64="no"', 'Win64="yes"')
+    generated = re.sub(
+        r"<Component\b(?![^>]*\bWin64=)",
+        '<Component Win64="yes"',
+        generated,
+    )
     app_files.write_text(generated, encoding="utf-8")
     subprocess.run(
         [

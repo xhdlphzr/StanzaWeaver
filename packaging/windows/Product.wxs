@@ -31,7 +31,7 @@
     </Directory>
 
     <DirectoryRef Id="ApplicationProgramsFolder">
-      <Component Id="StartMenuShortcut" Guid="9E2F7B41-2C3D-4E5F-8A6B-1C2D3E4F5A6B">
+      <Component Id="StartMenuShortcut" Guid="9E2F7B41-2C3D-4E5F-8A6B-1C2D3E4F5A6B" Win64="yes">
         <Shortcut
           Id="StanzaWeaverShortcut"
           Name="StanzaWeaver"
