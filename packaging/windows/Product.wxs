@@ -1,19 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product
-    Id="*"
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
     Name="StanzaWeaver"
     Language="1033"
     Version="$(var.ProductVersion)"
     Manufacturer="xhdlphzr"
     UpgradeCode="D7C8F1A4-6B62-4F31-9A5A-3B6C7D2E8F10"
+    Scope="perMachine"
+    Compressed="yes"
   >
-    <Package
-      InstallerVersion="500"
-      Compressed="yes"
-      InstallScope="perMachine"
-      Platform="x64"
-    />
     <MajorUpgrade DowngradeErrorMessage="A newer version of StanzaWeaver is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
@@ -21,42 +16,41 @@
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPHELPLINK" Value="https://github.com/xhdlphzr/StanzaWeaver" />
 
-    <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="ProgramFiles64Folder">
-        <Directory Id="INSTALLFOLDER" Name="StanzaWeaver" />
-      </Directory>
-      <Directory Id="ProgramMenuFolder">
-        <Directory Id="ApplicationProgramsFolder" Name="StanzaWeaver" />
-      </Directory>
-    </Directory>
-
-    <DirectoryRef Id="ApplicationProgramsFolder">
-      <Component Id="StartMenuShortcut" Guid="9E2F7B41-2C3D-4E5F-8A6B-1C2D3E4F5A6B">
-        <Shortcut
-          Id="StanzaWeaverShortcut"
-          Name="StanzaWeaver"
-          Description="Weaving Stanzas with Wisdom"
-          Target="[INSTALLFOLDER]StanzaWeaver.exe"
-          WorkingDirectory="INSTALLFOLDER"
-        />
-        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
-        <RegistryValue
-          Root="HKCU"
-          Key="Software\StanzaWeaver"
-          Name="ShortcutInstalled"
-          Type="integer"
-          Value="1"
-          KeyPath="yes"
-        />
-      </Component>
-    </DirectoryRef>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="StanzaWeaver" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="StanzaWeaver" />
+    </StandardDirectory>
 
     <Feature Id="MainFeature" Title="StanzaWeaver" Level="1">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
+  </Package>
 
-    <UIRef Id="WixUI_InstallDir" />
-    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
-  </Product>
+  <Fragment>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.SourceDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="9E2F7B41-2C3D-4E5F-8A6B-1C2D3E4F5A6B">
+      <Shortcut
+        Id="StanzaWeaverShortcut"
+        Name="StanzaWeaver"
+        Description="Weaving Stanzas with Wisdom"
+        Target="[INSTALLFOLDER]StanzaWeaver.exe"
+        WorkingDirectory="INSTALLFOLDER"
+      />
+      <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\StanzaWeaver"
+        Name="ShortcutInstalled"
+        Type="integer"
+        Value="1"
+        KeyPath="yes"
+      />
+    </Component>
+  </Fragment>
 </Wix>
