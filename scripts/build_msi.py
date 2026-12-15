@@ -78,9 +78,7 @@ def build() -> Path:
     # heat emits Source="SourceDir\..." paths. Resolve them to the absolute
     # PyInstaller output so light does not depend on its working directory.
     generated = app_files.read_text(encoding="utf-8")
-    generated = generated.replace(
-        'Source="SourceDir\\', f'Source="{APP_DIR}\\'
-    )
+    generated = generated.replace('Source="SourceDir\\', f'Source="{APP_DIR}\\')
     app_files.write_text(generated, encoding="utf-8")
     subprocess.run(
         [
