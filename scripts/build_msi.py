@@ -1,14 +1,10 @@
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
 
-"""Build a Windows MSI package from the PyInstaller onedir output.
-
-Requires WiX Toolset 3.x (heat, candle, light) on PATH or in WIX_BIN.
-"""
+"""Build a Windows MSI package with WiX Toolset 5."""
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
@@ -20,7 +16,6 @@ from packaging.version import Version
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 APP_DIR = DIST / "StanzaWeaver"
-BUILD_DIR = ROOT / "build" / "msi"
 PRODUCT_WXS = ROOT / "packaging" / "windows" / "Product.wxs"
 
 
@@ -36,89 +31,40 @@ def msi_version() -> str:
     return f"{parsed.major}.{parsed.minor}.{parsed.micro}"
 
 
-def _tool(name: str) -> str:
-    """Find a WiX tool."""
-    found = shutil.which(name)
+def _wix() -> str:
+    """Find the WiX CLI."""
+    found = shutil.which("wix")
     if found:
         return found
-    configured = os.environ.get("WIX_BIN")
-    if configured:
-        candidate = Path(configured) / f"{name}.exe"
-        if candidate.exists():
-            return str(candidate)
-    raise FileNotFoundError(f"{name} not found; install WiX Toolset 3.x")
+    candidate = Path.home() / ".dotnet" / "tools" / "wix.exe"
+    if candidate.exists():
+        return str(candidate)
+    candidate = Path.home() / ".dotnet" / "tools" / "wix"
+    if candidate.exists():
+        return str(candidate)
+    raise FileNotFoundError("wix not found; install WiX Toolset 5")
 
 
 def build() -> Path:
     """Build the MSI and return its path."""
     if not (APP_DIR / "StanzaWeaver.exe").exists():
         raise FileNotFoundError("dist/StanzaWeaver/StanzaWeaver.exe is missing")
-    BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    app_files = BUILD_DIR / "AppFiles.wxs"
-    subprocess.run(
-        [
-            _tool("heat"),
-            "dir",
-            str(APP_DIR),
-            "-cg",
-            "AppFiles",
-            "-dr",
-            "INSTALLFOLDER",
-            "-gg",
-            "-srd",
-            "-sfrag",
-            "-sreg",
-            "-scom",
-            "-arch",
-            "x64",
-            "-out",
-            str(app_files),
-        ],
-        cwd=ROOT,
-        check=True,
-    )
-    # heat emits Source="SourceDir\..." paths. Resolve them to the absolute
-    # PyInstaller output so light does not depend on its working directory.
-    generated = app_files.read_text(encoding="utf-8")
-    generated = generated.replace('Source="SourceDir\\', f'Source="{APP_DIR}\\')
-    app_files.write_text(generated, encoding="utf-8")
-    subprocess.run(
-        [
-            _tool("candle"),
-            "-ext",
-            "WixUIExtension",
-            f"-dProductVersion={msi_version()}",
-            f"-dIconPath={ROOT / 'assets' / 'Franx.ico'}",
-            "-out",
-            str(BUILD_DIR / "Product.wixobj"),
-            str(PRODUCT_WXS),
-        ],
-        cwd=ROOT,
-        check=True,
-    )
-    subprocess.run(
-        [
-            _tool("candle"),
-            "-ext",
-            "WixUIExtension",
-            "-out",
-            str(BUILD_DIR / "AppFiles.wixobj"),
-            str(app_files),
-        ],
-        cwd=ROOT,
-        check=True,
-    )
     output = DIST / f"StanzaWeaver-{version()}.msi"
     subprocess.run(
         [
-            _tool("light"),
-            "-ext",
-            "WixUIExtension",
-            "-cultures:en-us",
-            "-out",
+            _wix(),
+            "build",
+            str(PRODUCT_WXS),
+            "-arch",
+            "x64",
+            "-o",
             str(output),
-            str(BUILD_DIR / "Product.wixobj"),
-            str(BUILD_DIR / "AppFiles.wixobj"),
+            "-d",
+            f"ProductVersion={msi_version()}",
+            "-d",
+            f"SourceDir={APP_DIR}",
+            "-d",
+            f"IconPath={ROOT / 'assets' / 'Franx.ico'}",
         ],
         cwd=ROOT,
         check=True,

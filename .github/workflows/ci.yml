@@ -130,20 +130,15 @@ jobs:
       - name: "Install dependencies (incl. dev: pyinstaller)"
         run: uv sync --frozen
 
-      - name: Install WiX Toolset
+      - name: Install WiX Toolset 5
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $wixBin = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
-          if (-not (Test-Path (Join-Path $wixBin "heat.exe"))) {
-            choco install wixtoolset -y --no-progress
-            $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin" -Directory |
-              Select-Object -First 1 -ExpandProperty FullName
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) {
+            dotnet tool update --global wix --version 5.0.2
           }
-          if (-not (Test-Path (Join-Path $wixBin "heat.exe"))) {
-            throw "WiX heat.exe not found"
-          }
-          $wixBin | Out-File -Append $env:GITHUB_PATH
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -Append $env:GITHUB_PATH
 
       - name: Install zip (Windows)
         if: runner.os == 'Windows'
