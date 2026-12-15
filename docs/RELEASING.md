@@ -75,3 +75,6 @@ split zip is not a single downloadable installer.
 
 
 WiX v7 requires explicit EULA acceptance in non-interactive builds; the MSI build passes `-acceptEula wix7`.
+
+
+The MSI uses `WixUI_InstallDir` for the install wizard and generates its license RTF from the project LICENSE. CI installs `WixToolset.UI.wixext/7.0.1` with the `wix7` EULA acceptance flag.
