@@ -45,6 +45,24 @@ def _wix() -> str:
     raise FileNotFoundError("wix not found; install WiX Toolset 7")
 
 
+def _license_rtf() -> Path:
+    """Create an RTF license file for the WiX UI license page."""
+    build_dir = ROOT / "build" / "msi"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    output = build_dir / "LICENSE.rtf"
+    lines = (ROOT / "LICENSE").read_text(encoding="utf-8").splitlines()
+    body = []
+    for line in lines:
+        escaped = line.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+        body.append(escaped + "\\par" if escaped else "\\par")
+    output.write_text(
+        "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Segoe UI;}}\\fs18 " + "".join(body) + "}",
+        encoding="ascii",
+        errors="replace",
+    )
+    return output
+
+
 def build() -> Path:
     """Build the MSI and return its path."""
     if not (APP_DIR / "StanzaWeaver.exe").exists():
@@ -56,6 +74,8 @@ def build() -> Path:
             "build",
             "-acceptEula",
             "wix7",
+            "-ext",
+            "WixToolset.UI.wixext",
             str(PRODUCT_WXS),
             "-arch",
             "x64",
@@ -67,6 +87,8 @@ def build() -> Path:
             f"SourceDir={APP_DIR}",
             "-d",
             f"IconPath={ROOT / 'assets' / 'Franx.ico'}",
+            "-d",
+            f"LicensePath={_license_rtf()}",
         ],
         cwd=ROOT,
         check=True,

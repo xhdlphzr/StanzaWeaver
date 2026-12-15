@@ -139,6 +139,7 @@ jobs:
             dotnet tool update --global wix --version 7.0.1
           }
           "$env:USERPROFILE\.dotnet\tools" | Out-File -Append $env:GITHUB_PATH
+          & (Join-Path $env:USERPROFILE ".dotnet\tools\wix.exe") extension add --global WixToolset.UI.wixext/7.0.1 -acceptEula wix7
 
       - name: Install zip (Windows)
         if: runner.os == 'Windows'
