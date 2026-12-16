@@ -1676,7 +1676,7 @@ wheels = [
 
 [[package]]
 name = "stanzaweaver"
-version = "6.5.0rc8"
+version = "6.5.0rc9"
 source = { virtual = "." }
 dependencies = [
     { name = "annotated-doc" },
