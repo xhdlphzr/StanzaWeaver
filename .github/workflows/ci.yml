@@ -285,34 +285,15 @@ jobs:
           zip -s 1g -r "StanzaWeaver-Linux-${VERSION}.zip" StanzaWeaver/
 
       # ---------- Checksums and provenance attestation ----------
-      - name: Generate SHA256 checksums
-        shell: bash
-        run: |
-          uv run python - <<'PY'
-          import hashlib
-          import os
-          from pathlib import Path
+      - name: Generate SHA256 checksums (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: uv run python scripts/generate_checksums.py
 
-          dist = Path("dist")
-          names = sorted(
-              [
-                  p
-                  for p in dist.iterdir()
-                  if p.name.startswith("StanzaWeaver")
-                  and not p.name.startswith("SHA256SUMS")
-              ]
-          )
-          lines = []
-          for path in names:
-              if not path.is_file():
-                  continue
-              digest = hashlib.sha256(path.read_bytes()).hexdigest()
-              lines.append(f"{digest}  {path.name}")
-          (dist / f"SHA256SUMS-{os.environ['RUNNER_OS']}").write_text(
-              "\n".join(lines) + "\n",
-              encoding="utf-8",
-          )
-          PY
+      - name: Generate SHA256 checksums (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: uv run python scripts/generate_checksums.py
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4.2.2
