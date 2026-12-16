@@ -286,6 +286,7 @@ jobs:
 
       # ---------- Checksums and provenance attestation ----------
       - name: Generate SHA256 checksums
+        shell: bash
         run: |
           uv run python - <<'PY'
           import hashlib
