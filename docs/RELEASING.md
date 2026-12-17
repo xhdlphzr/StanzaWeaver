@@ -64,8 +64,8 @@ Release builds publish:
 
 | Platform | Artifact |
 | --- | --- |
-| Windows | `StanzaWeaver-<version>.msi` |
-| macOS | `StanzaWeaver-<version>.dmg` |
+| Windows | `StanzaWeaver-Windows-<version>.msi` |
+| macOS | `StanzaWeaver-macOS-<version>.dmg` |
 | Linux | `StanzaWeaver-Linux-<version>.zip` and `.z01`… split volumes |
 | All | `SHA256SUMS-<OS>` |
 

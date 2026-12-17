@@ -67,7 +67,7 @@ def build() -> Path:
     """Build the MSI and return its path."""
     if not (APP_DIR / "StanzaWeaver.exe").exists():
         raise FileNotFoundError("dist/StanzaWeaver/StanzaWeaver.exe is missing")
-    output = DIST / f"StanzaWeaver-{version()}.msi"
+    output = DIST / f"StanzaWeaver-Windows-{version()}.msi"
     subprocess.run(
         [
             _wix(),

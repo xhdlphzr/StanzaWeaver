@@ -62,8 +62,8 @@ def test_detect_platform_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_find_installer_asset() -> None:
     """Native MSI/DMG assets are selected; Linux has no single-file installer."""
     assets = [
-        {"name": "StanzaWeaver-1.3.0.msi"},
-        {"name": "StanzaWeaver-1.3.0.dmg"},
+        {"name": "StanzaWeaver-Windows-1.3.0.msi"},
+        {"name": "StanzaWeaver-macOS-1.3.0.dmg"},
         {"name": "other"},
     ]
     windows = update.find_installer_asset(assets, "Windows", "1.3.0")
@@ -125,7 +125,7 @@ def test_build_result_and_invalid_tag(monkeypatch: pytest.MonkeyPatch) -> None:
         "body": "notes",
         "assets": [
             {
-                "name": "StanzaWeaver-1.3.0.msi",
+                "name": "StanzaWeaver-Windows-1.3.0.msi",
                 "browser_download_url": "https://example.test/installer.msi",
             }
         ],
@@ -232,7 +232,7 @@ def test_build_result_missing_installer_url(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(update, "detect_platform", lambda: "Windows")
     payload = {
         "tag_name": "v1.3.0",
-        "assets": [{"name": "StanzaWeaver-1.3.0.msi"}],
+        "assets": [{"name": "StanzaWeaver-Windows-1.3.0.msi"}],
     }
     result = update._build_result(payload, "1.2.0")
     assert result["installer_url"] is None

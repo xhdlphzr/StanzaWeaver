@@ -39,8 +39,8 @@ PLATFORM_NAMES: dict[str, str] = {
 
 #: Native installer filename patterns for each platform.
 INSTALLER_PATTERNS: dict[str, str] = {
-    "Windows": "StanzaWeaver-{version}.msi",
-    "macOS": "StanzaWeaver-{version}.dmg",
+    "Windows": "StanzaWeaver-Windows-{version}.msi",
+    "macOS": "StanzaWeaver-macOS-{version}.dmg",
 }
 
 FetchJson = Callable[[], dict[str, Any]]
