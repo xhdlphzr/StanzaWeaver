@@ -91,7 +91,7 @@ def test_update_endpoint_passes_github_token(
     seen: list[str] = []
 
     def fake_check(
-        _version: str, *, token: str = "", channel: str = ""
+        _version: str, *, token: str = "", channel: str = "", force: bool = False
     ) -> dict[str, Any]:
         seen.append(f"{token}:{channel}")
         return {"status": "ok", "available": False}

@@ -29,6 +29,35 @@ def _fr_last_word(line: str) -> str:
     return _last_word(line, "a-zA-Zàâäéèêëîïôöùûüÿœ'-")
 
 
+def _check_uniform_counts(syllables: list[list[Syllable]], form_name: str) -> list[str]:
+    """Check that every line has 8 or 10 syllables and all lines agree.
+
+    Args:
+        syllables: Syllables per line.
+        form_name: Form name used in error messages.
+
+    Returns:
+        List of syllable-count errors.
+
+    """
+    errors: list[str] = []
+    counts = [len(line) for line in syllables]
+    if not counts:
+        return errors
+    base = counts[0]
+    if base not in (8, 10):
+        errors.append(
+            f"Each {form_name} line should have 8 or 10 syllables; "
+            f"the first line has {base}"
+        )
+    for i, count in enumerate(counts):
+        if count != base:
+            errors.append(
+                f"Line {i + 1} syllable count differs: expected {base}, got {count}"
+            )
+    return errors
+
+
 def _check_rhyme_group(
     poem: list[str], indices: list[int], label: str, errors: list[str]
 ) -> None:
@@ -101,6 +130,7 @@ class RondeauTemplate(PoetryTemplate):
 
         """
         errors: list[str] = []
+        errors.extend(_check_uniform_counts(syllables, "rondeau"))
         rhyme_groups = [
             ([0, 1, 4, 5, 6, 8, 9, 10, 13, 14], "A"),
             ([2, 3, 7, 11, 12], "B"),
@@ -220,19 +250,7 @@ class BalladeTemplate(PoetryTemplate):
 
         """
         errors: list[str] = []
-        counts = [len(s) for s in syllables if s]
-        if counts:
-            base = counts[0]
-            if base not in (8, 10):
-                errors.append(
-                    f"Each ballade line should have 8 or 10 syllables; "
-                    f"the first line has {base}"
-                )
-            for i, c in enumerate(counts):
-                if c != base:
-                    errors.append(
-                        f"Line {i + 1} syllable count differs: expected {base}, got {c}"
-                    )
+        errors.extend(_check_uniform_counts(syllables, "ballade"))
 
         # Each stanza has 8 lines of ababbcbc; the envoi has 4 lines of bcbc
         # (0-based line numbers listed below).

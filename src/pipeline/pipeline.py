@@ -57,6 +57,7 @@ class PipelineState:
     current_detail: str = ""
     round_details: list[dict[str, Any]] = field(default_factory=list)
     messages: list[Message] = field(default_factory=list)
+    step_message_starts: dict[int, int] = field(default_factory=dict)
     title: str = ""
     punctuation: list[str] = field(default_factory=list)
     formatted_poem: str = ""
@@ -166,6 +167,56 @@ class PoetryPipeline:
         return "\n".join(lines)
 
     @staticmethod
+    def _round_number(info: dict[str, Any]) -> int:
+        """Read a non-negative round number from a step-info dictionary.
+
+        Args:
+            info: Writer step-info dictionary.
+
+        Returns:
+            Round number, or 0 when absent/invalid.
+
+        """
+        try:
+            return int(info.get("round", 0) or 0)
+        except TypeError, ValueError:
+            return 0
+
+    @staticmethod
+    def _reset_result_state(state: PipelineState) -> None:
+        """Clear results from a previous run before refinement restarts.
+
+        Args:
+            state: Pipeline state to reset.
+
+        """
+        state.checker_pass = False
+        state.checker_suggestions = ""
+        state.final_poem = []
+        state.formatted_poem = ""
+        state.current_detail = ""
+        state.stream_text = ""
+        state.last_tool = ""
+        state.last_tool_result = ""
+
+    @staticmethod
+    def _start_step_messages(
+        state: PipelineState, messages: list[Message], step: int
+    ) -> None:
+        """Drop an interrupted attempt's messages and mark a step's start index.
+
+        Args:
+            state: Pipeline state holding the per-step message offsets.
+            messages: Shared conversation list (modified in place).
+            step: Step number (1 or 2).
+
+        """
+        start = state.step_message_starts.get(step)
+        if start is not None:
+            del messages[start:]
+        state.step_message_starts[step] = len(messages)
+
+    @staticmethod
     def _update_round_detail(state: PipelineState, info: dict[str, Any]) -> None:
         """Append or update one refine-round snapshot in the pipeline state.
 
@@ -174,10 +225,7 @@ class PoetryPipeline:
             info: Writer step-info dict (may contain round fields).
 
         """
-        try:
-            round_number = int(info.get("round", 0) or 0)
-        except TypeError, ValueError:
-            round_number = 0
+        round_number = PoetryPipeline._round_number(info)
         if round_number <= 0:
             return
         status = str(info.get("round_status", "running"))
@@ -190,6 +238,8 @@ class PoetryPipeline:
                     entry["poem"] = list(info["poem"])
                 if info.get("title") is not None:
                     entry["title"] = str(info.get("title") or "")
+                if info.get("punctuation") is not None:
+                    entry["punctuation"] = list(info["punctuation"])
                 return
         state.round_details.append(
             {
@@ -198,6 +248,7 @@ class PoetryPipeline:
                 "content": content,
                 "poem": list(info.get("poem") or []),
                 "title": str(info.get("title") or ""),
+                "punctuation": list(info.get("punctuation") or []),
             }
         )
 
@@ -275,13 +326,24 @@ class PoetryPipeline:
         self._pause_event = pause_event
         self._init_agents()
 
-        self._raise_if_paused()
         if existing_state is not None:
             state = existing_state
             state.user_feedback = user_feedback
             self._detail_seq = len(state.step_details)
             self._load_template(state.template_key)
             messages = list(state.messages)
+            state.messages = messages
+            self._reset_result_state(state)
+            self._report(state)
+            self._raise_if_paused()
+            if not state.description:
+                self._start_step_messages(state, messages, 1)
+                self._run_step1(state, messages)
+                self._raise_if_paused()
+            if not state.draft:
+                self._start_step_messages(state, messages, 2)
+                self._run_step2(state, messages)
+                self._raise_if_paused()
             self._run_refine_loop(state, messages)
             state.messages = messages
             return state
@@ -292,9 +354,14 @@ class PoetryPipeline:
         )
         self._detail_seq = 0
         messages = []
+        state.messages = messages
+        state.current_step = 1
+        self._report(state)
         self._raise_if_paused()
+        self._start_step_messages(state, messages, 1)
         self._run_step1(state, messages)
         self._raise_if_paused()
+        self._start_step_messages(state, messages, 2)
         self._run_step2(state, messages)
         self._raise_if_paused()
         self._run_refine_loop(state, messages)
@@ -384,6 +451,7 @@ class PoetryPipeline:
             messages,
             self._template_obj,
             on_stream=on_stream,
+            pause=self._raise_if_paused,
         )
         state.draft = draft
         state.title = title
@@ -402,7 +470,8 @@ class PoetryPipeline:
 
         Refinement itself (``writer.refine``) has no round limit; this outer loop
         keeps sending the draft back for refinement while the checker AI fails
-        it, also without a limit.
+        it, also without a limit. Checker outages raise instead of being treated
+        as poem rejections.
 
         Args:
             state: Pipeline state (updates draft/title/punctuation/checker
@@ -411,6 +480,7 @@ class PoetryPipeline:
 
         """
         checker_feedback = state.user_feedback
+        self._reset_result_state(state)
 
         while True:
             self._raise_if_paused()
@@ -436,6 +506,9 @@ class PoetryPipeline:
                 )
                 state.current_detail_step = 3
                 self._update_round_detail(state, step_info)
+                state.refine_rounds = max(
+                    state.refine_rounds, self._round_number(step_info)
+                )
                 state.current_detail = str(
                     step_info.get("round_detail", step_info.get("detail", ""))
                 )
@@ -462,6 +535,11 @@ class PoetryPipeline:
                     state.last_tool_result = text
                     self._report(state)
 
+            start_round = max(
+                [state.refine_rounds]
+                + [self._round_number(entry) for entry in state.round_details]
+            )
+            state.refine_rounds = start_round
             poem, history, _detail, tool_rounds, title, punctuation = (
                 self._get_writer().refine(
                     description=state.description,
@@ -472,7 +550,7 @@ class PoetryPipeline:
                     feedback=checker_feedback,
                     on_step=on_step,
                     on_stream=on_stream,
-                    start_round=state.refine_rounds,
+                    start_round=start_round,
                     title=state.title,
                     punctuation=state.punctuation,
                     pause=self._raise_if_paused,
@@ -483,7 +561,7 @@ class PoetryPipeline:
             state.title = title
             state.punctuation = punctuation
             state.refine_history = history
-            state.refine_rounds += tool_rounds
+            state.refine_rounds = max(state.refine_rounds, start_round + tool_rounds)
             state.current_detail = ""
 
             if tool_rounds < 1:
@@ -497,7 +575,7 @@ class PoetryPipeline:
             state.stream_text = ""
             self._report(state)
 
-            # Checker AI fallback: any failure becomes "not passed + suggestions".
+            # Checker AI outage: record the error for the UI and propagate it.
             try:
                 # The checker AI reviews only the user's original prompt and the
                 # template rule description; the writer's derived description is
@@ -511,9 +589,18 @@ class PoetryPipeline:
                 )
                 state.checker_pass = bool(result["pass"])
                 state.checker_suggestions = str(result.get("suggestions", ""))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 state.checker_pass = False
                 state.checker_suggestions = f"Checker AI error: {e}"
+                self._append_detail(
+                    state,
+                    step=4,
+                    title_key="steps.step4_check",
+                    content=state.checker_suggestions,
+                    checker_pass=False,
+                )
+                self._report(state)
+                raise
 
             self._append_detail(
                 state,

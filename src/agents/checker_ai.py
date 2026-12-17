@@ -16,9 +16,13 @@ import json
 from typing import Any
 
 from ..tools import CHECKER_TOOLS
-from .base import LLMClient, Message
+from .base import LLMClient, Message, extract_tool_arguments
 
 CheckResult = dict[str, Any]
+
+
+class CheckerUnavailable(RuntimeError):
+    """Raised when the checker AI cannot return a valid verdict."""
 
 
 def _template_rule_text(template: dict[str, Any]) -> str:
@@ -153,7 +157,7 @@ class CheckerAI:
         user_prompt: str = "",
         user_feedback: str = "",
     ) -> CheckResult:
-        """Run the final sentence-level check (retry up to 3 times until submit).
+        """Run the final sentence-level check (up to 3 attempts).
 
         Args:
             poem: List of poem lines.
@@ -164,6 +168,10 @@ class CheckerAI:
 
         Returns:
             {"pass": bool, "suggestions": str}.
+
+        Raises:
+            CheckerUnavailable: When every attempt fails with a transport error
+                or no valid boolean ``submit`` verdict is returned.
 
         """
         system_prompt = _build_checker_system(
@@ -182,55 +190,66 @@ class CheckerAI:
             },
         ]
 
-        try:
-            for _ in range(3):
+        last_exception: Exception | None = None
+        for _ in range(3):
+            try:
                 response = self.client.chat(messages, tools=CHECKER_TOOLS)
+            except Exception as e:  # noqa: BLE001 - retried, then surfaced
+                last_exception = e
+                continue
 
-                if response["tool_calls"]:
-                    submit_args: dict[str, Any] | None = None
-                    for tc in response["tool_calls"]:
-                        if tc["name"] == "submit":
-                            submit_args = tc["arguments"]
-                            break
-                    if submit_args is not None:
-                        return {
-                            "pass": bool(submit_args.get("pass", False)),
-                            "suggestions": str(submit_args.get("suggestions", "")),
-                        }
+            tool_calls = response.get("tool_calls") or []
+            for tc in tool_calls:
+                if str(tc.get("name")) != "submit":
+                    continue
+                submit_args, argument_error = extract_tool_arguments(tc)
+                if argument_error is not None:
+                    continue
+                verdict = submit_args.get("pass")
+                if isinstance(verdict, bool):
+                    return {
+                        "pass": verdict,
+                        "suggestions": str(submit_args.get("suggestions", "")),
+                    }
 
-                    messages.append(LLMClient.assistant_to_message(response))
-                    messages.extend(
+            if tool_calls:
+                messages.append(LLMClient.assistant_to_message(response))
+                for tc in tool_calls:
+                    _, argument_error = extract_tool_arguments(tc)
+                    if str(tc.get("name")) == "submit":
+                        if argument_error is not None:
+                            error = f"Invalid submit arguments: {argument_error}"
+                        else:
+                            error = "submit arguments must include a boolean pass value"
+                    else:
+                        error = (
+                            "Call the submit tool to give the review verdict "
+                            "(pass and suggestions)."
+                        )
+                    messages.append(
                         {
                             "role": "tool",
-                            "tool_call_id": tc["id"],
-                            "content": json.dumps(
-                                {
-                                    "error": (
-                                        "Call the submit tool to give the review "
-                                        "verdict (pass and suggestions)."
-                                    )
-                                },
-                                ensure_ascii=False,
-                            ),
+                            "tool_call_id": str(tc["id"]),
+                            "content": json.dumps({"error": error}, ensure_ascii=False),
                         }
-                        for tc in response["tool_calls"]
                     )
-                    continue
+                continue
 
-                messages.append(LLMClient.assistant_to_message(response))
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "Be sure to call the submit tool to give the review "
-                            "verdict (pass and suggestions)."
-                        ),
-                    }
-                )
-        except Exception as e:  # noqa: BLE001 - checker fallback: failure -> fail
-            return {"pass": False, "suggestions": f"Checker AI call failed: {e}"}
+            messages.append(LLMClient.assistant_to_message(response))
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Be sure to call the submit tool to give the review "
+                        "verdict (pass and suggestions)."
+                    ),
+                }
+            )
 
-        return {
-            "pass": False,
-            "suggestions": "Checker AI did not return a verdict after several attempts",
-        }
+        if last_exception is not None:
+            raise CheckerUnavailable(
+                f"Checker AI call failed after 3 attempts: {last_exception}"
+            ) from last_exception
+        raise CheckerUnavailable(
+            "Checker AI did not return a valid verdict after 3 attempts"
+        )

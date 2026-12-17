@@ -78,6 +78,7 @@ class _FakeWriter(WriterAI):
         messages: list[dict[str, Any]],
         template_obj: Any = None,
         on_stream: ChunkCallback = None,
+        pause: Any = None,
     ) -> tuple[list[str], str, list[str], str]:
         """Return a fixed draft (Step 2).
 
@@ -87,6 +88,7 @@ class _FakeWriter(WriterAI):
             messages: Shared message list (unused).
             template_obj: Template object (unused).
             on_stream: Streaming callback (unused).
+            pause: Optional pause callback (unused).
 
         Returns:
             (poem, title, punctuation, log text).
@@ -292,6 +294,7 @@ def test_step_details_use_i18n_title_keys() -> None:
             "content": "炼句详情",
             "poem": ["窗前明月光", "疑是地上霜"],
             "title": "测试标题",
+            "punctuation": [],
         }
     ]
     assert details[4]["title_key"] == "steps.step4_check"
@@ -323,7 +326,7 @@ def test_continue_with_feedback_passes_user_message_to_checker() -> None:
 
 
 def test_refine_checker_exception() -> None:
-    """Verify a CheckerAI.check exception hits the fallback and continues."""
+    """A checker failure is recorded and propagated, not fed back as criticism."""
     writer = _FakeWriter(
         [
             (["床前明月光", "疑是地上霜"], [], "炼句详情", 1),
@@ -337,10 +340,11 @@ def test_refine_checker_exception() -> None:
     events: list[dict[str, Any]] = []
     pipeline._on_progress = lambda e: events.append(e)
     messages2: list[dict[str, Any]] = []
-    pipeline._run_refine_loop(state, messages2)
+    with pytest.raises(RuntimeError, match="boom"):
+        pipeline._run_refine_loop(state, messages2)
 
-    assert state.checker_pass is True
-    assert state.final_poem == ["测试标题", "窗前明月光", "疑是地上霜"]
+    assert len(writer.feedback_log) == 1
+    assert state.checker_pass is False
     assert any("Checker AI error: boom" in ev["checker_suggestions"] for ev in events)
 
 

@@ -10,6 +10,7 @@ must be stressed.
 from typing import ClassVar
 
 from ..models.syllable import Syllable
+from ..prosody.italian import rhyme_tail
 from . import ConstraintTable, PoetryTemplate, register
 
 
@@ -32,6 +33,8 @@ def _check_tenth_syllable_stress(
     """
     targets = indices if indices is not None else list(range(len(syllables)))
     for i in targets:
+        if i >= len(syllables):
+            continue
         syls = syllables[i]
         if len(syls) >= 10 and syls[9].attributes.get("stress") != "heavy":
             errors.append(f"Line {i + 1} syllable 10 should be stressed but is not")
@@ -54,6 +57,8 @@ def _check_last_syllable_stress(
     """
     targets = indices if indices is not None else list(range(len(syllables)))
     for i in targets:
+        if i >= len(syllables):
+            continue
         syls = syllables[i]
         if syls and syls[-1].attributes.get("stress") != "heavy":
             errors.append(f"Line {i + 1} last syllable should be stressed but is not")
@@ -74,7 +79,7 @@ def _check_rhyme_group(
     rhymes: list[tuple[int, str]] = []
     for idx in indices:
         if idx < len(syllables) and syllables[idx]:
-            r = syllables[idx][-1].nucleus + syllables[idx][-1].coda
+            r = rhyme_tail(syllables[idx])
             if r:
                 rhymes.append((idx, r))
     if len(rhymes) >= 2:
@@ -265,7 +270,7 @@ class CanzoneTemplate(PoetryTemplate):
         distinct: set[str] = set()
         for syls in syllables:
             if syls:
-                r = syls[-1].nucleus + syls[-1].coda
+                r = rhyme_tail(syls)
                 if r:
                     distinct.add(r)
         if len(distinct) > 4:
@@ -277,7 +282,7 @@ class CanzoneTemplate(PoetryTemplate):
         prev = ""
         streak = 0
         for idx, syls in enumerate(syllables):
-            r = syls[-1].nucleus + syls[-1].coda if syls else ""
+            r = rhyme_tail(syls) if syls else ""
             if r and r == prev:
                 streak += 1
                 if streak >= 2:
@@ -293,7 +298,7 @@ class CanzoneTemplate(PoetryTemplate):
         tails: list[str] = []
         for idx in (10, 11, 12):
             if idx < len(syllables) and syllables[idx]:
-                tails.append(syllables[idx][-1].nucleus + syllables[idx][-1].coda)
+                tails.append(rhyme_tail(syllables[idx]))
         if len(tails) == 3 and len(set(tails)) < 3:
             errors.append(
                 f"The final three lines must have different rhymes; got {tails}"

@@ -24,7 +24,7 @@ from ..tools.planning import (
     execute_set_sequence_title,
     missing_prompt_indices,
 )
-from .base import LLMClient, Message
+from .base import LLMClient, Message, extract_tool_arguments
 
 
 @dataclass
@@ -207,8 +207,10 @@ class SequenceArchitect:
             results: dict[str, dict[str, Any]] = {}
             for tool_call in response["tool_calls"]:
                 name = str(tool_call["name"])
-                args = tool_call["arguments"]
-                if name == "set_sequence_title":
+                args, argument_error = extract_tool_arguments(tool_call)
+                if argument_error is not None:
+                    result = {"error": f"Invalid {name} arguments: {argument_error}"}
+                elif name == "set_sequence_title":
                     result = execute_set_sequence_title(state, args)
                 elif name == "add_poem":
                     if fixed:
@@ -234,6 +236,10 @@ class SequenceArchitect:
                 }
                 for tc in response["tool_calls"]
             )
+            if round_idx == max_rounds and self._plan_problem(state) is None:
+                return PlanResult(
+                    True, state.title, list(state.poems), "\n".join(detail)
+                )
 
         return PlanResult(False, state.title, list(state.poems), "\n".join(detail))
 

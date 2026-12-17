@@ -25,7 +25,7 @@ from ..templates import format_count
 from ..tools import SUBMIT_TOOL, WRITER_TOOLS
 from ..tools.modify import execute_modify
 from ..tools.search_words import execute_search_words
-from .base import LLMClient, Message
+from .base import LLMClient, Message, extract_tool_arguments
 
 COMPRESS_THRESHOLD = 180_000
 
@@ -231,15 +231,24 @@ class WriterAI:
         """
         constraints_desc = _get_constraints_desc(template, template_obj)
         poem_text = "\n".join(poem) if poem else "(none)"
+        conversation_json = json.dumps(messages, ensure_ascii=False, indent=2)
         compress_prompt = (
             "Compress the conversation state below into a structured summary, "
-            "keeping all key information needed to continue the work.\n"
+            "keeping all key information needed to continue the work. Preserve "
+            "the user's original requirements, all revision feedback, important "
+            "tool results, and decisions already made.\n"
+            "\n"
+            "[Topic description]\n"
+            f"{description or '(none)'}\n"
             "\n"
             "[Current poem draft]\n"
             f"{poem_text}\n"
             "\n"
             "[Meter constraints]\n"
             f"{constraints_desc}\n"
+            "\n"
+            "[Conversation history to preserve]\n"
+            f"{conversation_json}\n"
             "\n"
             "Output the summary in the following format:\n"
             "[Goal] the core goal of the current task\n"
@@ -334,7 +343,9 @@ class WriterAI:
         )
         messages.append({"role": "user", "content": f"Topic: {topic}"})
         if on_stream:
-            response = self.client.chat_stream(messages, on_chunk=on_stream)
+            response = self.client.chat_stream(
+                messages, on_chunk=lambda text: _fire_stream(on_stream, text)
+            )
         else:
             response = self.client.chat(messages)
         desc = str(response["content"]).strip()
@@ -348,6 +359,7 @@ class WriterAI:
         messages: list[Message],
         template_obj: object = None,
         on_stream: ChunkCallback = None,
+        pause: Callable[[], None] | None = None,
     ) -> DraftResult:
         """Generate the first draft (Step 2, via submit tool, no attempt cap).
 
@@ -357,6 +369,7 @@ class WriterAI:
             messages: Shared conversation message list (appended to).
             template_obj: Template object.
             on_stream: Streaming callback.
+            pause: Optional callback that raises when the user pauses.
 
         Returns:
             (poem, title, punctuation list, log text).
@@ -365,6 +378,7 @@ class WriterAI:
         language = str(template.get("language", "zh"))
         lines = int(template.get("lines", 4))
 
+        step_start = len(messages)
         constraints_desc = _get_constraints_desc(template, template_obj)
         messages.append(
             {
@@ -376,82 +390,125 @@ class WriterAI:
 
         detail_parts: list[str] = []
         poem: list[str] = []
-        title: str = ""
         punctuation: list[str] = []
         attempt = 0
         while True:
             attempt += 1
+            if pause is not None:
+                pause()
             if on_stream and attempt == 1:
                 _fire_stream(on_stream, "[draft] thinking...")
             self._check_and_compress(
                 messages, description, poem, template, template_obj
             )
+            if pause is not None:
+                pause()
             response = self.client.chat(messages, tools=[SUBMIT_TOOL])
+            if pause is not None:
+                pause()
 
-            if response["tool_calls"]:
-                for tc in response["tool_calls"]:
-                    if tc["name"] == "submit":
-                        args = tc["arguments"]
-                        title = str(args.get("title", "")).strip()
+            tool_calls = response.get("tool_calls") or []
+            if tool_calls:
+                messages.append(LLMClient.assistant_to_message(response))
+                results_by_id: dict[str, dict[str, Any]] = {}
+                accepted: tuple[list[str], str, list[str]] | None = None
+                for tc in tool_calls:
+                    name = str(tc.get("name", ""))
+                    args, argument_error = extract_tool_arguments(tc)
+                    result: dict[str, Any]
+                    if argument_error is not None:
+                        result = {
+                            "error": (
+                                f"Invalid {name or 'tool'} arguments: {argument_error}"
+                            )
+                        }
+                    elif name != "submit":
+                        result = {
+                            "error": (
+                                f"Unknown tool {name!r}; only submit is available"
+                            )
+                        }
+                    else:
+                        candidate_title = str(args.get("title", "")).strip()
                         provided = args.get("poem")
                         if isinstance(provided, list) and provided:
-                            poem = [str(ln).strip() for ln in provided]
+                            candidate_poem = [str(ln).strip() for ln in provided]
                         else:
                             text = str(response.get("content", "")).strip()
                             if text:
-                                poem = [
+                                candidate_poem = [
                                     ln.strip() for ln in text.split("\n") if ln.strip()
                                 ]
                             else:
-                                # The AI left the poem out of content; parse history
-                                poem = _extract_poem_from_messages(messages)
+                                # Only drafts produced in this Step 2 attempt are
+                                # eligible; Step 1 prose is never a poem fallback.
+                                candidate_poem = _extract_poem_from_messages(
+                                    messages[step_start:]
+                                )
                         punct, punct_err = _parse_punctuation(
                             args.get("punctuation"), lines
                         )
-
-                        if not title:
-                            result: dict[str, Any] = {
-                                "error": "Title must not be empty; provide a poem title"
+                        if not candidate_title:
+                            result = {
+                                "error": (
+                                    "Title must not be empty; provide a poem title"
+                                )
                             }
                         elif punct_err:
                             result = {"error": punct_err}
-                        elif len(poem) != lines:
+                        elif len(candidate_poem) != lines:
                             result = {
                                 "error": (
-                                    f"Output has {len(poem)} lines, expected {lines}"
+                                    f"Output has {len(candidate_poem)} lines, "
+                                    f"expected {lines}"
                                 )
                             }
                         else:
                             count_result = self.validator.validate_count_only(
-                                poem, template
+                                candidate_poem, template
                             )
                             if count_result.passed:
                                 punctuation = punct or []
                                 result = {
                                     "status": "passed",
-                                    "poem": poem,
-                                    "title": title,
+                                    "poem": candidate_poem,
+                                    "title": candidate_title,
                                     "punctuation": punctuation,
                                 }
+                                if accepted is None:
+                                    accepted = (
+                                        candidate_poem,
+                                        candidate_title,
+                                        punctuation,
+                                    )
                             else:
                                 result = {"error": "; ".join(count_result.errors)}
 
-                        messages.append(LLMClient.assistant_to_message(response))
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": str(tc["id"]),
-                                "content": json.dumps(result, ensure_ascii=False),
-                            }
-                        )
-                        detail_parts.append(f"submit: {result}")
+                    results_by_id[str(tc["id"])] = result
+                    detail_parts.append(
+                        f"{'submit' if name == 'submit' else name}: {result}"
+                    )
 
-                        if result.get("status") == "passed":
-                            if on_stream:
-                                _fire_stream(on_stream, "[draft] done")
-                            return poem, title, punctuation, "\n\n".join(detail_parts)
-                        continue
-
+                messages.extend(
+                    {
+                        "role": "tool",
+                        "tool_call_id": str(tc["id"]),
+                        "content": json.dumps(
+                            results_by_id[str(tc["id"])], ensure_ascii=False
+                        ),
+                    }
+                    for tc in tool_calls
+                )
+                if accepted is not None:
+                    accepted_poem, accepted_title, accepted_punctuation = accepted
+                    if on_stream:
+                        _fire_stream(on_stream, "[draft] done")
+                    return (
+                        accepted_poem,
+                        accepted_title,
+                        accepted_punctuation,
+                        "\n\n".join(detail_parts),
+                    )
                 continue
 
             # The AI did not call submit; parse the text content
@@ -552,7 +609,13 @@ class WriterAI:
                 "content": (
                     "Begin the line-polishing pass. First use search_words to "
                     "search for candidate words, then use modify to revise lines, "
-                    "the title, or the punctuation; when satisfied, call submit."
+                    "the title, or the punctuation; when satisfied, call submit.\n"
+                    "\n"
+                    "[Current poem draft]\n"
+                    f"Title: {current_title}\n" + "\n".join(current_poem) + "\n"
+                    "\n"
+                    "[Current punctuation]\n"
+                    + json.dumps(current_punctuation, ensure_ascii=False)
                 ),
             }
         )
@@ -648,17 +711,32 @@ class WriterAI:
             submit_called = False
             for tool_call in response["tool_calls"]:
                 name = str(tool_call["name"])
-                args = tool_call["arguments"]
+                args, argument_error = extract_tool_arguments(tool_call)
 
-                result: dict[str, Any] | None = None
-                if name == "submit":
-                    # Optional whole-poem replacement (use submit for full edits).
+                result: dict[str, Any]
+                if submit_called:
+                    result = {
+                        "status": "skipped",
+                        "reason": "An earlier submit was accepted",
+                    }
+                    detail_parts.append(
+                        f"[round {round_num}] {name}: skipped after accepted submit"
+                    )
+                elif argument_error is not None:
+                    result = {"error": f"Invalid {name} arguments: {argument_error}"}
+                    detail_parts.append(
+                        f"[round {round_num}] {name}: rejected - invalid arguments"
+                    )
+                elif name == "submit":
+                    candidate_poem = list(current_poem)
+                    candidate_title = current_title
+                    candidate_punctuation = list(current_punctuation)
                     provided = args.get("poem")
                     if isinstance(provided, list) and provided:
-                        current_poem = [str(ln).strip() for ln in provided]
+                        candidate_poem = [str(ln).strip() for ln in provided]
                     new_title = str(args.get("title", "")).strip()
                     if new_title:
-                        current_title = new_title
+                        candidate_title = new_title
                     punct, punct_err = _parse_punctuation(
                         args.get("punctuation"), lines
                     )
@@ -669,32 +747,30 @@ class WriterAI:
                         )
                     else:
                         if punct is not None:
-                            current_punctuation = punct
+                            candidate_punctuation = punct
                         # submit must pass full meter validation (same as the
                         # review after every change), otherwise reject and return
-                        # the concrete errors to the model for more edits.
+                        # the concrete errors to the model for more edits. Keep
+                        # the live draft untouched until validation succeeds.
                         submit_result = self.validator.validate(
-                            current_poem, template, template_obj
+                            candidate_poem, template, template_obj
                         )
                         if submit_result.passed:
-                            history.append(
-                                {
-                                    "tool": "submit",
-                                    "arguments": args,
-                                    "result": "submitted",
-                                }
-                            )
+                            current_poem = candidate_poem
+                            current_title = candidate_title
+                            current_punctuation = candidate_punctuation
+                            result = {"status": "submitted"}
                             detail_parts.append(
                                 f"[round {round_num}] submit: final draft accepted "
                                 "(full meter validation passed)"
                             )
                             submit_called = True
-                            break
-                        result = {"error": submit_result.errors}
-                        detail_parts.append(
-                            f"[round {round_num}] submit: full meter validation "
-                            f"failed, rejected - {submit_result.errors}"
-                        )
+                        else:
+                            result = {"error": submit_result.errors}
+                            detail_parts.append(
+                                f"[round {round_num}] submit: full meter validation "
+                                f"failed, rejected - {submit_result.errors}"
+                            )
                 elif name == "search_words":
                     result = execute_search_words(template, args)
                     word_count_result = len(result.get("words", []))
@@ -739,18 +815,40 @@ class WriterAI:
                         if "validation_errors" in result:
                             detail += f" (meter issues: {result['validation_errors']})"
                     detail_parts.append(detail)
+                else:
+                    result = {"error": f"Unknown tool {name!r}"}
+                    detail_parts.append(f"[round {round_num}] {name}: unknown tool")
 
-                if result is not None:
-                    results_by_id[tool_call["id"]] = result
+                results_by_id[str(tool_call["id"])] = result
+                if name == "submit" and result.get("status") == "submitted":
+                    history.append(
+                        {"tool": "submit", "arguments": args, "result": "submitted"}
+                    )
+                else:
                     history.append({"tool": name, "arguments": args, "result": result})
-                    if "error" in result or "validation_errors" in result:
-                        round_error = True
+                if "error" in result or "validation_errors" in result:
+                    round_error = True
 
-                    if "poem" in result:
-                        detail_parts.append("current poem:\n" + "\n".join(current_poem))
+                if "poem" in result:
+                    detail_parts.append("current poem:\n" + "\n".join(current_poem))
 
-                    if on_step:
-                        emit_round("running", name, result)
+                if on_step:
+                    emit_round("running", name, result)
+
+            messages.append(LLMClient.assistant_to_message(response))
+            messages.extend(
+                {
+                    "role": "tool",
+                    "tool_call_id": str(tc["id"]),
+                    "content": json.dumps(
+                        results_by_id.get(
+                            str(tc["id"]), {"error": "Tool was not executed"}
+                        ),
+                        ensure_ascii=False,
+                    ),
+                }
+                for tc in response["tool_calls"]
+            )
 
             if submit_called:
                 emit_round("error" if round_error else "success")
@@ -767,19 +865,6 @@ class WriterAI:
                 round_error = True
 
             emit_round("error" if round_error else "success")
-
-            messages.append(LLMClient.assistant_to_message(response))
-            messages.extend(
-                {
-                    "role": "tool",
-                    "tool_call_id": tc["id"],
-                    "content": json.dumps(
-                        results_by_id.get(tc["id"], {"error": "Tool was not executed"}),
-                        ensure_ascii=False,
-                    ),
-                }
-                for tc in response["tool_calls"]
-            )
 
             # Idle-loop nudge: after several rounds without a successful edit or
             # submit, prompt the AI to keep going (without breaking the loop)

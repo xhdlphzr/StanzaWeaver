@@ -76,6 +76,114 @@ _FR_DIGRAPHS: set[str] = {
 # Word-final silent consonants (ignored in French rhyme, e.g. s/t/x/p).
 _MUTE_FINALS: set[str] = set("stxp")
 
+#: Common non-verb words ending in -ent whose final "en" is pronounced
+#: (comment, moment, adverbs in -ment, adjectives/nouns such as argent).
+#: Any other word ending in -ent is treated as a silent third-person plural
+#: ending (parlent, aiment, prennent, ...).
+_PRONOUNCED_ENT_WORDS: frozenset[str] = frozenset(
+    {
+        "absent",
+        "accent",
+        "accident",
+        "adjacent",
+        "affluent",
+        "agent",
+        "apparent",
+        "appartement",
+        "argent",
+        "argument",
+        "automatiquement",
+        "bâtiment",
+        "bizarrement",
+        "certainement",
+        "changement",
+        "ciment",
+        "client",
+        "cohérent",
+        "comment",
+        "compétent",
+        "concurrent",
+        "content",
+        "continent",
+        "département",
+        "différent",
+        "difficilement",
+        "directement",
+        "document",
+        "doucement",
+        "efficient",
+        "élément",
+        "énormément",
+        "environnement",
+        "équivalent",
+        "évidemment",
+        "événement",
+        "évident",
+        "exactement",
+        "excellent",
+        "expédient",
+        "facilement",
+        "faiblement",
+        "finalement",
+        "fortement",
+        "fréquent",
+        "généralement",
+        "gentiment",
+        "gouvernement",
+        "grandement",
+        "heureusement",
+        "immédiatement",
+        "ingrédient",
+        "instrument",
+        "intelligent",
+        "joliment",
+        "jugement",
+        "lentement",
+        "librement",
+        "logement",
+        "malheureusement",
+        "médicament",
+        "moment",
+        "monument",
+        "mouvement",
+        "naturellement",
+        "normalement",
+        "notamment",
+        "orient",
+        "parlement",
+        "parent",
+        "particulièrement",
+        "patient",
+        "pleinement",
+        "poliment",
+        "pourcent",
+        "précédent",
+        "précisément",
+        "présent",
+        "principalement",
+        "probablement",
+        "prudent",
+        "rapidement",
+        "réellement",
+        "résident",
+        "sentiment",
+        "serment",
+        "seulement",
+        "simplement",
+        "souvent",
+        "talent",
+        "tellement",
+        "totalement",
+        "tourment",
+        "traitement",
+        "transparent",
+        "urgent",
+        "vêtement",
+        "violent",
+        "vraiment",
+    }
+)
+
 # Nasal vowel merging: front nasals -> "an", back nasals -> "on".
 _NASAL_FRONT: set[str] = {
     "an",
@@ -203,6 +311,9 @@ class FrenchAnalyzer(SyllableAnalyzer):
         and the text after e (the word end) contains only silent consonants
         (s/t/x/p) or is empty; it is dropped as long as the word has another
         vowel nucleus. It is kept when it is the only vowel (e.g. le/de/que).
+        A final silent third-person plural "-ent" is dropped under the same
+        conditions (parlent, aiment); known non-verb -ent words keep their nasal
+        vowel (comment, moment, vraiment).
 
         Args:
             syls: Initially divided syllables.
@@ -216,14 +327,34 @@ class FrenchAnalyzer(SyllableAnalyzer):
         if not syls:
             return syls
         last = syls[-1]
-        if last.nucleus != "e":
-            return syls
-        after = w[nuclei[-1][1] :]
-        if after and not all(c in _MUTE_FINALS for c in after):
+        if last.nucleus == "e":
+            after = w[nuclei[-1][1] :]
+            if after and not all(c in _MUTE_FINALS for c in after):
+                return syls
+        elif not self._is_silent_ent(w, last):
             return syls
         if len(syls) == 1:
             return syls
         return syls[:-1]
+
+    @staticmethod
+    def _is_silent_ent(word: str, last: Syllable) -> bool:
+        """Return whether the last syllable is a silent verb ending -ent.
+
+        Args:
+            word: Cleaned lowercase word.
+            last: Last syllable of the word.
+
+        Returns:
+            True when the word ends in -ent and is not a known pronounced -ent
+            word.
+
+        """
+        if last.nucleus != "en" or last.coda != "t":
+            return False
+        if len(word) <= 3 or not word.endswith("ent"):
+            return False
+        return word not in _PRONOUNCED_ENT_WORDS
 
     def _syllabify_word(self, word: str) -> list[Syllable]:
         """Divide a word into syllables (digraphs and final silent e handled).

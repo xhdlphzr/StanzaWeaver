@@ -328,7 +328,7 @@ def test_import_english_success() -> None:
         _patch_nltk(data),
         mock.patch.object(imp, "_check_dataset", return_value=False),
         mock.patch.object(imp, "insert_words") as ins,
-        mock.patch.object(imp, "set_en_pron") as set_pron,
+        mock.patch.object(imp, "set_en_pron_batch") as set_pron_batch,
         mock.patch.object(imp, "_set_dataset") as set_ds,
     ):
         imp._import_english()
@@ -337,8 +337,12 @@ def test_import_english_success() -> None:
         first_batch = ins.call_args_list[0][0][0]
         assert len(first_batch) >= 1
         assert first_batch[0].language == "en"
-        # Verify set_en_pron is called and includes multi-pronunciation words
-        pron_calls = {c[0][0]: c[0][1] for c in set_pron.call_args_list}
+        # Verify batched pronunciation cache includes multi-pronunciation words
+        pron_calls = {
+            word: prons
+            for call in set_pron_batch.call_args_list
+            for word, prons in call[0][0]
+        }
         assert "hello" in pron_calls
         set_ds.assert_called_once_with("en", "CMUdict")
 
@@ -364,7 +368,7 @@ def test_import_english_no_download() -> None:
         ),
         mock.patch.object(imp, "_check_dataset", return_value=False),
         mock.patch.object(imp, "insert_words"),
-        mock.patch.object(imp, "set_en_pron"),
+        mock.patch.object(imp, "set_en_pron_batch"),
         mock.patch.object(imp, "_set_dataset"),
     ):
         imp._import_english()
@@ -486,17 +490,25 @@ def _italian_text() -> str:
 
     """
     parts = [
-        "<txt>pre</txt><title>aa</title><txt>post</txt><title>bb</title>",
-        "<title></title>",
-        "<title>aa</title>",
+        "<glawi>",
+        (
+            "<article><title>aa</title><text><definitions/>"
+            "<definitions><definition><gloss><txt>defaa</txt></gloss>"
+            "</definition></definitions></text><pos><paradigm>"
+            '<inflection form="bb"/><inflection form="fbad"/>'
+            "</paradigm></pos></article>"
+        ),
+        "<article><title></title><text/></article>",
+        "<article><title>aa</title></article>",
     ]
     for i in range(1, 502):
-        parts.append(f"<title>t{i}</title>")
-    parts.append("<title></title>")
-    parts.append('form="fbad"')
-    for i in range(1, 502):
-        parts.append(f'form="f{i}"')
-    parts.append('form=""')
+        parts.append(
+            f"<article><title>t{i}</title><text><definitions><definition>"
+            f"<gloss>plain{i}</gloss></definition></definitions></text></article>"
+        )
+    parts.append(
+        '<article><title>tail</title><pos><inflection form=""/></pos></article></glawi>'
+    )
     return "".join(parts)
 
 

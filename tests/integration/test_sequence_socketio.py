@@ -121,7 +121,9 @@ def test_generate_sequence_emits_progress_and_done(
     """generate_sequence pushes progress/done events and forwards template_keys."""
     monkeypatch.setattr("src.pipeline.sequence.PoemSequencePipeline", _FakeSequence)
     emitted = _make_emitter(monkeypatch)
-    client = socketio.test_client(app_module.app)
+    client = socketio.test_client(
+        app_module.app, auth={"csrf_token": app_module._CSRF_TOKEN}
+    )
 
     client.emit(
         "generate_sequence",
@@ -142,7 +144,9 @@ def test_generate_sequence_empty_topic_errors(
 ) -> None:
     """Push an error when the sequence topic is empty."""
     emitted = _make_emitter(monkeypatch)
-    client = socketio.test_client(app_module.app)
+    client = socketio.test_client(
+        app_module.app, auth={"csrf_token": app_module._CSRF_TOKEN}
+    )
 
     client.emit("generate_sequence", {"topic": ""})
     errors = [data for event, data in emitted if event == "error"]
@@ -155,7 +159,9 @@ def test_generate_sequence_empty_template_keys_errors(
 ) -> None:
     """Push an error when template_keys is empty."""
     emitted = _make_emitter(monkeypatch)
-    client = socketio.test_client(app_module.app)
+    client = socketio.test_client(
+        app_module.app, auth={"csrf_token": app_module._CSRF_TOKEN}
+    )
 
     client.emit("generate_sequence", {"topic": "四季", "template_keys": []})
     errors = [data for event, data in emitted if event == "error"]
@@ -182,7 +188,9 @@ def test_generate_sequence_exception_errors(
 
     monkeypatch.setattr("src.pipeline.sequence.PoemSequencePipeline", _Boom)
     emitted = _make_emitter(monkeypatch)
-    client = socketio.test_client(app_module.app)
+    client = socketio.test_client(
+        app_module.app, auth={"csrf_token": app_module._CSRF_TOKEN}
+    )
 
     client.emit("generate_sequence", {"topic": "四季"})
     error = _wait(emitted, "error")

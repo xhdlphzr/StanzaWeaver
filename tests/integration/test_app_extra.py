@@ -63,7 +63,9 @@ def _wait_event(sio: Any, name: str, timeout: float = 8.0) -> dict[str, Any]:
 
 def _sio_client() -> Any:
     """Create a SocketIO test client."""
-    return app_module.socketio.test_client(app_module.app)
+    return app_module.socketio.test_client(
+        app_module.app, auth={"csrf_token": app_module._CSRF_TOKEN}
+    )
 
 
 class _FakeThread:
@@ -216,6 +218,7 @@ def test_start_background_threads_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start two background threads outside the test environment."""
     _FakeThread.instances = []
     monkeypatch.setattr("threading.Thread", _FakeThread)
+    monkeypatch.setattr(app_module, "_vocab_importing", False)
     monkeypatch.setenv("STANZA_WEAVER_TEST", "0")
     app_module._start_background_threads()
     assert len(_FakeThread.instances) == 2
@@ -223,6 +226,7 @@ def test_start_background_threads_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(i.started for i in _FakeThread.instances)
     targets = {i.target for i in _FakeThread.instances}
     assert targets == {app_module._auto_import, app_module._auto_ping}
+    assert app_module._vocab_importing is True
 
 
 def test_start_background_threads_skipped_in_test_env(
@@ -484,7 +488,7 @@ def test_create_custom_template_writes_user_dir(
 
     def _fake_load(file_path: Path) -> Any:
         loaded.append(file_path)
-        return SimpleNamespace(register_custom_ok=lambda: None)
+        return SimpleNamespace(register_custom_用户目录新模板=lambda: None)
 
     monkeypatch.setattr(app_module, "_load_custom_template_module", _fake_load)
     status, _payload = app_module._create_custom_template(

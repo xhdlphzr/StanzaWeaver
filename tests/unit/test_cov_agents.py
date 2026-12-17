@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.agents.base import LLMClient, _is_loopback
-from src.agents.checker_ai import CheckerAI, _build_checker_system
+from src.agents.checker_ai import CheckerAI, CheckerUnavailable, _build_checker_system
 from src.agents.writer_ai import (
     WriterAI,
     _build_draft_system,
@@ -446,23 +446,24 @@ def test_checker_pass_false() -> None:
 
 
 def test_checker_tool_calls_no_submit() -> None:
-    """Verify tool calls without submit retry, then give up after 3 rounds."""
+    """Tool calls without submit retry three times, then raise an outage."""
     checker, chat = _make_checker()
     chat.chat.return_value = {
         "content": "",
         "tool_calls": [{"id": "1", "name": "search", "arguments": {}}],
     }
-    res = checker.check(["line"], {"language": "zh", "lines": 4})
-    assert res["pass"] is False
-    assert "did not return a verdict" in res["suggestions"]
+    with pytest.raises(CheckerUnavailable, match="did not return a valid verdict"):
+        checker.check(["line"], {"language": "zh", "lines": 4})
+    assert chat.chat.call_count == 3
 
 
 def test_checker_no_tool_calls() -> None:
-    """Verify a model that calls no tools is reminded, then dropped."""
+    """A model that calls no tools is reminded, then raises after three tries."""
     checker, chat = _make_checker()
     chat.chat.return_value = {"content": "我看看", "tool_calls": []}
-    res = checker.check(["line"], {"language": "zh", "lines": 4})
-    assert res["pass"] is False
+    with pytest.raises(CheckerUnavailable):
+        checker.check(["line"], {"language": "zh", "lines": 4})
+    assert chat.chat.call_count == 3
 
 
 def test_checker_check_sends_user_prompt_to_llm() -> None:
@@ -486,13 +487,13 @@ def test_checker_check_sends_user_prompt_to_llm() -> None:
     assert "请更婉约" in system
 
 
-def test_checker_exception_fallback() -> None:
-    """Verify call errors fall back to not passing."""
+def test_checker_exception_raises_unavailable() -> None:
+    """Persistent call errors raise an outage instead of a fail verdict."""
     checker, chat = _make_checker()
     chat.chat.side_effect = RuntimeError("boom")
-    res = checker.check(["line"], {"language": "zh", "lines": 4})
-    assert res["pass"] is False
-    assert "boom" in res["suggestions"]
+    with pytest.raises(CheckerUnavailable, match="boom"):
+        checker.check(["line"], {"language": "zh", "lines": 4})
+    assert chat.chat.call_count == 3
 
 
 # --------------------------------------------------------------------------- #
@@ -1410,9 +1411,11 @@ def test_extract_poem_from_messages_empty() -> None:
 
 
 def test_generate_draft_submit_empty_content_fallback() -> None:
-    """Verify an empty submit content falls back to history extraction."""
+    """Empty submit content falls back to a draft produced in this Step 2."""
     writer, chat = _make_writer()
     chat.chat.side_effect = [
+        # A draft response from this Step 2 remains eligible for the fallback.
+        {"content": "一二三四五\n六七八九十", "tool_calls": []},
         # First: AI returns empty content plus a submit tool call
         {
             "content": "",
@@ -1428,10 +1431,8 @@ def test_generate_draft_submit_empty_content_fallback() -> None:
         "syllable_constraints": None,
     }
     msgs: list[dict[str, Any]] = []
-    # Pre-write one assistant message for the fallback extraction
-    msgs.append({"role": "assistant", "content": "一二三四五\n六七八九十"})
     poem, _title, _punct, _ = writer.generate_draft("主题", template, msgs)
-    assert len(poem) == 2
+    assert poem == ["一二三四五", "六七八九十"]
 
 
 def test_generate_draft_submit_syllable_fail_then_pass() -> None:

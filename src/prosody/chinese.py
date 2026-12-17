@@ -99,6 +99,11 @@ CHINESE_INITIALS = frozenset(
     }
 )
 
+#: Initials ordered longest-first so "zh"/"ch"/"sh" beat "z"/"c"/"s".
+_PINYIN_INITIALS: tuple[str, ...] = tuple(
+    sorted(CHINESE_INITIALS, key=len, reverse=True)
+)
+
 _PING_TONES = {"1", "2"}
 _ZE_TONES = {"3", "4"}
 
@@ -156,6 +161,25 @@ def _tone_to_pingze(tone_str: str) -> str:
     return "平"
 
 
+def _split_pinyin(reading: str) -> tuple[str, str]:
+    """Split a pypinyin TONE3 syllable into its initial and toned final.
+
+    Args:
+        reading: Complete pinyin reading, e.g. "zhang3" or "yue4".
+
+    Returns:
+        (onset, final) where final may still carry a tone digit.
+
+    """
+    raw = reading.lower()
+    onset = ""
+    for initial in _PINYIN_INITIALS:
+        if raw.startswith(initial):
+            onset = initial
+            break
+    return onset, raw[len(onset) :]
+
+
 class ChineseAnalyzer(SyllableAnalyzer):
     """Chinese syllable analyzer: per-character onset/nucleus/coda plus 平/仄.
 
@@ -187,9 +211,10 @@ class ChineseAnalyzer(SyllableAnalyzer):
     def analyze_word_variants(self, word: str) -> list[list[Syllable]]:
         """Return all polyphonic reading combinations of a word.
 
-        Each character is passed to pypinyin in heteronym mode to obtain its
-        candidate (onset, final) pairs, then the Cartesian product over all
-        characters yields every reading of the whole word.
+        The word is passed to pypinyin in context-aware heteronym mode. Each
+        character's TONE3 readings are split into onset + final and paired with
+        their own tone, so readings are never mixed across candidates. The
+        Cartesian product over characters yields every reading of the word.
 
         At most 64 combinations are returned; excess combinations are truncated
         in generation order (deterministic truncation).
@@ -205,30 +230,15 @@ class ChineseAnalyzer(SyllableAnalyzer):
         if not word:
             return []
 
-        initials_list = pinyin(word, style=Style.INITIALS, strict=False, heteronym=True)
-        finals_list = pinyin(
-            word, style=Style.FINALS_TONE3, strict=False, heteronym=True
-        )
+        readings_list = pinyin(word, style=Style.TONE3, strict=False, heteronym=True)
 
-        # Candidate Syllables per character: pair onsets with finals per reading
-        # to avoid the onset x final Cartesian product creating non-existent
-        # mixes (e.g. zh+ang2 for "长"). When several readings share the same
-        # onset, pypinyin deduplicates INITIALS (e.g. "中" returns only
-        # ['zh']), so align by broadcasting the length.
+        # Candidate syllables per character, each built from one complete
+        # TONE3 reading so onset, final and tone always belong together.
         candidates: list[list[Syllable]] = []
-        for initials, finals in zip(initials_list, finals_list):
-            if len(initials) == len(finals):
-                pairs = list(zip(initials, finals))
-            elif len(initials) == 1:
-                pairs = [(initials[0], final) for final in finals]
-            elif len(finals) == 1:
-                pairs = [(onset, finals[0]) for onset in initials]
-            else:
-                pairs = list(zip(initials, finals))
+        for readings in readings_list:
             char_syls: list[Syllable] = []
-            for onset_r, final_r in pairs:
-                onset = str(onset_r) if onset_r else ""
-                final_raw = str(final_r) if final_r else ""
+            for reading in readings:
+                onset, final_raw = _split_pinyin(str(reading))
                 nucleus, coda = _split_final(final_raw)
                 tone_label = _tone_to_pingze(final_raw)
                 char_syls.append(
@@ -282,9 +292,9 @@ class ChineseAnalyzer(SyllableAnalyzer):
     def analyze_line_variants(self, line: str) -> list[list[Syllable]]:
         """Return all reading combinations of a whole line.
 
-        First splits the line into Chinese characters via :meth:`tokenize_line`,
-        calls :meth:`analyze_word_variants` per character to get candidate
-        readings, then takes the Cartesian product over the whole line.
+        The Chinese characters are joined into one string and passed to
+        pypinyin once, so phrase context disambiguates polyphonic characters
+        (e.g. 长大 -> zhǎng dà, 弹琴 -> tán qín).
 
         At most 64 combinations are returned; excess combinations are truncated
         in generation order (deterministic truncation).
@@ -300,20 +310,8 @@ class ChineseAnalyzer(SyllableAnalyzer):
         chars = self.tokenize_line(line)
         if not chars:
             return []
-        word_variants = [self.analyze_word_variants(ch) for ch in chars]
-
-        result: list[list[Syllable]] = [[]]
-        for wv in word_variants:
-            if not wv:
-                wv = [[]]
-            new_result: list[list[Syllable]] = []
-            for combo in result:
-                for variant in wv:
-                    new_result.append(combo + variant)
-            result = new_result
-            if len(result) > 64:
-                result = result[:64]
-        return result
+        variants = self.analyze_word_variants("".join(chars))
+        return variants if variants else [[]]
 
     def tokenize_line(self, line: str) -> list[str]:
         """Split per character (keeping only Chinese characters).

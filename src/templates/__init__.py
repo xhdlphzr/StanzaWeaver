@@ -12,6 +12,7 @@ A template (``PoetryTemplate``) defines all metrical rules of a poetic form:
 - describe(): human-readable metrical description for the LLM.
 """
 
+import copy
 import re
 from abc import ABC
 from collections.abc import Sequence
@@ -64,7 +65,12 @@ def _last_word(line: str, allowed_chars: str) -> str:
     """
     if not line.strip():
         return ""
-    return re.sub(rf"[^{allowed_chars}]", "", line.strip().split()[-1]).lower()
+    normalized = line.replace("\u2019", "'").replace("\u2018", "'").lower()
+    for token in reversed(re.findall(rf"[{allowed_chars}]+", normalized)):
+        word = str(token).strip("'-")
+        if word:
+            return word
+    return ""
 
 
 def _describe_constraint_table(
@@ -134,7 +140,7 @@ def describe_template_from_dict(template_dict: dict[str, Any]) -> str:
 def _copy_structural_rules(
     rules: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """Copy a structural-rules dict (list fields are shallow-copied).
+    """Deep-copy a structural-rules dict.
 
     This prevents callers from accidentally mutating template constants.
 
@@ -147,12 +153,7 @@ def _copy_structural_rules(
     """
     if not rules:
         return None
-    copied = dict(rules)
-    for key in ("positions", "rhyme_lines"):
-        value = copied.get(key)
-        if isinstance(value, (list, tuple)):
-            copied[key] = list(value)
-    return copied
+    return copy.deepcopy(rules)
 
 
 class PoetryTemplate(ABC):

@@ -44,14 +44,13 @@ def test_analyze_word_variants_empty_returns_empty() -> None:
 
 
 def test_analyze_word_variants_fallback_empty_char_syls() -> None:
-    """Verify a char with no candidate readings gets an empty Syllable (239).
+    """Verify a char with no candidate readings gets an empty Syllable.
 
-    Mock pinyin so a char's finals candidates are empty; the inner double
-    loop yields no Syllable and the ``if not char_syls`` fallback runs.
+    Mock pinyin so a char's TONE3 candidates are empty; the inner loop yields
+    no Syllable and the ``if not char_syls`` fallback runs.
     """
     a = ChineseAnalyzer()
-    initials_list: list[list[str]] = [["x"]]
-    finals_list: list[list[str]] = [[]]
+    readings: list[list[str]] = [[]]
 
     def _pinyin(
         word: str,
@@ -59,10 +58,8 @@ def test_analyze_word_variants_fallback_empty_char_syls() -> None:
         strict: bool = True,
         heteronym: bool = False,
     ) -> list[list[str]]:
-        """Return preset initials/finals lists for the mock pinyin by style."""
-        if style == Style.INITIALS:
-            return initials_list
-        return finals_list
+        """Return preset TONE3 readings for the mock pinyin."""
+        return readings
 
     with patch("src.prosody.chinese.pinyin", side_effect=_pinyin):
         variants = a.analyze_word_variants("中")
@@ -72,15 +69,13 @@ def test_analyze_word_variants_fallback_empty_char_syls() -> None:
 
 
 def test_analyze_word_variants_truncates_to_64() -> None:
-    """Verify the Cartesian product truncates in order past 64 (line 253).
+    """Verify the Cartesian product truncates in order past 64.
 
     Mock pinyin so one char yields 65 candidate readings (distinct
     nuclei), triggering ``if len(result) > 64`` and keeping the first 64.
     """
     a = ChineseAnalyzer()
-    finals: list[str] = [f"{i}1" for i in range(65)]
-    initials_list: list[list[str]] = [["x"]]
-    finals_list: list[list[str]] = [finals]
+    readings: list[list[str]] = [[f"a{i}1" for i in range(65)]]
 
     def _pinyin(
         word: str,
@@ -88,10 +83,8 @@ def test_analyze_word_variants_truncates_to_64() -> None:
         strict: bool = True,
         heteronym: bool = False,
     ) -> list[list[str]]:
-        """Return preset initials/finals lists for the mock pinyin by style."""
-        if style == Style.INITIALS:
-            return initials_list
-        return finals_list
+        """Return preset TONE3 readings for the mock pinyin."""
+        return readings
 
     with patch("src.prosody.chinese.pinyin", side_effect=_pinyin):
         variants = a.analyze_word_variants("中")
@@ -99,10 +92,10 @@ def test_analyze_word_variants_truncates_to_64() -> None:
 
 
 def test_analyze_line_variants_empty_word_variant() -> None:
-    """Verify an empty word reading falls back to [[]] (line 278).
+    """Verify an empty word reading falls back to [[]].
 
-    Mock ``analyze_word_variants`` to return an empty list so the
-    per-char loop takes the ``if not wv: wv = [[]]`` branch.
+    Mock ``analyze_word_variants`` to return an empty list so the line
+    analysis takes the ``variants if variants else [[]]`` fallback.
     """
     a = ChineseAnalyzer()
     with patch.object(ChineseAnalyzer, "analyze_word_variants", return_value=[]):
@@ -111,11 +104,10 @@ def test_analyze_line_variants_empty_word_variant() -> None:
     assert variants == [[]]
 
 
-def test_analyze_word_variants_mismatched_lengths_fallback() -> None:
-    """Verify zip pairing when initial/final counts differ (line 294)."""
+def test_analyze_word_variants_keeps_all_tone3_candidates() -> None:
+    """Every complete TONE3 reading is kept, with no length-based truncation."""
     a = ChineseAnalyzer()
-    initials_list: list[list[str]] = [["x", "y"]]
-    finals_list: list[list[str]] = [["a1", "b1", "c1"]]
+    readings: list[list[str]] = [["x1", "y2", "z3"]]
 
     def _pinyin(
         word: str,
@@ -123,22 +115,19 @@ def test_analyze_word_variants_mismatched_lengths_fallback() -> None:
         strict: bool = True,
         heteronym: bool = False,
     ) -> list[list[str]]:
-        """Return preset initials/finals lists for the mock pinyin by style."""
-        if style == Style.INITIALS:
-            return initials_list
-        return finals_list
+        """Return preset TONE3 readings for the mock pinyin."""
+        return readings
 
     with patch("src.prosody.chinese.pinyin", side_effect=_pinyin):
         variants = a.analyze_word_variants("中")
-    # zip truncates to the shorter one -> 2 readings
-    assert len(variants) == 2
+    assert len(variants) == 3
 
 
 def test_analyze_line_variants_truncates_to_64() -> None:
-    """Verify line reading combos over 64 keep the first 64 (line 294)."""
+    """Verify line analysis preserves the (already capped) word variants."""
     a = ChineseAnalyzer()
     many = [
-        [Syllable(onset="", nucleus="a", coda="", attributes={})] for _ in range(10)
+        [Syllable(onset="", nucleus="a", coda="", attributes={})] for _ in range(64)
     ]
     with patch.object(ChineseAnalyzer, "analyze_word_variants", return_value=many):
         variants = a.analyze_line_variants("中中")

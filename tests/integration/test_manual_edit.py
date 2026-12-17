@@ -98,6 +98,7 @@ def test_pause_and_manual_edit_handlers() -> None:
         title="测试",
     )
     app_module._active_states["sid"] = {"pipeline_state": state}
+    app_module._active_jobs["sid"] = object()
     event = threading.Event()
     app_module._pause_events["sid"] = event
     try:
@@ -105,6 +106,8 @@ def test_pause_and_manual_edit_handlers() -> None:
             with patch.object(app_module, "emit") as emitted:
                 app_module.handle_pause_generation()
                 assert event.is_set()
+                # Simulate the pipeline thread finishing its pause handling.
+                app_module._active_jobs.pop("sid", None)
                 app_module.handle_manual_edit(
                     {
                         "title": "测试",
@@ -124,6 +127,7 @@ def test_pause_and_manual_edit_handlers() -> None:
     finally:
         app_module._active_states.pop("sid", None)
         app_module._pause_events.pop("sid", None)
+        app_module._active_jobs.pop("sid", None)
 
 
 def test_validate_manual_edit_unknown_template() -> None:
@@ -187,7 +191,7 @@ def test_resume_generation_path(monkeypatch: pytest.MonkeyPatch) -> None:
     from src.pipeline.pipeline import PipelineState, PoetryPipeline
 
     state = PipelineState(topic="t", template_key="zh_wujue")
-    app_module._active_states["resume-sid"] = {"pipeline_state": state}
+    app_module._active_states["resume-sid"] = {"pipeline_state": state, "paused": True}
     calls: list[str] = []
 
     def fake_continue(self: Any, *args: Any, **kwargs: Any) -> Any:
@@ -206,6 +210,7 @@ def test_resume_generation_path(monkeypatch: pytest.MonkeyPatch) -> None:
                 assert calls
     app_module._active_states.pop("resume-sid", None)
     app_module._pause_events.pop("resume-sid", None)
+    app_module._active_jobs.pop("resume-sid", None)
 
 
 def test_manual_edit_no_state_and_invalid_meter() -> None:
@@ -242,7 +247,7 @@ def test_resume_callbacks_and_failures(monkeypatch: pytest.MonkeyPatch) -> None:
     from src.pipeline.pipeline import PipelineState, PoetryPipeline
 
     state = PipelineState(topic="t", template_key="zh_wujue")
-    app_module._active_states["resume-live"] = {"pipeline_state": state}
+    app_module._active_states["resume-live"] = {"pipeline_state": state, "paused": True}
     calls: dict[str, int] = {"progress": 0, "state": 0}
 
     def cbs(self: Any, *args: Any, **kwargs: Any) -> Any:
@@ -262,6 +267,7 @@ def test_resume_callbacks_and_failures(monkeypatch: pytest.MonkeyPatch) -> None:
                         break
                     time.sleep(0.01)
     app_module._active_states.pop("resume-live", None)
+    app_module._active_jobs.pop("resume-live", None)
 
     from src.pipeline.pipeline import GenerationPaused
 
@@ -269,7 +275,10 @@ def test_resume_callbacks_and_failures(monkeypatch: pytest.MonkeyPatch) -> None:
         raise GenerationPaused("paused")
 
     monkeypatch.setattr(PoetryPipeline, "continue_with_feedback", paused)
-    app_module._active_states["resume-paused"] = {"pipeline_state": state}
+    app_module._active_states["resume-paused"] = {
+        "pipeline_state": state,
+        "paused": True,
+    }
     with patch.object(app_module, "request", SimpleNamespace(sid="resume-paused")):  # noqa: SIM117
         with patch.object(app_module.socketio, "emit") as emitted:
             app_module.handle_resume_generation()
@@ -279,12 +288,13 @@ def test_resume_callbacks_and_failures(monkeypatch: pytest.MonkeyPatch) -> None:
                 time.sleep(0.01)
             assert emitted.called
     app_module._active_states.pop("resume-paused", None)
+    app_module._active_jobs.pop("resume-paused", None)
 
     def failed(self: Any, *args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(PoetryPipeline, "continue_with_feedback", failed)
-    app_module._active_states["resume-fail"] = {"pipeline_state": state}
+    app_module._active_states["resume-fail"] = {"pipeline_state": state, "paused": True}
     with patch.object(app_module, "request", SimpleNamespace(sid="resume-fail")):  # noqa: SIM117
         with patch.object(app_module.socketio, "emit") as emitted:
             app_module.handle_resume_generation()
@@ -294,3 +304,4 @@ def test_resume_callbacks_and_failures(monkeypatch: pytest.MonkeyPatch) -> None:
                 time.sleep(0.01)
             assert emitted.called
     app_module._active_states.pop("resume-fail", None)
+    app_module._active_jobs.pop("resume-fail", None)

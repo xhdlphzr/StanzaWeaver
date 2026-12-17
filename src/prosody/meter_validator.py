@@ -244,6 +244,11 @@ class MeterValidator:
                         f", actual "
                         f"{MeterValidator._describe_syllable(syllables[j])}"
                     )
+            for j in range(min_syl, len(line_constraints)):
+                errors.append(
+                    f"Line {i + 1} syllable {j + 1} missing: required "
+                    f"{MeterValidator._describe_constraint(line_constraints[j])}"
+                )
         return errors
 
     @staticmethod
@@ -260,8 +265,9 @@ class MeterValidator:
             True when all constraints are satisfied.
 
         """
-        min_syl = min(len(variant), len(line_constraints))
-        for j in range(min_syl):
+        if len(variant) < len(line_constraints):
+            return False
+        for j in range(len(line_constraints)):
             if not variant[j].match_constraint(line_constraints[j]):
                 return False
         return True
@@ -443,6 +449,11 @@ class MeterValidator:
             variants = get_analyzer(language).analyze_line_variants(line_text)
             if any(self._line_matches_variant(v, line_constraints) for v in variants):
                 return result
+            if not variants:
+                result.add_error(
+                    "Line has no syllables; cannot satisfy per-position constraints"
+                )
+                return result
             syllables = variants[0]
             min_syl = min(len(syllables), len(line_constraints))
             for j in range(min_syl):
@@ -453,6 +464,11 @@ class MeterValidator:
                         f"Syllable {j + 1}: required {constraint_desc}, "
                         f"actual {actual_desc}"
                     )
+            for j in range(min_syl, len(line_constraints)):
+                result.add_error(
+                    f"Syllable {j + 1}: missing; required "
+                    f"{self._describe_constraint(line_constraints[j])}"
+                )
 
         return result
 
@@ -497,6 +513,11 @@ class MeterValidator:
                         f"{self._describe_constraint(line_constraints[j])}, "
                         f"actual {self._describe_syllable(syllables[j])}"
                     )
+            for j in range(min_syl, len(line_constraints)):
+                errors.append(
+                    f"Syllable {j + 1}: missing; required "
+                    f"{self._describe_constraint(line_constraints[j])}"
+                )
             if best is None or len(errors) < len(best):
                 best = errors
         return best

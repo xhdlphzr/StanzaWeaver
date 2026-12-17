@@ -10,7 +10,13 @@
     Scope="perMachine"
     Compressed="yes"
   >
-    <MajorUpgrade DowngradeErrorMessage="A newer version of StanzaWeaver is already installed." />
+    <!-- All pre-releases in one major.minor.micro series share the same MSI
+         ProductVersion (Windows Installer allows only three numeric parts).
+         AllowSameVersionUpgrades lets rcN -> rcN+1 and rcN -> final install,
+         while AllowDowngrades stays off so an older build is still rejected. -->
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of StanzaWeaver is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="AppIcon" SourceFile="$(var.IconPath)" />

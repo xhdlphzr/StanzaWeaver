@@ -517,18 +517,22 @@ def execute_set_template_info(
         ok or error result dictionary.
 
     """
+    name = draft.name
     if "name" in arguments:
         name = str(arguments.get("name", "")).strip()
         if not name:
             return {"error": "Template name cannot be empty"}
-        draft.name = name
+    language = draft.language
     if "language" in arguments:
         language = str(arguments.get("language", "")).strip()
         if language not in SUPPORTED_LANGUAGES:
             return {"error": f"Unsupported language {language!r}"}
-        draft.language = language
+    lines = draft.lines
     if "lines" in arguments:
-        draft.lines = _clamp_int(arguments.get("lines"), draft.lines, 1, 30)
+        lines = _clamp_int(arguments.get("lines"), draft.lines, 1, 30)
+    draft.name = name
+    draft.language = language
+    draft.lines = lines
     draft.normalize()
     return {"status": "ok", **_draft_summary(draft)}
 

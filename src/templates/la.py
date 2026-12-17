@@ -286,7 +286,8 @@ class HendecasyllabusTemplate(PoetryTemplate):
         "trochee (its first syllable must be long); foot 2 is always a dactyl "
         "(long-short-short); feet 3-5 are all trochees (long-short); a foot "
         "boundary (no word may cross it) is required between syllables 5 and "
-        "6 of the line; syllables 3, 5, 6, 8 and 10 of the line must be long."
+        "6 of the line; syllables 4, 5, 7 and 9 must be short and syllables "
+        "6, 8 and 10 must be long; the final syllable is anceps."
     )
 
     def get_syllable_constraints(self) -> ConstraintTable:
@@ -302,13 +303,13 @@ class HendecasyllabusTemplate(PoetryTemplate):
                 {},
                 _L,
                 _S,
-                _L,
-                _L,
                 _S,
                 _L,
                 _S,
                 _L,
                 _S,
+                _L,
+                {},
             ]
         ]
 
@@ -332,17 +333,23 @@ class HendecasyllabusTemplate(PoetryTemplate):
         if len(syls) < 11:
             errors.append(f"Not enough syllables: need 11 but got {len(syls)}")
         patterns = [
+            (0, "long"),
             (2, "long"),
-            (4, "long"),
+            (3, "short"),
+            (4, "short"),
             (5, "long"),
+            (6, "short"),
             (7, "long"),
+            (8, "short"),
             (9, "long"),
         ]
         for pos, expected in patterns:
             if pos < len(syls):
                 actual = syls[pos].attributes.get("length", "")
                 if actual and actual != expected:
-                    errors.append(f"Syllable {pos + 1} should be long but is {actual}")
+                    errors.append(
+                        f"Syllable {pos + 1} should be {expected} but is {actual}"
+                    )
 
         if poem:
             line = poem[0]

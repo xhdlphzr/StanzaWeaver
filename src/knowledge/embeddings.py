@@ -14,8 +14,15 @@ heavy numeric dependencies).
 
 from typing import Any
 
+from ..logging_setup import get_logger
+
 _MODEL: Any = None
+#: Error text from a failed model load; prevents retrying a download/load on
+#: every search call while the process is running.
+_MODEL_ERROR: str | None = None
 _MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
+
+logger = get_logger(__name__)
 
 
 def _get_model() -> Any:
@@ -24,12 +31,22 @@ def _get_model() -> Any:
     Returns:
         SentenceTransformer instance (or any object exposing ``encode``).
 
+    Raises:
+        RuntimeError: A previous load attempt failed; the cached error is
+            re-raised without trying again.
+
     """
-    global _MODEL
+    global _MODEL, _MODEL_ERROR
+    if _MODEL_ERROR is not None:
+        raise RuntimeError(_MODEL_ERROR)
     if _MODEL is None:
         from sentence_transformers import SentenceTransformer
 
-        _MODEL = SentenceTransformer(_MODEL_NAME)
+        try:
+            _MODEL = SentenceTransformer(_MODEL_NAME)
+        except Exception as exc:
+            _MODEL_ERROR = f"{type(exc).__name__}: {exc}"
+            raise
     return _MODEL
 
 
@@ -73,6 +90,6 @@ def rerank(
             vec = _to_float_list(row)
             c["_score"] = sum(a * b for a, b in zip(query_vec, vec))
         candidates.sort(key=lambda c: float(c.get("_score", 0)), reverse=True)
-    except Exception:  # noqa: S110, BLE001 - keep the original order on failure
-        pass
+    except Exception as exc:  # noqa: BLE001 - keep the original order on failure
+        logger.warning("Embedding rerank unavailable: %s", exc)
     return candidates[:top_k]

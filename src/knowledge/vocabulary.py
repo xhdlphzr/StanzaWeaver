@@ -21,6 +21,17 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 _DB_PATH: Path | None = None
 
+#: Columns every current ``words`` table must have. Older databases (pre
+#: ``syllables_json``) are rebuilt and re-imported.
+_WORDS_REQUIRED_COLUMNS = frozenset(
+    {"id", "text", "language", "meaning", "syllables_json", "syllable_count"}
+)
+
+#: When a semantic query is used, fetch more rows than requested so reranking
+#: can surface words that are not among the first ``limit`` rowids.
+RERANK_CANDIDATE_FACTOR = 10
+RERANK_MIN_CANDIDATES = 200
+
 
 def set_db_path(path: Path) -> None:
     """Override the database path (mainly for tests).
@@ -51,9 +62,31 @@ def init_db() -> None:
     db_path = get_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
-    schema = SCHEMA_PATH.read_text(encoding="utf-8")
-    conn.executescript(schema)
-    conn.close()
+    try:
+        # The meta table is needed to invalidate stale dataset markers when a
+        # legacy words table is rebuilt.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)"
+        )
+        has_words = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='words'"
+            ).fetchone()
+            is not None
+        )
+        if has_words:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(words)")}
+            if not _WORDS_REQUIRED_COLUMNS <= columns:
+                # Legacy schema (separate onset/nucleus/... columns): there is
+                # no in-place mapping to the JSON syllable representation, so
+                # rebuild and force the importers to repopulate the vocabulary.
+                conn.execute("DROP TABLE words")
+                conn.execute("DELETE FROM meta WHERE key LIKE 'dataset_%'")
+                conn.commit()
+        schema = SCHEMA_PATH.read_text(encoding="utf-8")
+        conn.executescript(schema)
+    finally:
+        conn.close()
 
 
 def _get_conn() -> sqlite3.Connection:
@@ -87,7 +120,7 @@ def insert_words(words: list[Word]) -> None:
     rows: list[tuple[str, str, str, str, int]] = []
     for word in words:
         syls = word.syllables
-        sc = len(syls) if syls else 1
+        sc = len(syls)
         syls_data = (
             json.dumps([s.to_dict() for s in syls], ensure_ascii=False)
             if syls
@@ -100,6 +133,42 @@ def insert_words(words: list[Word]) -> None:
     )
     conn.commit()
     conn.close()
+
+
+def _decode_syllables(syls_json: Any, syllable_count: Any) -> list[Syllable]:
+    """Decode stored syllable JSON, tolerating corrupt rows.
+
+    Args:
+        syls_json: Raw ``syllables_json`` column value.
+        syllable_count: Stored syllable count, used for placeholder entries
+            when the JSON payload is missing/corrupt.
+
+    Returns:
+        List of Syllable instances (possibly empty for a zero-syllable word).
+
+    """
+    parsed: Any = []
+    if syls_json:
+        try:
+            parsed = json.loads(syls_json)
+        except TypeError, ValueError:
+            parsed = []
+    syllables: list[Syllable] = []
+    if isinstance(parsed, list):
+        for item in parsed:
+            if isinstance(item, dict):
+                syllables.append(_syl_from_json(item))
+    if syllables:
+        return syllables
+    try:
+        count = max(int(syllable_count), 0)
+    except TypeError, ValueError:
+        count = 0
+    placeholder_attributes = {"tone": "", "stress": "", "length": ""}
+    return [
+        Syllable(nucleus="?", attributes=dict(placeholder_attributes))
+        for _ in range(count)
+    ]
 
 
 def _syl_from_json(d: dict[str, Any]) -> Syllable:
@@ -186,6 +255,8 @@ def search_words(
         List of word dictionaries.
 
     """
+    if limit <= 0:
+        return []
     conn = _get_conn()
     conditions: list[str] = ["language = ?"]
     params: list[Any] = [language]
@@ -221,11 +292,14 @@ def search_words(
         )
 
     where_clause = " AND ".join(conditions)
+    fetch_limit = (
+        max(limit * RERANK_CANDIDATE_FACTOR, RERANK_MIN_CANDIDATES) if query else limit
+    )
     sql = (
         "SELECT text, language, meaning, syllables_json, syllable_count "
         f"FROM words WHERE {where_clause} ORDER BY rowid LIMIT ?"
     )
-    params.append(limit)
+    params.append(fetch_limit)
 
     rows = conn.execute(sql, params).fetchall()
     conn.close()
@@ -233,16 +307,7 @@ def search_words(
     results: list[dict[str, Any]] = []
     for row in rows:
         text, lang, meaning, syls_json, sc = row
-        syllables = (
-            [_syl_from_json(s) for s in json.loads(syls_json)] if syls_json else []
-        )
-        if not syllables:
-            syllables = [
-                Syllable(
-                    nucleus="?", attributes={"tone": "", "stress": "", "length": ""}
-                )
-                for _ in range(int(sc))
-            ]
+        syllables = _decode_syllables(syls_json, sc)
 
         match_idx: int | None = None
         if onset or nucleus or coda or tone or stress or length:
@@ -259,7 +324,7 @@ def search_words(
                 "matched_syllable": match_idx,
             }
         )
-        if len(results) >= limit:
+        if len(results) >= fetch_limit:
             break
 
     if query and results:
@@ -313,13 +378,28 @@ def set_en_pron(word: str, prons: list[list[str]]) -> None:
         prons: List of phoneme lists (each element is one pronunciation).
 
     """
+    set_en_pron_batch([(word, prons)])
+
+
+def set_en_pron_batch(prons: list[tuple[str, list[list[str]]]]) -> None:
+    """Store many CMUdict pronunciation entries in one transaction.
+
+    Args:
+        prons: Iterable of ``(word, phone_lists)`` pairs.
+
+    """
+    rows = [(word, json.dumps(phones, ensure_ascii=False)) for word, phones in prons]
+    if not rows:
+        return
     conn = _get_conn()
-    conn.execute(
-        "INSERT OR REPLACE INTO en_pron (word, phones_json) VALUES (?, ?)",
-        (word, json.dumps(prons, ensure_ascii=False)),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.executemany(
+            "INSERT OR REPLACE INTO en_pron (word, phones_json) VALUES (?, ?)",
+            rows,
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def get_en_pron(word: str) -> list[list[str]] | None:
@@ -336,13 +416,24 @@ def get_en_pron(word: str) -> list[list[str]] | None:
     """
     try:
         conn = _get_conn()
+    except Exception:  # noqa: BLE001 - degrade silently when the database is not ready
+        return None
+    try:
         row = conn.execute(
             "SELECT phones_json FROM en_pron WHERE word = ?", (word,)
         ).fetchone()
-        conn.close()
     except Exception:  # noqa: BLE001 - degrade silently when the database is not ready
         return None
+    finally:
+        conn.close()
     if row is None:
         return None
-    data: list[list[str]] = json.loads(row[0])
+    try:
+        data: Any = json.loads(row[0])
+    except TypeError, ValueError:
+        return None
+    if not isinstance(data, list):
+        return None
+    if not all(isinstance(pron, list) for pron in data):
+        return None
     return data
