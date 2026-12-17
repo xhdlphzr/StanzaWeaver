@@ -93,7 +93,5 @@ def test_rondeau_accepts_uniform_10() -> None:
     line = " ".join(["la"] * 10)
     poem = [line for _ in range(15)]
     validator = MeterValidator()
-    result = validator.validate_count_only(poem, template.to_dict())
-    assert not result.errors
-    # The range should allow 8 or 10 syllables.
-    assert template.syllables_per_line[0] == (8, 10)
+    result = validator.validate(poem, template.to_dict(), template)
+    assert result.passed, result.errors

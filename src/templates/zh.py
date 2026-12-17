@@ -150,9 +150,8 @@ _LANGTAOSHA_MARKS: list[str] = ["，", "。", "。", "，", "。"] * 2
 #: Qingpingyue default punctuation (4 lines per stanza).
 _QINGPINGYUE_MARKS: list[str] = ["，", "。", "，", "。", "，", "。", "，", "。"]
 
-#: Xijiangyue default punctuation (4 lines per stanza; rhyme lines 2-4 end
-#: with full stops).
-_XIJIANGYUE_MARKS: list[str] = ["，", "。", "。", "。"] * 2
+#: Xijiangyue default punctuation (4 lines per stanza; comma/period pairs).
+_XIJIANGYUE_MARKS: list[str] = ["，", "。", "，", "。"] * 2
 
 #: Busuanzi default punctuation (4 lines per stanza).
 _BUSUANZI_MARKS: list[str] = ["，", "。", "，", "。"] * 2
@@ -284,6 +283,10 @@ _TONGYUN: dict[str, str] = {
 # "zhi" group rather than the "qi" group.
 _APICAL_ONSETS: frozenset[str] = frozenset({"z", "c", "s", "zh", "ch", "sh", "r"})
 
+#: Pinyin writes ü as u after j/q/x/y (ju/qu/xu/yu); those finals belong to 齐,
+#: unlike the true u of gu/ku/hu/shu which belongs to 姑.
+_YU_ONSETS: frozenset[str] = frozenset({"j", "q", "x", "y"})
+
 
 def _rhyme_key(syl: Syllable) -> str:
     """Build a rhyme key: merge nucleus + coda by *Zhonghua Tongyun*.
@@ -308,6 +311,8 @@ def _rhyme_key(syl: Syllable) -> str:
     raw = nucleus + coda
     if raw == "i" and syl.onset in _APICAL_ONSETS:
         return "支"
+    if raw == "u" and syl.onset in _YU_ONSETS:
+        return "齐"
     if raw in _TONGYUN:
         return _TONGYUN[raw]
     return raw or "?"

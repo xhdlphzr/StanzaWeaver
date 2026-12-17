@@ -16,6 +16,19 @@ STRESS_LABEL = str  # "" | "heavy" | "light"
 LENGTH_LABEL = str  # "" | "long" | "short"
 
 
+def _text(value: Any) -> str:
+    """Convert a JSON value to text, treating ``None`` as an empty string.
+
+    Args:
+        value: Raw value from a deserialized dictionary.
+
+    Returns:
+        The string form, or ``""`` for None.
+
+    """
+    return "" if value is None else str(value)
+
+
 @dataclass
 class Syllable:
     """A single syllable.
@@ -95,7 +108,7 @@ class Syllable:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> Syllable:
+    def from_dict(cls, d: Any) -> Syllable:
         """Rebuild a syllable from a dictionary (inverse of :meth:`to_dict`).
 
         Args:
@@ -105,16 +118,17 @@ class Syllable:
             The reconstructed Syllable instance.
 
         """
+        if not isinstance(d, dict):
+            d = {}
         attrs = d.get("attributes", {})
         if not isinstance(attrs, dict):
             attrs = {}
+        normalized_attrs = {str(key): _text(value) for key, value in attrs.items()}
+        for key in ("tone", "stress", "length"):
+            normalized_attrs.setdefault(key, "")
         return cls(
-            onset=str(d.get("onset", "")),
-            nucleus=str(d.get("nucleus", "")),
-            coda=str(d.get("coda", "")),
-            attributes={
-                "tone": str(attrs.get("tone", "")),
-                "stress": str(attrs.get("stress", "")),
-                "length": str(attrs.get("length", "")),
-            },
+            onset=_text(d.get("onset")),
+            nucleus=_text(d.get("nucleus")),
+            coda=_text(d.get("coda")),
+            attributes=normalized_attrs,
         )

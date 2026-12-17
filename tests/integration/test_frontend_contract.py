@@ -1,0 +1,70 @@
+# Copyright (c) 2026 xhdlphzr
+# SPDX-License-Identifier: MIT
+
+"""Regression checks for frontend error handling in the inline application script."""
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+
+
+def _section(start: str, end: str) -> str:
+    """Return the text between two markers."""
+    begin = HTML.index(start)
+    finish = HTML.index(end, begin)
+    return HTML[begin:finish]
+
+
+def test_config_save_checks_api_status() -> None:
+    """A JSON error from /api/config must not be treated as a successful save."""
+    section = _section("function saveConfig()", "function copyPoem()")
+    assert 'resp.status !== "ok"' in section
+    assert 'showToast(t("toast.error_default"), "error")' in section
+
+
+def test_config_load_handles_failure() -> None:
+    """Opening settings must close and show an error when config loading fails."""
+    section = _section("function openConfig()", "function closeConfig()")
+    assert ".catch(function (err)" in section
+    assert "showToast(" in section
+    assert 't("toast.error_default")' in section
+
+
+def test_manual_edit_waits_for_server_confirmation() -> None:
+    """The editor is closed only after manual_edit_saved, not before validation."""
+    save = _section("function savePoemEdit()", "function handleManualEditSaved(")
+    assert 'socket.emit("manual_edit"' in save
+    assert "closePoemEditor()" not in save
+    assert "renderPoemContent(" not in save
+    saved = _section("function handleManualEditSaved(", "function openHistory()")
+    assert "closePoemEditor()" in saved
+
+
+def test_manual_edit_error_is_visible() -> None:
+    """Server-side edit validation errors reopen the editor and show a toast."""
+    section = _section('socket.on("manual_edit_error"', 'socket.on("done"')
+    assert '.classList.remove("hidden")' in section
+    assert 'showToast(t("editor.invalid"), "error")' in section
+
+
+def test_paused_and_edited_poems_use_template_centering() -> None:
+    """Paused/manual-edit rendering must not hardcode centered=true."""
+    paused = _section("function handlePaused(", "function openPoemEditor()")
+    saved = _section("function handleManualEditSaved(", "function openHistory()")
+    assert "data.centered !== false" in paused
+    assert "data.centered !== false" in saved
+
+
+def test_history_pin_reports_api_error() -> None:
+    """Pin/unpin failures must not be silently ignored."""
+    section = _section("function pinHistory(", "function exportHistoryImage(")
+    assert 'resp.status === "ok"' in section
+    assert "showToast(" in section
+
+
+def test_export_image_reports_blob_failure() -> None:
+    """Canvas toBlob returning null should surface an error toast."""
+    section = _section("function exportHistoryImage(", "let manualEditTimer")
+    assert "if (!blob)" in section
+    assert 'showToast(t("toast.error_default"), "error")' in section

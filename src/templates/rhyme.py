@@ -123,6 +123,16 @@ def rhyme_keys(
         key = FrenchAnalyzer().rhyme_key(word)
         return {f"fr:{key}"} if key else None
 
+    if language == "it":
+        from ..prosody.italian import rhyme_tail
+
+        italian_syllables = syllables
+        if not italian_syllables:
+            variants = get_analyzer("it").analyze_line_variants(line)
+            italian_syllables = next((variant for variant in variants if variant), [])
+        key = rhyme_tail(italian_syllables)
+        return {f"it:{key}"} if key else None
+
     last = _last_syllable(language, line, syllables)
     if last is None:
         return None
@@ -259,6 +269,11 @@ def check_rhyme_scheme(
                 )
                 continue
             line_keys.append((idx, keys))
+        union: set[str] = set()
+        for _, keys in line_keys:
+            union |= keys
+        if union:
+            group_keys[label] = union
         if len(line_keys) < 2:
             continue
         common: set[str] = set(line_keys[0][1])
@@ -272,10 +287,6 @@ def check_rhyme_scheme(
             errors.append(
                 f"Rhyme {label} mismatch: {details}; they do not share a common rhyme"
             )
-        union: set[str] = set()
-        for _, keys in line_keys:
-            union |= keys
-        group_keys[label] = union
 
     if distinct:
         labels = sorted(group_keys)

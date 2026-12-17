@@ -16,6 +16,19 @@ from .syllable import Syllable
 SyllableInput = Syllable | dict[str, Any]
 
 
+def _text(value: Any) -> str:
+    """Convert a JSON value to text, treating ``None`` as an empty string.
+
+    Args:
+        value: Raw value from a deserialized dictionary.
+
+    Returns:
+        The string form, or ``""`` for None.
+
+    """
+    return "" if value is None else str(value)
+
+
 @dataclass
 class Word:
     """A word entry.
@@ -60,7 +73,7 @@ class Word:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> Word:
+    def from_dict(cls, d: Any) -> Word:
         """Rebuild a word entry from a dictionary (inverse of :meth:`to_dict`).
 
         Args:
@@ -70,15 +83,20 @@ class Word:
             The reconstructed Word instance.
 
         """
+        if not isinstance(d, dict):
+            d = {}
         syllables: list[Syllable] = []
-        for s in d.get("syllables", []):
+        raw_syllables = d.get("syllables", [])
+        if not isinstance(raw_syllables, list):
+            raw_syllables = []
+        for s in raw_syllables:
             if isinstance(s, Syllable):
                 syllables.append(s)
             elif isinstance(s, dict):
                 syllables.append(Syllable.from_dict(s))
         return cls(
-            text=str(d.get("text", "")),
-            language=str(d.get("language", "")),
+            text=_text(d.get("text")),
+            language=_text(d.get("language")),
             syllables=syllables,
-            meaning=str(d.get("meaning", "")),
+            meaning=_text(d.get("meaning")),
         )

@@ -8,6 +8,8 @@ per-position constraints (possibly several alternatives), rhyme scheme, and
 custom validation code. During cross-language conversion, everything except the
 constraint attribute values (which are remapped to the target language's values)
 is copied verbatim: line count, syllable counts, rhyme scheme, custom code.
+Custom code that calls ``rules.*`` helpers unavailable in the target language
+is dropped with an explicit reason instead of producing a broken template.
 
 This module is the single conversion implementation: the frontend's "apply
 conversion", the template-editing AI's ``set_from_template`` tool, and any later
@@ -15,6 +17,8 @@ caller all go through :func:`convert_template` for the same result, avoiding
 duplicated conversion logic.
 """
 
+import importlib
+import re
 from typing import Any
 
 from . import custom_template_schemes
@@ -39,6 +43,31 @@ _MAX_LINES = 30
 #: Allowed syllable count range per line of a custom template.
 _MIN_SYLLABLES = 1
 _MAX_SYLLABLES = 100
+
+#: References to the target-language rules module injected into generated code.
+_RULES_REF_RE = re.compile(r"\brules\.([A-Za-z_]\w*)")
+
+
+def _missing_rule_helpers(code: str, target_language: str) -> list[str]:
+    """Return `rules.*` names used by custom code but absent in the target.
+
+    Generated custom templates import the target language module as ``rules``.
+    Code copied unchanged from another language can reference helpers that do
+    not exist there (for example zh's ``_check_jinti_full`` in an en template).
+
+    Args:
+        code: Custom validate_full code.
+        target_language: Target language code.
+
+    Returns:
+        Sorted missing attribute names; empty when all references resolve.
+
+    """
+    names = set(_RULES_REF_RE.findall(code))
+    if not names:
+        return []
+    module = importlib.import_module(f"{__package__}.{target_language}")
+    return sorted(name for name in names if not hasattr(module, name))
 
 
 def constraint_scheme(language: str) -> tuple[str, tuple[str, ...]]:
@@ -422,6 +451,15 @@ def convert_template(
         source_dict, target_language, normalized_mapping
     )
     custom_code = str(source_dict.get("custom_code", "") or "")
+    code_drop_reason = ""
+    if custom_code:
+        missing_helpers = _missing_rule_helpers(custom_code, target_language)
+        if missing_helpers:
+            names = ", ".join(f"rules.{name}" for name in missing_helpers)
+            code_drop_reason = (
+                f"Custom code not carried: target language module has no {names}"
+            )
+            custom_code = ""
     # Reuse the source template's rule description after conversion: prefer the
     # user-provided rule_note, otherwise the built-in/auto-generated
     # rule_description; the user can keep editing it in the UI.
@@ -434,6 +472,8 @@ def convert_template(
     dropped_rules = [str(rule) for rule in (source_dict.get("special_rules") or [])]
     if structural_drop_reason:
         dropped_rules.insert(0, structural_drop_reason)
+    if code_drop_reason:
+        dropped_rules.insert(0, code_drop_reason)
 
     spec: dict[str, Any] = {
         "status": "ok",

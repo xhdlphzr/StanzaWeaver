@@ -260,12 +260,12 @@ def test_validate_line_alternatives_empty_line_constraints() -> None:
 
 
 def test_validate_line_alternatives_empty_variants() -> None:
-    """Single-line check: no per-position errors without syllables."""
+    """Single-line check: missing syllables cannot satisfy constraints."""
     alternatives = [[[_zh("平")], [_zh("平")]]]
     template = _alt_template_dict(alternatives)
     result = MeterValidator().validate_line("abc", 0, template)
     assert not result.passed
-    assert len(result.errors) == 1
+    assert any("Syllable 1: missing" in e for e in result.errors)
 
 
 # --------------------------------------------------------------------------- #

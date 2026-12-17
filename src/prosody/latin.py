@@ -13,6 +13,7 @@
 
 import re
 import unicodedata
+from typing import Any
 
 from ..models.syllable import Syllable
 from .base import SyllableAnalyzer
@@ -44,18 +45,20 @@ _SHORT_MARKERS: dict[str, str] = {
     "Ŏ": "o",
     "Ŭ": "u",
 }
-_VOWELS: set[str] = set("aeiouyāēīōūȳăĕĭŏŭAEIOUY")
+_VOWELS: set[str] = set("aeiouyAEIOUY") | set(_LONG_MARKERS) | set(_SHORT_MARKERS)
 _DIPHTHONGS: set[str] = {
     "ae",
     "oe",
     "au",
     "eu",
     "ei",
+    "ui",
     "AE",
     "OE",
     "AU",
     "EU",
     "EI",
+    "UI",
 }
 # Latin stops (muta): next to a liquid (l/r) they form muta cum liquida, which
 # counts as only one consonant slot.
@@ -85,6 +88,71 @@ def _strip_macron(text: str) -> str:
     )
 
 
+def _is_vowel_char(ch: str) -> bool:
+    """Return whether a character is a Latin vowel, ignoring length marks.
+
+    Args:
+        ch: Single character.
+
+    Returns:
+        True for a/e/i/o/u/y in any case or marked form.
+
+    """
+    return _strip_macron(ch).lower() in _VOWEL_BASE
+
+
+def _is_consonantal_u_start(word: str, i: int) -> bool:
+    """Return whether ``word[i:]`` starts a consonantal qu/gu/su cluster.
+
+    In suus/suum the u after s is a vowel, so "su" is not treated as a
+    consonantal onset when the next vowel is itself u.
+
+    Args:
+        word: Lowercased word.
+        i: Candidate index.
+
+    Returns:
+        True when the letters at i begin a consonantal u cluster.
+
+    """
+    ch = word[i]
+    if ch == "q":
+        return i + 1 < len(word) and word[i + 1] == "u"
+    if ch in "gs":
+        return (
+            i + 2 < len(word)
+            and word[i + 1] == "u"
+            and word[i + 2] in _VOWELS
+            and word[i + 2] != "u"
+        )
+    return False
+
+
+def _cluster_split(units: list[str]) -> tuple[str, str, int]:
+    """Split an intervocalic consonant cluster into coda, onset and weight.
+
+    A stop + liquid cluster (muta cum liquida) is an onset of the next
+    syllable and one consonant slot. A single consonant is also the next
+    onset. Otherwise the first unit closes the previous syllable and the rest
+    form the next onset.
+
+    Args:
+        units: Consonant units (single letters or qu/gu/su clusters).
+
+    Returns:
+        (previous coda, next onset, effective consonant weight).
+
+    """
+    if not units:
+        return "", "", 0
+    if len(units) == 2 and units[0] in _STOPS and units[1] in "lr":
+        return "", "".join(units), 1
+    if len(units) == 1:
+        return "", units[0], 2 if units[0] == "x" else 1
+    weight = sum(2 if unit == "x" else 1 for unit in units)
+    return units[0], "".join(units[1:]), weight
+
+
 class LatinAnalyzer(SyllableAnalyzer):
     """Latin syllable analyzer: division + length (marks/diphthongs/consonants)."""
 
@@ -98,10 +166,9 @@ class LatinAnalyzer(SyllableAnalyzer):
         - Consonantal u (qu/gu/su followed by a vowel) forms the whole cluster
           as the onset of the current syllable and does not create a separate
           syllable.
-        - muta cum liquida (stop + liquid clusters) attaches to the current
-          syllable (counted in the onset) and is not split backwards; other
-          following consonants become the coda of the current syllable (except
-          the last consonant; length is determined by the effective coda slots).
+        - muta cum liquida (stop + liquid clusters) is the next syllable's
+          onset and counts as one consonant slot; other clusters put their
+          first consonant in the previous coda and the rest in the next onset.
         - Length: a macron/diphthong is long; an effective coda of >= 2
           consonant slots is also long (x counts as 2).
 
@@ -115,63 +182,18 @@ class LatinAnalyzer(SyllableAnalyzer):
         word = word.strip(".,;:!?\"'()[]{}")
         if not word:
             return []
-        syllables: list[Syllable] = []
-        onset = ""
-        nucleus = ""
-        coda = ""
-        length_val = ""
-
-        def _close() -> None:
-            """Close the pending syllable and append it to the list.
-
-            Resets the local onset/nucleus/coda/length afterwards.
-            """
-            syllables.append(
-                Syllable(
-                    onset=onset,
-                    nucleus=nucleus,
-                    coda=coda,
-                    attributes={
-                        "tone": "",
-                        "stress": "",
-                        "length": length_val or "short",
-                    },
-                )
-            )
-
+        raw = word.lower()
+        entries: list[dict[str, Any]] = []
+        pending: list[str] = []
         i = 0
-        n = len(word)
-        trailing: list[str] = []
+        n = len(raw)
         while i < n:
-            ch = word[i]
-            lower = ch.lower()
-            # Consonantal u: after qu / gu / su followed by a vowel, the cluster
-            # goes to trailing as the next syllable's onset.
-            if lower == "q" or (
-                lower in "gs"
-                and i + 1 < n
-                and word[i + 1].lower() == "u"
-                and i + 2 < n
-                and word[i + 2] in _VOWELS
-            ):
-                if nucleus:
-                    coda = "".join(trailing)
-                    _close()
-                    onset = ""
-                    nucleus = ""
-                    coda = ""
-                    length_val = ""
-                trailing.append(lower)
-                trailing.append("u")
+            ch = raw[i]
+            if _is_consonantal_u_start(raw, i):
+                pending.append(ch + "u")
                 i += 2
                 continue
             if ch in _VOWELS:
-                if nucleus:
-                    _close()
-                    onset = ""
-                    nucleus = ""
-                    coda = ""
-                    length_val = ""
                 vowel_base = ch
                 is_long = False
                 if ch in _LONG_MARKERS:
@@ -179,65 +201,67 @@ class LatinAnalyzer(SyllableAnalyzer):
                     is_long = True
                 elif ch in _SHORT_MARKERS:
                     vowel_base = _SHORT_MARKERS[ch]
-                cand_norm = (
-                    _strip_macron(lower + word[i + 1].lower()) if i + 1 < n else ""
-                )
-                if i + 1 < n and cand_norm in _DIPHTHONGS:
+                cand_norm = _strip_macron(ch + raw[i + 1]) if i + 1 < n else ""
+                is_ui = cand_norm == "ui"
+                ui_allowed = is_ui and pending in (["c"], ["h"])
+                if i + 1 < n and cand_norm in _DIPHTHONGS and (not is_ui or ui_allowed):
                     nucleus = cand_norm
                     is_long = True
                     i += 1
                 else:
                     nucleus = vowel_base.lower()
-
-                # The accumulated leading consonants become the current onset.
-                onset = "".join(trailing)
-                trailing = []
-
-                # Collect following consonants; stop at a vowel or consonantal u.
-                j = i + 1
-                cons: list[str] = []
-                while (
-                    j < n
-                    and word[j] not in _VOWELS
-                    and not (
-                        word[j].lower() == "q"
-                        or (
-                            word[j].lower() in "gs"
-                            and j + 1 < n
-                            and word[j + 1].lower() == "u"
-                            and j + 2 < n
-                            and word[j + 2] in _VOWELS
-                        )
-                    )
-                ):
-                    if word[j] not in " .-":
-                        cons.append(word[j].lower())
-                    j += 1
-                trailing = cons
-                eff = 0
-                for c in cons:
-                    eff += 2 if c == "x" else 1
-                if not is_long and eff >= 2:
-                    is_long = True
-                length_val = "long" if is_long else "short"
-                i = j
+                if entries:
+                    previous = entries[-1]
+                    coda, onset, weight = _cluster_split(pending)
+                    previous["after"] = pending
+                    previous["coda"] = coda
+                    previous["weight"] = weight
+                else:
+                    onset = "".join(pending)
+                entries.append(
+                    {
+                        "onset": onset,
+                        "nucleus": nucleus,
+                        "base_long": is_long,
+                        "after": [],
+                        "coda": "",
+                        "weight": 0,
+                    }
+                )
+                pending = []
+                i += 1
             else:
-                trailing.append(lower)
+                if ch not in " .-":
+                    pending.append(ch)
                 i += 1
 
-        if nucleus:
-            coda = "".join(trailing)
-            _close()
-
-        return (
-            syllables
-            if syllables
-            else [
+        if not entries:
+            return [
                 Syllable(
                     nucleus="?", attributes={"tone": "", "stress": "", "length": ""}
                 )
             ]
-        )
+        last_entry = entries[-1]
+        last_entry["after"] = pending
+        last_entry["coda"] = "".join(pending)
+        last_entry["weight"] = sum(2 if unit == "x" else 1 for unit in pending)
+        return [
+            Syllable(
+                onset=entry["onset"],
+                nucleus=entry["nucleus"],
+                coda=entry["coda"],
+                attributes={
+                    "tone": "",
+                    "stress": "",
+                    "length": (
+                        "long"
+                        if entry["base_long"] or entry["weight"] >= 2
+                        else "short"
+                    ),
+                },
+            )
+            for entry in entries
+        ]
 
     def analyze_line(self, text: str) -> list[Syllable]:
         """Analyze a whole line (cross-word length and Latin elision included).
@@ -255,7 +279,7 @@ class LatinAnalyzer(SyllableAnalyzer):
             Syllable list.
 
         """
-        words = [w for w in re.split(r"[^A-Za-zāēīōūȳăĕĭŏŭ'-]+", text) if w]
+        words = [w for w in re.split(r"[^A-Za-zāēīōūȳăĕĭŏŭĀĒĪŌŪȲĂĔĬŎŬ'-]+", text) if w]
         result: list[Syllable] = []
         m = len(words)
         for wi, w in enumerate(words):
@@ -265,10 +289,10 @@ class LatinAnalyzer(SyllableAnalyzer):
             elided = False
             if wi + 1 < m:
                 last_char = w[-1].lower()
-                if last_char in _VOWEL_BASE or last_char == "m":
+                if _is_vowel_char(last_char) or last_char == "m":
                     nxt_word = words[wi + 1].lower()
                     nstart_char = next((c for c in nxt_word if c.isalpha()), "")
-                    if nstart_char in _VOWEL_BASE or nxt_word.startswith("h"):
+                    if _is_vowel_char(nstart_char) or nxt_word.startswith("h"):
                         elided = True
             if elided:
                 # Elision: the preceding word's final vowel (or m) is swallowed
@@ -302,7 +326,7 @@ class LatinAnalyzer(SyllableAnalyzer):
         cons: list[str] = []
         while i < n and w[i] not in _VOWELS:
             ch = w[i]
-            if ch in "qgs" and i + 1 < n and w[i + 1] == "u":
+            if ch in "qgs" and i + 2 < n and w[i + 1] == "u" and w[i + 2] in _VOWELS:
                 cons.append(ch + "u")
                 i += 2
                 continue

@@ -82,7 +82,9 @@ def test_generate_emits_progress_and_done(monkeypatch: pytest.MonkeyPatch) -> No
     _patch_llm(monkeypatch)
     emitted = _make_emitter(monkeypatch)
 
-    client = socketio.test_client(app_module.app)
+    client = socketio.test_client(
+        app_module.app, auth={"csrf_token": app_module._CSRF_TOKEN}
+    )
     client.emit("generate", {"topic": "静夜思", "template_key": "zh_wujue"})
 
     done = None
@@ -105,7 +107,9 @@ def test_generate_emits_progress_and_done(monkeypatch: pytest.MonkeyPatch) -> No
 def test_generate_empty_input_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify generate rejects empty input."""
     emitted = _make_emitter(monkeypatch)
-    client = socketio.test_client(app_module.app)
+    client = socketio.test_client(
+        app_module.app, auth={"csrf_token": app_module._CSRF_TOKEN}
+    )
     client.emit("generate", {"topic": "", "template_key": ""})
     errors = [d for e, d in emitted if e == "error"]
     assert errors

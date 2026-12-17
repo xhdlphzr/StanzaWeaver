@@ -365,8 +365,13 @@ def check_jinti_rules(
                 f"Line {index + 1} rhyme should be '{level}' but is "
                 f"'{last_value or 'unknown'}'"
             )
-        keys = rhyme_keys(language, poem[index], syllables[index])
-        if keys is not None:
+        text = poem[index] if index < len(poem) else ""
+        keys = rhyme_keys(language, text, syllables[index])
+        if keys is None:
+            errors.append(
+                f"Line {index + 1} rhyme cannot be determined from its last syllable"
+            )
+        else:
             rhyme_keys_list.append((index, keys))
     if (
         optional_first_rhyme
@@ -375,8 +380,11 @@ def check_jinti_rules(
         and level
         and _last_value(syllables[0], attribute) == level
     ):
-        keys = rhyme_keys(language, poem[0], syllables[0])
-        if keys is not None:
+        text = poem[0] if poem else ""
+        keys = rhyme_keys(language, text, syllables[0])
+        if keys is None:
+            errors.append("Line 1 rhyme cannot be determined from its last syllable")
+        else:
             rhyme_keys_list.insert(0, (0, keys))
     if len(rhyme_keys_list) >= 2:
         common = set(rhyme_keys_list[0][1])
@@ -475,9 +483,17 @@ def check_ci_rules(
     for group_index, group in enumerate(groups):
         line_sets: list[set[str]] = []
         for index in group.get("lines", []):
-            keys = _line_rhyme_keys(language, poem, syllables, int(index))
-            if keys:
-                line_sets.append(keys)
+            line_index = int(index)
+            if line_index >= len(syllables) or not syllables[line_index]:
+                continue
+            keys = _line_rhyme_keys(language, poem, syllables, line_index)
+            if keys is None:
+                errors.append(
+                    f"Line {line_index + 1} rhyme cannot be determined for "
+                    f"rhyme group {group_index + 1}"
+                )
+                continue
+            line_sets.append(keys)
         if len(line_sets) >= 2:
             common = set(line_sets[0])
             for keys in line_sets[1:]:

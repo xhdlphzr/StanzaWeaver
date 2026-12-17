@@ -12,6 +12,7 @@
 - Vocabulary import on first run (background thread).
 """
 
+import copy
 import importlib.util
 import inspect
 import json
@@ -21,11 +22,13 @@ import shutil
 import sys
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, has_request_context, jsonify, render_template, request
 from flask_socketio import SocketIO, emit
 
 from src.logging_setup import get_logger, setup_logging
@@ -58,7 +61,78 @@ register_latin_templates()
 #: the "reset template order" action).
 _DEFAULT_BUILTIN_ORDER: list[str] = [item["key"] for item in list_dicts()]
 
-_vocab_importing = True
+_vocab_importing = False
+
+#: Lock protecting template registry reads/mutations made by this module.
+_templates_lock = threading.RLock()
+
+#: Lock protecting per-session job/state dictionaries.
+_session_lock = threading.RLock()
+
+#: Exact local hostnames accepted in the Host header and Socket.IO Origin.
+_ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _list_templates() -> list[dict[str, Any]]:
+    """Return the template list while holding the app-side registry lock."""
+    with _templates_lock:
+        return list_dicts()
+
+
+def _set_template_order(keys: list[str]) -> list[str]:
+    """Reorder the template registry while holding the app-side registry lock."""
+    with _templates_lock:
+        return set_order(keys)
+
+
+def _host_is_local(host: str) -> bool:
+    """Return whether a raw Host header names an exact local host.
+
+    Args:
+        host: Raw Host header value (may include a port and bracketed IPv6).
+
+    Returns:
+        True only for exact loopback hostnames, never for prefix lookalikes.
+    """
+    try:
+        parsed = urlsplit(f"//{host}")
+        _ = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.netloc == host
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.hostname in _ALLOWED_LOCAL_HOSTS
+    )
+
+
+def _socket_origin_allowed(origin: Any, _environ: Any = None) -> bool:
+    """Return whether a Socket.IO Origin may connect.
+
+    Missing Origin is allowed for non-browser clients (the CSRF token is
+    still required at connect time). Browser origins must use http(s) on an
+    exact local hostname.
+
+    Args:
+        origin: Raw Origin header (or None).
+        _environ: Unused WSGI environment supplied by engine.io.
+
+    Returns:
+        True when the origin is allowed.
+    """
+    if not origin:
+        return True
+    try:
+        parsed = urlsplit(str(origin))
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.hostname in _ALLOWED_LOCAL_HOSTS
+    )
 
 
 def _auto_import() -> None:
@@ -66,6 +140,7 @@ def _auto_import() -> None:
     global _vocab_importing
     from src.knowledge.vocabulary import init_db
 
+    _vocab_importing = True
     try:
         init_db()
         logger.info("[StanzaWeaver] Checking vocabulary...")
@@ -137,17 +212,25 @@ def _start_background_threads() -> None:
     the temporary vocabulary, and to avoid network requests on a bare
     ``import app``.
     """
+    global _vocab_importing
     if os.environ.get("STANZA_WEAVER_TEST") != "1":
+        _vocab_importing = True
         threading.Thread(target=_auto_import, daemon=True).start()
         threading.Thread(target=_auto_ping, daemon=True).start()
 
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
+socketio = SocketIO(
+    app,
+    cors_allowed_origins=_socket_origin_allowed,  # type: ignore[arg-type]
+    async_mode="threading",
+)
 
 _active_states: dict[str, dict[str, Any]] = {}
 _active_sequences: dict[str, dict[str, Any]] = {}
 _pause_events: dict[str, Any] = {}
+_active_jobs: dict[str, object] = {}
+_history_db_lock = threading.RLock()
 _CSRF_TOKEN = secrets.token_hex(16)
 _llm_status: dict[str, str] = {
     "writer": "unknown",
@@ -287,19 +370,20 @@ def _register_custom_templates() -> None:
         directories.append(legacy)
     if primary.exists():
         directories.append(primary)
-    for tpl_dir in directories:
-        for f in sorted(tpl_dir.glob("custom_*.py")):
-            try:
-                module = _load_custom_template_module(f)
-                for attr in dir(module):
-                    if attr.startswith("register_custom_"):
-                        getattr(module, attr)()
-            except Exception as e:  # noqa: BLE001 - user code; log failures
-                logger.error(
-                    "[StanzaWeaver] Failed to register custom template %s: %s",
-                    f.name,
-                    e,
-                )
+    with _templates_lock:
+        for tpl_dir in directories:
+            for f in sorted(tpl_dir.glob("custom_*.py")):
+                try:
+                    module = _load_custom_template_module(f)
+                    for attr in dir(module):
+                        if attr.startswith("register_custom_"):
+                            getattr(module, attr)()
+                except Exception as e:  # noqa: BLE001 - user code; log failures
+                    logger.error(
+                        "[StanzaWeaver] Failed to register custom template %s: %s",
+                        f.name,
+                        e,
+                    )
 
 
 def _template_order_path() -> Path:
@@ -358,7 +442,7 @@ def _default_template_order() -> list[str]:
     Returns:
         Full key order following the default rules.
     """
-    current = [item["key"] for item in list_dicts()]
+    current = [item["key"] for item in _list_templates()]
     current_set = set(current)
     builtins = [key for key in _DEFAULT_BUILTIN_ORDER if key in current_set]
     builtin_set = set(builtins)
@@ -424,8 +508,9 @@ def _apply_saved_template_order() -> None:
     saved = _load_template_order()
     if not saved:
         return
-    current = [item["key"] for item in list_dicts()]
-    set_order(_merge_template_order(saved, current))
+    with _templates_lock:
+        current = [item["key"] for item in _list_templates()]
+        _set_template_order(_merge_template_order(saved, current))
 
 
 _register_custom_templates()
@@ -440,8 +525,8 @@ def _guard_local_access() -> Any:
         None to pass; a jsonify Response to reject with 403.
 
     """
-    host = request.host or ""
-    if not host.startswith(("127.0.0.1", "localhost")):
+    host = request.headers.get("Host", "")
+    if not _host_is_local(host):
         return jsonify({"status": "error", "message": "Non-local access denied"}), 403
     return None
 
@@ -464,7 +549,19 @@ def api_import_status() -> Any:
         JSON Response with an importing boolean field.
 
     """
-    return jsonify({"importing": _vocab_importing})
+    payload: dict[str, Any] = {}
+    try:
+        from src.knowledge import importer
+
+        status_reader = getattr(importer, "get_import_status", None)
+        if callable(status_reader):
+            status = status_reader()
+            if isinstance(status, dict):
+                payload.update(status)
+    except Exception as e:  # noqa: BLE001 - status endpoint should stay available
+        logger.warning("[StanzaWeaver] Unable to read import status: %s", e)
+    payload["importing"] = bool(_vocab_importing)
+    return jsonify(payload)
 
 
 def _update_supported() -> bool:
@@ -517,16 +614,22 @@ def api_update_check() -> Any:
     try:
         from src.config import get_config
 
+        refresh = str(request.args.get("refresh", "")).strip().lower()
+        force = refresh in ("1", "true", "yes")
         return jsonify(
             check_for_update(
                 get_version(),
                 token=get_config().github_token,
                 channel=get_config().update_channel,
+                force=force,
             )
         )
     except UpdateError as e:
         logger.warning("[StanzaWeaver] Update check failed: %s", e)
         return jsonify({"status": "error", "message": str(e)}), 502
+    except Exception as e:  # noqa: BLE001 - unexpected update error
+        logger.warning("[StanzaWeaver] Update check crashed: %s", e)
+        return jsonify({"status": "error", "message": str(e)}), 500
 
 
 @app.route("/api/llm-status")
@@ -604,7 +707,7 @@ def api_templates() -> Any:
         JSON Response, list of template dictionaries.
 
     """
-    return jsonify(list_dicts())
+    return jsonify(_list_templates())
 
 
 @app.route("/api/templates/meta")
@@ -650,14 +753,17 @@ def api_reorder_templates() -> Any:
         return jsonify(
             {"status": "error", "message": "Order must be a list of template keys"}
         ), 400
-    ordered = set_order(raw_order)
-    try:
-        _save_template_order(ordered)
-    except OSError as e:
-        return jsonify(
-            {"status": "error", "message": f"Failed to save template order: {e}"}
-        ), 500
-    socketio.emit("templates_updated", {"count": len(list_dicts())})
+    with _templates_lock:
+        previous = [item["key"] for item in _list_templates()]
+        ordered = _set_template_order(raw_order)
+        try:
+            _save_template_order(ordered)
+        except OSError as e:
+            _set_template_order(previous)
+            return jsonify(
+                {"status": "error", "message": f"Failed to save template order: {e}"}
+            ), 500
+    socketio.emit("templates_updated", {"count": len(_list_templates())})
     logger.info("Template order updated: %d templates", len(ordered))
     return jsonify({"status": "ok", "order": ordered})
 
@@ -679,14 +785,17 @@ def api_reset_template_order() -> Any:
     """
     if not _require_csrf():
         return jsonify({"status": "error", "message": "Missing security token"}), 403
-    ordered = set_order(_default_template_order())
-    try:
-        _save_template_order(ordered)
-    except OSError as e:
-        return jsonify(
-            {"status": "error", "message": f"Failed to save template order: {e}"}
-        ), 500
-    socketio.emit("templates_updated", {"count": len(list_dicts())})
+    with _templates_lock:
+        previous = [item["key"] for item in _list_templates()]
+        ordered = _set_template_order(_default_template_order())
+        try:
+            _save_template_order(ordered)
+        except OSError as e:
+            _set_template_order(previous)
+            return jsonify(
+                {"status": "error", "message": f"Failed to save template order: {e}"}
+            ), 500
+    socketio.emit("templates_updated", {"count": len(_list_templates())})
     logger.info("Template order reset to default: %d templates", len(ordered))
     return jsonify({"status": "ok", "order": ordered})
 
@@ -715,34 +824,41 @@ def api_delete_template() -> Any:
         return jsonify(
             {"status": "error", "message": "Select a template to delete"}
         ), 400
-    registered_keys = [item["key"] for item in list_dicts()]
-    if key not in registered_keys:
-        return jsonify({"status": "error", "message": "Template not found"}), 404
-    if not key.startswith("custom_"):
-        return jsonify(
-            {"status": "error", "message": "Built-in templates cannot be deleted"}
-        ), 400
-    for directory in (_custom_templates_dir(), _legacy_custom_templates_dir()):
-        if directory is None:
-            continue
-        path = directory / f"{key}.py"
-        if not path.exists():
-            continue
-        try:
-            path.unlink()
-        except OSError as e:
+    with _templates_lock:
+        registered_keys = [item["key"] for item in _list_templates()]
+        if key not in registered_keys:
+            return jsonify({"status": "error", "message": "Template not found"}), 404
+        if not key.startswith("custom_"):
             return jsonify(
-                {"status": "error", "message": f"Failed to delete template file: {e}"}
-            ), 500
-    unregister(key)
-    sys.modules.pop(f"src.templates.{key}", None)
-    try:
-        _save_template_order([item["key"] for item in list_dicts()])
-    except OSError as e:
-        logger.warning("Failed to save template order after deleting a template: %s", e)
-    socketio.emit("templates_updated", {"count": len(list_dicts())})
+                {"status": "error", "message": "Built-in templates cannot be deleted"}
+            ), 400
+        for directory in (_custom_templates_dir(), _legacy_custom_templates_dir()):
+            if directory is None:
+                continue
+            path = directory / f"{key}.py"
+            if not path.exists():
+                continue
+            try:
+                path.unlink()
+            except OSError as e:
+                return jsonify(
+                    {
+                        "status": "error",
+                        "message": f"Failed to delete template file: {e}",
+                    }
+                ), 500
+        unregister(key)
+        sys.modules.pop(f"src.templates.{key}", None)
+        try:
+            _save_template_order([item["key"] for item in _list_templates()])
+        except OSError as e:
+            logger.warning(
+                "Failed to save template order after deleting a template: %s", e
+            )
+        count = len(_list_templates())
+    socketio.emit("templates_updated", {"count": count})
     logger.info("Custom template deleted: %s", key)
-    return jsonify({"status": "ok", "key": key, "count": len(list_dicts())})
+    return jsonify({"status": "ok", "key": key, "count": count})
 
 
 def _template_source_code(base_key: str, template: Any) -> str:
@@ -966,6 +1082,7 @@ def api_save_config() -> Any:
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"status": "error", "message": "Invalid request format"}), 400
+    updates: dict[str, Any] = {}
     for key in ("writer", "checker", "editor"):
         if key in data:
             value = data[key]
@@ -973,24 +1090,35 @@ def api_save_config() -> Any:
                 return jsonify(
                     {"status": "error", "message": f"Invalid format for {key} config"}
                 ), 400
-            config.__setattr__(key, value)
+            updates[key] = value
     if "github_token" in data:
         token = data["github_token"]
         if not isinstance(token, str):
             return jsonify({"status": "error", "message": "Invalid GitHub token"}), 400
-        config.github_token = token
+        updates["github_token"] = token
     if "update_channel" in data:
         channel = data["update_channel"]
         if channel not in ("stable", "prerelease"):
             return jsonify(
                 {"status": "error", "message": "Invalid update channel"}
             ), 400
-        config.update_channel = channel
+        updates["update_channel"] = channel
     if "language" in data:
         lang = data["language"]
         if lang in ("zh", "en"):
-            config.language = lang
-    config.save()
+            updates["language"] = lang
+    previous_data = copy.deepcopy(config.data)
+    try:
+        for key, value in updates.items():
+            setattr(config, key, value)
+        config.save()
+    except OSError as e:
+        with suppress(Exception):
+            config._data = previous_data
+            config._loaded = True
+        return jsonify(
+            {"status": "error", "message": f"Failed to save configuration: {e}"}
+        ), 500
     clear_update_cache()
     logger.info(
         "LLM configuration saved (writer.base_url=%s, checker.base_url=%s, "
@@ -1007,11 +1135,25 @@ def api_save_config() -> Any:
 
 
 @socketio.on("connect")
-def handle_connect() -> None:
-    """Socket connection established.
+def handle_connect(auth: Any = None) -> bool | None:
+    """Accept a Socket.IO connection only with the page's CSRF token.
 
-    No return value and no side effects.
+    Args:
+        auth: Socket.IO auth dictionary supplied by the client.
+
+    Returns:
+        None when accepted, False to reject the handshake.
     """
+    if has_request_context():
+        origin = request.headers.get("Origin")
+        if origin and not _socket_origin_allowed(origin):
+            return False
+    if not isinstance(auth, dict):
+        return False
+    token = auth.get("csrf_token")
+    if not isinstance(token, str) or not secrets.compare_digest(token, _CSRF_TOKEN):
+        return False
+    return None
 
 
 def _state_payload(state: Any, event: str = "state") -> dict[str, Any]:
@@ -1030,6 +1172,8 @@ def _state_payload(state: Any, event: str = "state") -> dict[str, Any]:
         "step": state.current_step,
         "draft": list(state.draft),
         "title": state.title,
+        "centered": bool(state.template.get("centered", True)),
+        "language": str(state.template.get("language", "")),
         "formatted_poem": state.formatted_poem
         or "\n".join([state.title, *state.draft] if state.title else state.draft),
         "step_details": state.step_details,
@@ -1060,13 +1204,14 @@ def _emit_done(session_id: str, result: Any) -> None:
             "checker_pass": result.checker_pass,
             "checker_suggestions": result.checker_suggestions,
             "step_details": result.step_details,
+            "round_details": result.round_details,
         },
         to=session_id,
     )
 
 
 @socketio.on("generate")
-def handle_generate(data: dict[str, Any]) -> None:
+def handle_generate(data: Any = None) -> None:
     """Start generation: run the four-step pipeline in a background thread.
 
     Args:
@@ -1074,6 +1219,10 @@ def handle_generate(data: dict[str, Any]) -> None:
 
     """
     from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
+
+    if not isinstance(data, dict):
+        emit("error", {"message": "Invalid request payload"})
+        return
 
     topic = str(data.get("topic", ""))
     template_key = str(data.get("template_key", ""))
@@ -1090,9 +1239,25 @@ def handle_generate(data: dict[str, Any]) -> None:
         topic,
     )
     pipeline = PoetryPipeline()
+    with _session_lock:
+        if session_id in _active_jobs:
+            emit("error", {"message": "A generation is already in progress"})
+            return
+        job_token = object()
+        _active_jobs[session_id] = job_token
+        pause_event = threading.Event()
+        _pause_events[session_id] = pause_event
+        _active_states[session_id] = {"paused": False}
 
-    _pause_events[session_id] = threading.Event()
-    _active_states[session_id] = {}
+    def _job_is_current() -> bool:
+        """Return whether this thread still owns the session job."""
+        return _active_jobs.get(session_id) is job_token
+
+    def _cleanup_job() -> None:
+        """Remove job/pause bookkeeping for this thread only."""
+        with _session_lock:
+            _active_jobs.pop(session_id, None)
+            _pause_events.pop(session_id, None)
 
     def on_progress(state_dict: dict[str, Any]) -> None:
         """Push pipeline progress to the session.
@@ -1101,7 +1266,8 @@ def handle_generate(data: dict[str, Any]) -> None:
             state_dict: Pipeline state dictionary.
 
         """
-        socketio.emit("progress", state_dict, to=session_id)
+        if _job_is_current():
+            socketio.emit("progress", state_dict, to=session_id)
 
     def on_state(state: Any) -> None:
         """Remember the live pipeline state for pause/manual editing.
@@ -1110,7 +1276,12 @@ def handle_generate(data: dict[str, Any]) -> None:
             state: PipelineState.
 
         """
-        _active_states[session_id]["pipeline_state"] = state
+        with _session_lock:
+            if not _job_is_current():
+                return
+            entry = _active_states.setdefault(session_id, {"paused": False})
+            entry["pipeline_state"] = state
+            entry["paused"] = False
 
     def run() -> None:
         """Run the four-step pipeline in a background thread and emit events."""
@@ -1120,22 +1291,42 @@ def handle_generate(data: dict[str, Any]) -> None:
                 template_key=template_key,
                 on_progress=on_progress,
                 on_state=on_state,
-                pause_event=_pause_events.get(session_id),
+                pause_event=pause_event,
             )
         except GenerationPaused:
-            state = _active_states.get(session_id, {}).get("pipeline_state")
-            if state is not None:
-                socketio.emit("paused", _state_payload(state, "paused"), to=session_id)
+            with _session_lock:
+                if not _job_is_current():
+                    return
+                state = _active_states.get(session_id, {}).get("pipeline_state")
+                if state is not None:
+                    entry = _active_states.setdefault(session_id, {})
+                    entry["pipeline_state"] = state
+                    entry["paused"] = True
+                    _cleanup_job()
+                    socketio.emit(
+                        "paused", _state_payload(state, "paused"), to=session_id
+                    )
+                else:
+                    _cleanup_job()
             return
         except Exception as e:  # noqa: BLE001 - generation thread: emit error
+            with _session_lock:
+                if not _job_is_current():
+                    return
+                _cleanup_job()
             logger.error("generate failed session=%s: %s", session_id, e)
             socketio.emit(
                 "error", {"message": f"Generation failed: {e}"}, to=session_id
             )
             return
-        _active_states[session_id] = {
-            "pipeline_state": result,
-        }
+        with _session_lock:
+            if not _job_is_current():
+                return
+            _active_states[session_id] = {
+                "pipeline_state": result,
+                "paused": False,
+            }
+            _cleanup_job()
         logger.info(
             "generate finished session=%s checker_pass=%s rounds=%s",
             session_id,
@@ -1151,6 +1342,9 @@ def handle_generate(data: dict[str, Any]) -> None:
 def handle_pause_generation() -> None:
     """Request a pause at the next safe pipeline boundary."""
     session_id = request.sid  # type: ignore[attr-defined]
+    if session_id not in _active_jobs:
+        emit("error", {"message": "No active generation to pause"})
+        return
     event = _pause_events.get(session_id)
     if event is None:
         emit("error", {"message": "No active generation to pause"})
@@ -1180,14 +1374,23 @@ def _validate_manual_edit(
         template_obj = get_template(state.template_key)
     except KeyError, ValueError:
         return False, ["Unknown template"]
-    result = MeterValidator().validate(lines, template_obj.to_dict(), template_obj)
+    try:
+        result = MeterValidator().validate(lines, template_obj.to_dict(), template_obj)
+    except Exception as e:  # noqa: BLE001 - user custom code/runtime failure
+        return False, [str(e)]
     return result.passed, result.errors
 
 
 @socketio.on("manual_edit")
-def handle_manual_edit(data: dict[str, Any]) -> None:
+def handle_manual_edit(data: Any = None) -> None:
     """Apply a manual poem edit to the remembered pipeline state."""
+    if not isinstance(data, dict):
+        emit("error", {"message": "Invalid request payload"})
+        return
     session_id = request.sid  # type: ignore[attr-defined]
+    if session_id in _active_jobs:
+        emit("error", {"message": "A generation is still running"})
+        return
     state = _active_states.get(session_id, {}).get("pipeline_state")
     if state is None:
         emit("error", {"message": "No active generation to edit"})
@@ -1226,21 +1429,46 @@ def handle_manual_edit(data: dict[str, Any]) -> None:
 def handle_resume_generation() -> None:
     """Resume a paused generation from the edited pipeline state."""
     session_id = request.sid  # type: ignore[attr-defined]
-    state = _active_states.get(session_id, {}).get("pipeline_state")
-    if state is None:
-        emit("error", {"message": "No paused generation to resume"})
-        return
+    with _session_lock:
+        if session_id in _active_jobs:
+            emit("error", {"message": "A generation is already in progress"})
+            return
+        entry = _active_states.get(session_id, {})
+        state = entry.get("pipeline_state")
+        if state is None or not entry.get("paused"):
+            emit("error", {"message": "No paused generation to resume"})
+            return
+        job_token = object()
+        _active_jobs[session_id] = job_token
+        event = threading.Event()
+        _pause_events[session_id] = event
+        entry["paused"] = False
+        _active_states[session_id] = entry
     from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
 
-    event = threading.Event()
-    _pause_events[session_id] = event
     pipeline = PoetryPipeline()
 
+    def _job_is_current() -> bool:
+        """Return whether this thread still owns the resume job."""
+        return _active_jobs.get(session_id) is job_token
+
+    def _cleanup_job() -> None:
+        """Remove resume job/pause bookkeeping for this thread only."""
+        with _session_lock:
+            _active_jobs.pop(session_id, None)
+            _pause_events.pop(session_id, None)
+
     def on_progress(state_dict: dict[str, Any]) -> None:
-        socketio.emit("progress", state_dict, to=session_id)
+        if _job_is_current():
+            socketio.emit("progress", state_dict, to=session_id)
 
     def on_state(live: Any) -> None:
-        _active_states[session_id]["pipeline_state"] = live
+        with _session_lock:
+            if not _job_is_current():
+                return
+            entry = _active_states.setdefault(session_id, {"paused": False})
+            entry["pipeline_state"] = live
+            entry["paused"] = False
 
     def run() -> None:
         try:
@@ -1252,43 +1480,88 @@ def handle_resume_generation() -> None:
                 pause_event=event,
             )
         except GenerationPaused:
-            live = _active_states.get(session_id, {}).get("pipeline_state", state)
+            with _session_lock:
+                if not _job_is_current():
+                    return
+                live = _active_states.get(session_id, {}).get("pipeline_state", state)
+                entry = _active_states.setdefault(session_id, {})
+                entry["pipeline_state"] = live
+                entry["paused"] = True
+                _cleanup_job()
             socketio.emit("paused", _state_payload(live, "paused"), to=session_id)
             return
         except Exception as e:  # noqa: BLE001 - resume thread: emit error
+            with _session_lock:
+                if not _job_is_current():
+                    return
+                _cleanup_job()
             logger.error("resume failed session=%s: %s", session_id, e)
             socketio.emit(
                 "error", {"message": f"Generation failed: {e}"}, to=session_id
             )
             return
-        _active_states[session_id] = {"pipeline_state": result}
+        with _session_lock:
+            if not _job_is_current():
+                return
+            _active_states[session_id] = {
+                "pipeline_state": result,
+                "paused": False,
+            }
+            _cleanup_job()
         _emit_done(session_id, result)
 
     threading.Thread(target=run, daemon=True).start()
 
 
 @socketio.on("feedback")
-def handle_feedback(data: dict[str, Any]) -> None:
+def handle_feedback(data: Any = None) -> None:
     """Continue from user feedback: re-run Step 3 polishing with it.
 
     Args:
         data: Event payload (user feedback text).
 
     """
-    from src.pipeline.pipeline import PoetryPipeline
+    if not isinstance(data, dict):
+        emit("error", {"message": "Invalid request payload"})
+        return
+
+    from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
 
     feedback = str(data.get("feedback", ""))
     session_id = request.sid  # type: ignore[attr-defined]  # socketio
 
-    session_data = _active_states.get(session_id, {})
-    pipeline_state = session_data.get("pipeline_state")
-    if pipeline_state is None:
-        emit(
-            "error", {"message": "No active generation session; generate a poem first"}
-        )
-        return
+    with _session_lock:
+        if session_id in _active_jobs:
+            emit("error", {"message": "A generation is already in progress"})
+            return
+        session_data = _active_states.get(session_id, {})
+        pipeline_state = session_data.get("pipeline_state")
+        if pipeline_state is None:
+            emit(
+                "error",
+                {"message": "No active generation session; generate a poem first"},
+            )
+            return
+        job_token = object()
+        _active_jobs[session_id] = job_token
+        pause_event = threading.Event()
+        _pause_events[session_id] = pause_event
+        _active_states[session_id] = {
+            "pipeline_state": pipeline_state,
+            "paused": False,
+        }
 
     pipeline = PoetryPipeline()
+
+    def _job_is_current() -> bool:
+        """Return whether this thread still owns the feedback job."""
+        return _active_jobs.get(session_id) is job_token
+
+    def _cleanup_job() -> None:
+        """Remove feedback job/pause bookkeeping for this thread only."""
+        with _session_lock:
+            _active_jobs.pop(session_id, None)
+            _pause_events.pop(session_id, None)
 
     def on_progress(state_dict: dict[str, Any]) -> None:
         """Push pipeline progress to the session.
@@ -1297,7 +1570,17 @@ def handle_feedback(data: dict[str, Any]) -> None:
             state_dict: Pipeline state dictionary.
 
         """
-        socketio.emit("progress", state_dict, to=session_id)
+        if _job_is_current():
+            socketio.emit("progress", state_dict, to=session_id)
+
+    def on_state(live: Any) -> None:
+        """Remember live feedback-continuation state."""
+        with _session_lock:
+            if not _job_is_current():
+                return
+            entry = _active_states.setdefault(session_id, {"paused": False})
+            entry["pipeline_state"] = live
+            entry["paused"] = False
 
     def run() -> None:
         """Re-run the pipeline in a background thread and emit events."""
@@ -1306,16 +1589,40 @@ def handle_feedback(data: dict[str, Any]) -> None:
                 state=pipeline_state,
                 user_feedback=feedback,
                 on_progress=on_progress,
+                on_state=on_state,
+                pause_event=pause_event,
             )
+        except GenerationPaused:
+            with _session_lock:
+                if not _job_is_current():
+                    return
+                live = _active_states.get(session_id, {}).get(
+                    "pipeline_state", pipeline_state
+                )
+                entry = _active_states.setdefault(session_id, {})
+                entry["pipeline_state"] = live
+                entry["paused"] = True
+                _cleanup_job()
+            socketio.emit("paused", _state_payload(live, "paused"), to=session_id)
+            return
         except Exception as e:  # noqa: BLE001 - feedback thread: emit error
+            with _session_lock:
+                if not _job_is_current():
+                    return
+                _cleanup_job()
             logger.error("feedback failed session=%s: %s", session_id, e)
             socketio.emit(
                 "error", {"message": f"Feedback processing failed: {e}"}, to=session_id
             )
             return
-        _active_states[session_id] = {
-            "pipeline_state": result,
-        }
+        with _session_lock:
+            if not _job_is_current():
+                return
+            _active_states[session_id] = {
+                "pipeline_state": result,
+                "paused": False,
+            }
+            _cleanup_job()
         logger.info(
             "feedback finished session=%s checker_pass=%s rounds=%s",
             session_id,
@@ -1364,7 +1671,7 @@ def _sequence_payload(state: Any) -> dict[str, Any]:
 
 
 @socketio.on("generate_sequence")
-def handle_generate_sequence(data: dict[str, Any]) -> None:
+def handle_generate_sequence(data: Any = None) -> None:
     """Start sequence generation: plan → generate/check each poem → assemble.
 
     Args:
@@ -1372,6 +1679,10 @@ def handle_generate_sequence(data: dict[str, Any]) -> None:
 
     """
     from src.pipeline.sequence import PoemSequencePipeline
+
+    if not isinstance(data, dict):
+        emit("error", {"message": "Invalid request payload"})
+        return
 
     topic = str(data.get("topic", ""))
     session_id = request.sid  # type: ignore[attr-defined]  # socketio
@@ -1390,6 +1701,21 @@ def handle_generate_sequence(data: dict[str, Any]) -> None:
 
     logger.info("generate_sequence started session=%s topic=%r", session_id, topic)
     pipeline = PoemSequencePipeline()
+    with _session_lock:
+        if session_id in _active_jobs:
+            emit("error", {"message": "A generation is already in progress"})
+            return
+        job_token = object()
+        _active_jobs[session_id] = job_token
+
+    def _job_is_current() -> bool:
+        """Return whether this thread still owns the sequence job."""
+        return _active_jobs.get(session_id) is job_token
+
+    def _cleanup_job() -> None:
+        """Remove the sequence job marker when still owned by this thread."""
+        with _session_lock:
+            _active_jobs.pop(session_id, None)
 
     def on_progress(state_dict: dict[str, Any]) -> None:
         """Push sequence planning/generation progress to the session.
@@ -1398,7 +1724,8 @@ def handle_generate_sequence(data: dict[str, Any]) -> None:
             state_dict: Sequence state dictionary.
 
         """
-        socketio.emit("sequence_progress", state_dict, to=session_id)
+        if _job_is_current():
+            socketio.emit("sequence_progress", state_dict, to=session_id)
 
     def run() -> None:
         """Run the sequence pipeline in a background thread and emit events."""
@@ -1407,12 +1734,20 @@ def handle_generate_sequence(data: dict[str, Any]) -> None:
                 topic, on_progress=on_progress, template_keys=template_keys
             )
         except Exception as e:  # noqa: BLE001 - sequence thread: emit error
+            with _session_lock:
+                if not _job_is_current():
+                    return
+                _cleanup_job()
             logger.error("generate_sequence failed session=%s: %s", session_id, e)
             socketio.emit(
                 "error", {"message": f"Sequence generation failed: {e}"}, to=session_id
             )
             return
-        _active_sequences[session_id] = {"sequence_state": state}
+        with _session_lock:
+            if not _job_is_current():
+                return
+            _active_sequences[session_id] = {"sequence_state": state}
+            _cleanup_job()
         logger.info(
             "generate_sequence finished session=%s poems=%s ok=%s",
             session_id,
@@ -1427,8 +1762,60 @@ def handle_generate_sequence(data: dict[str, Any]) -> None:
 @socketio.on("disconnect")
 def handle_disconnect() -> None:
     """Disconnect: clean up the session state."""
-    _active_states.pop(request.sid, None)  # type: ignore[attr-defined]  # socketio
-    _active_sequences.pop(request.sid, None)  # type: ignore[attr-defined]  # socketio
+    session_id = request.sid  # type: ignore[attr-defined]  # socketio
+    with _session_lock:
+        event = _pause_events.pop(session_id, None)
+        if event is not None:
+            event.set()
+        _active_states.pop(session_id, None)
+        _active_sequences.pop(session_id, None)
+        _active_jobs.pop(session_id, None)
+        _active_jobs.pop(f"template:{session_id}", None)
+
+
+def _validate_constraint_tables(
+    alternatives: Any,
+    *,
+    lines: int,
+    syllables_per_line: list[int],
+) -> str | None:
+    """Validate constraint tables supplied to the custom-template API.
+
+    Args:
+        alternatives: Candidate constraint tables.
+        lines: Expected number of poem lines.
+        syllables_per_line: Expected syllable count per line.
+
+    Returns:
+        Error message, or None when the tables are structurally valid.
+    """
+    if not isinstance(alternatives, list):
+        return "Invalid constraints: expected a list of constraint tables"
+    for table in alternatives:
+        if not isinstance(table, list):
+            return "Invalid constraints: each table must be a list"
+        if len(table) > lines:
+            return "Invalid constraints: table has too many rows"
+        for row_idx, row in enumerate(table):
+            if not isinstance(row, list):
+                return "Invalid constraints: each row must be a list"
+            if row_idx < len(syllables_per_line) and len(row) > int(
+                syllables_per_line[row_idx]
+            ):
+                return "Invalid constraints: row has too many cells"
+            for cell in row:
+                if not isinstance(cell, dict):
+                    return "Invalid constraints: each cell must be an object"
+                attributes = cell.get("attributes", {})
+                if not isinstance(attributes, dict):
+                    return "Invalid constraints: cell attributes must be an object"
+                for attr_key, attr_value in attributes.items():
+                    if not isinstance(attr_key, str) or not isinstance(attr_value, str):
+                        return "Invalid constraints: attribute values must be strings"
+                for field in ("onset", "nucleus", "coda"):
+                    if field in cell and not isinstance(cell[field], str):
+                        return f"Invalid constraints: {field} must be a string"
+    return None
 
 
 def _render_constraint_table(constraints: list[Any]) -> str:
@@ -1514,13 +1901,7 @@ def _build_custom_template_code(
     # this file never contains a contiguous literal that REUSE would
     # misinterpret as a license expression (reuse lint reports it invalid).
     spdx_line = "# SPDX-License-" + "Identifier: MIT"
-    # With materialized structural rules, rhyme and structure are checked by
-    # check_structural_rules together to avoid duplication.
-    rhyme_import = (
-        "from .rhyme import check_rhyme_scheme\n"
-        if rhyme_scheme and not structural_rules
-        else ""
-    )
+    rhyme_import = "from .rhyme import check_rhyme_scheme\n" if rhyme_scheme else ""
     structural_import = (
         "from .structural import check_structural_rules\n" if structural_rules else ""
     )
@@ -1563,7 +1944,7 @@ def _build_custom_template_code(
     code_body = (
         f"# Copyright (c) 2026 xhdlphzr\n"
         f"{spdx_line}\n"
-        f"# Auto-generated custom template: {name}\n\n"
+        "# Auto-generated custom template\n\n"
         f"from . import PoetryTemplate, _make_syl, register\n"
         f"from . import {language} as rules\n"
         f"{rhyme_import}{structural_import}\n"
@@ -1603,7 +1984,7 @@ def _build_custom_template_code(
             f"            )\n"
             f"        )\n"
         )
-    elif rhyme_scheme:
+    if rhyme_scheme:
         code_body += (
             f"        errors.extend(\n"
             f"            check_rhyme_scheme(\n"
@@ -1620,7 +2001,8 @@ def _build_custom_template_code(
             if line.strip():
                 code_body += f"        {line}\n"
     code_body += "        return errors\n\n\n"
-    code_body += f"def register_custom_{file_key.replace('custom_', '')}():\n"
+    suffix = file_key.removeprefix("custom_")
+    code_body += f"def register_custom_{suffix}():\n"
     code_body += f'    register("{file_key}", {class_name}())\n'
     return code_body
 
@@ -1658,18 +2040,39 @@ def _create_custom_template(
     """
     import re
 
+    if "\n" in name or "\r" in name:
+        return 400, {
+            "status": "error",
+            "message": "Template name must be a single line",
+        }
     safe_name = re.sub(r"\W+", "_", name).strip("_")
-    if not safe_name:
+    function_name = f"register_custom_{safe_name}"
+    class_name = f"Custom{safe_name.title().replace('_', '')}Template"
+    if (
+        not safe_name
+        or not safe_name.isidentifier()
+        or not class_name.isidentifier()
+        or not function_name.isidentifier()
+        or any(ch.isdigit() and not ch.isascii() for ch in safe_name)
+    ):
         return 400, {
             "status": "error",
             "message": (
-                "Template name must contain letters or digits (cannot form "
-                "a valid identifier)"
+                "Template name must contain letters or digits and form a "
+                "valid identifier"
             ),
         }
 
     from src.templates.rhyme import normalize_rhyme_scheme
     from src.templates.structural import normalize_structural_rules
+
+    constraint_error = _validate_constraint_tables(
+        alternatives,
+        lines=lines,
+        syllables_per_line=syllables_per_line,
+    )
+    if constraint_error:
+        return 400, {"status": "error", "message": constraint_error}
 
     rhyme_scheme, rhyme_error = normalize_rhyme_scheme(rhyme_scheme, lines)
     if rhyme_error:
@@ -1678,7 +2081,6 @@ def _create_custom_template(
     if structural_error:
         return 400, {"status": "error", "message": structural_error}
 
-    class_name = f"Custom{safe_name.title().replace('_', '')}Template"
     file_key = f"custom_{safe_name}"
     file_path = _custom_templates_dir() / f"{file_key}.py"
 
@@ -1701,28 +2103,70 @@ def _create_custom_template(
     )
 
     try:
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_text(code_body, encoding="utf-8")
-    except OSError as e:
+        compile(code_body, f"{file_key}.py", "exec")
+    except SyntaxError as e:
         return 500, {
             "status": "error",
-            "message": f"Failed to write template file: {e}",
+            "message": f"Invalid template code: {e}",
         }
 
-    try:
-        module = _load_custom_template_module(file_path)
-        reg_func = getattr(module, f"register_custom_{safe_name}", None)
-        if reg_func:
-            reg_func()
-    except Exception as e:  # noqa: BLE001 - template registration error -> 500
-        return 500, {"status": "error", "message": f"Template registration failed: {e}"}
+    with _templates_lock:
+        from src.templates import _registry
 
-    socketio.emit("templates_updated", {"count": len(list_dicts())})
+        key_fold = file_key.casefold()
+        if any(str(existing).casefold() == key_fold for existing in _registry):
+            return 409, {
+                "status": "error",
+                "message": f"Template '{file_key}' already exists",
+            }
+        for directory in (_custom_templates_dir(), _legacy_custom_templates_dir()):
+            if directory is None or not directory.exists():
+                continue
+            target_name = f"{file_key}.py".casefold()
+            if any(
+                existing.name.casefold() == target_name
+                for existing in directory.glob("custom_*.py")
+            ):
+                return 409, {
+                    "status": "error",
+                    "message": f"Template '{file_key}' already exists",
+                }
+
+        try:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text(code_body, encoding="utf-8")
+        except OSError as e:
+            with suppress(OSError):
+                file_path.unlink(missing_ok=True)
+            return 500, {
+                "status": "error",
+                "message": f"Failed to write template file: {e}",
+            }
+
+        try:
+            module = _load_custom_template_module(file_path)
+            reg_func = getattr(module, function_name, None)
+            if not callable(reg_func):
+                raise TypeError("Template registration function is missing")
+            reg_func()
+        except Exception as e:  # noqa: BLE001 - template registration error -> 500
+            unregister(file_key)
+            sys.modules.pop(f"src.templates.{file_key}", None)
+            with suppress(OSError):
+                file_path.unlink(missing_ok=True)
+            return 500, {
+                "status": "error",
+                "message": f"Template registration failed: {e}",
+            }
+
+        count = len(_list_templates())
+
+    socketio.emit("templates_updated", {"count": count})
     logger.info("Custom template created: %s (%s, %d lines)", name, language, lines)
     return 200, {
         "status": "ok",
         "message": f"Template '{name}' created and registered",
-        "count": len(list_dicts()),
+        "count": count,
         "key": file_key,
     }
 
@@ -1784,7 +2228,14 @@ def api_create_custom_template() -> Any:
     lines = max(1, min(lines, 30))
     syllables_per_line = data.get("syllables_per_line", [5] * lines)
     raw_constraints = data.get("constraints", [])
-    constraints = raw_constraints if isinstance(raw_constraints, list) else []
+    if not isinstance(raw_constraints, list):
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Invalid constraints: constraints must be a list",
+            }
+        ), 400
+    constraints = raw_constraints
     custom_code = str(data.get("code", "")).strip()
 
     if not name:
@@ -1808,11 +2259,28 @@ def api_create_custom_template() -> Any:
             }
         ), 400
 
-    raw_alternatives = data.get("alternatives")
-    if isinstance(raw_alternatives, list) and raw_alternatives:
-        alternatives = [
-            table if isinstance(table, list) else [] for table in raw_alternatives
-        ]
+    if "alternatives" in data:
+        raw_alternatives = data.get("alternatives")
+        if not isinstance(raw_alternatives, list):
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "Invalid constraints: alternatives must be a list",
+                }
+            ), 400
+        if raw_alternatives:
+            if any(not isinstance(table, list) for table in raw_alternatives):
+                return jsonify(
+                    {
+                        "status": "error",
+                        "message": (
+                            "Invalid constraints: each alternative must be a list"
+                        ),
+                    }
+                ), 400
+            alternatives = raw_alternatives
+        else:
+            alternatives = [constraints]
     else:
         alternatives = [constraints]
 
@@ -1851,7 +2319,7 @@ def api_create_custom_template() -> Any:
 
 
 @socketio.on("edit_template")
-def handle_edit_template(data: dict[str, Any]) -> None:
+def handle_edit_template(data: Any = None) -> None:
     """Template editor AI: configure the template in a background thread.
 
     Thoughts, answers, and tool calls are streamed to the frontend.
@@ -1860,13 +2328,22 @@ def handle_edit_template(data: dict[str, Any]) -> None:
         data: Event payload (prompt = description; draft = current draft).
 
     """
+    session_id = request.sid  # type: ignore[attr-defined]  # socketio
+
+    if not isinstance(data, dict):
+        socketio.emit(
+            "template_ai_done",
+            {"status": "error", "message": "Invalid request payload"},
+            to=session_id,
+        )
+        return
+
     from src.agents.editor_ai import TemplateEditorAI
     from src.config import get_config
 
     prompt = str(data.get("prompt", "")).strip()
     raw_draft = data.get("draft")
     draft_payload = raw_draft if isinstance(raw_draft, dict) else {}
-    session_id = request.sid  # type: ignore[attr-defined]  # socketio
 
     if not prompt:
         socketio.emit(
@@ -1891,7 +2368,28 @@ def handle_edit_template(data: dict[str, Any]) -> None:
         )
         return
 
+    job_key = f"template:{session_id}"
+    with _session_lock:
+        if job_key in _active_jobs:
+            socketio.emit(
+                "template_ai_done",
+                {
+                    "status": "error",
+                    "message": "Template AI is already in progress",
+                },
+                to=session_id,
+            )
+            return
+        job_token = object()
+        _active_jobs[job_key] = job_token
+
     logger.info("edit_template started session=%s prompt=%r", session_id, prompt)
+
+    def _cleanup_job() -> None:
+        """Remove the template-AI job marker if still owned by this thread."""
+        with _session_lock:
+            if _active_jobs.get(job_key) is job_token:
+                _active_jobs.pop(job_key, None)
 
     def run() -> None:
         """Run the template editor AI in a background thread and push events."""
@@ -1909,6 +2407,7 @@ def handle_edit_template(data: dict[str, Any]) -> None:
 
             result = agent.edit(prompt, draft_payload, emit=on_event)
         except Exception as e:  # noqa: BLE001 - template-AI thread: emit error
+            _cleanup_job()
             logger.error("edit_template failed session=%s: %s", session_id, e)
             socketio.emit(
                 "template_ai_done",
@@ -1919,6 +2418,7 @@ def handle_edit_template(data: dict[str, Any]) -> None:
 
         draft_result = result.draft.to_payload()
         if not result.submitted:
+            _cleanup_job()
             socketio.emit(
                 "template_ai_done",
                 {
@@ -1932,6 +2432,7 @@ def handle_edit_template(data: dict[str, Any]) -> None:
             return
 
         status, body = _create_custom_template_from_draft(result.draft)
+        _cleanup_job()
         if status == 200:
             logger.info("Template AI created template: %s", body.get("key"))
             socketio.emit(
@@ -1989,11 +2490,14 @@ def api_validate_poem() -> Any:
     except KeyError, ValueError:
         return jsonify({"status": "error", "message": "Unknown template"}), 400
     template = template_obj.to_dict()
-    result = MeterValidator().validate(lines, template, template_obj)
-    language = str(template.get("language", "zh"))
-    syllable_counts = [
-        len(analyze_line(line, language)) if line else 0 for line in lines
-    ]
+    try:
+        result = MeterValidator().validate(lines, template, template_obj)
+        language = str(template.get("language", "zh"))
+        syllable_counts = [
+            len(analyze_line(line, language)) if line else 0 for line in lines
+        ]
+    except Exception as e:  # noqa: BLE001 - custom validator runtime error
+        return jsonify({"status": "error", "message": str(e)}), 500
     return jsonify(
         {
             "status": "ok",
@@ -2035,24 +2539,34 @@ def _init_history_db() -> None:
     """Initialize the history table (idempotent)."""
     import sqlite3
 
-    hdb = get_history_db_path()
-    hdb.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(hdb))
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        topic TEXT,
-        template_name TEXT,
-        poem TEXT,
-        created_at TEXT DEFAULT (datetime('now','localtime')),
-        pinned INTEGER NOT NULL DEFAULT 0
-    )"""
-    )
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(history)")}
-    if "pinned" not in columns:
-        conn.execute("ALTER TABLE history ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
-    conn.commit()
-    conn.close()
+    with _history_db_lock:
+        hdb = get_history_db_path()
+        hdb.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(hdb))
+        try:
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                topic TEXT,
+                template_name TEXT,
+                poem TEXT,
+                created_at TEXT DEFAULT (datetime('now','localtime')),
+                pinned INTEGER NOT NULL DEFAULT 0
+            )"""
+            )
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(history)")}
+            if "pinned" not in columns:
+                try:
+                    conn.execute(
+                        "ALTER TABLE history ADD COLUMN pinned INTEGER NOT NULL "
+                        "DEFAULT 0"
+                    )
+                except sqlite3.OperationalError as e:
+                    if "duplicate column name" not in str(e).lower():
+                        raise
+            conn.commit()
+        finally:
+            conn.close()
 
 
 @app.route("/api/history", methods=["GET"])
@@ -2065,24 +2579,35 @@ def api_get_history() -> Any:
     """
     import sqlite3
 
-    _init_history_db()
-    hdb = get_history_db_path()
-    query = request.args.get("q", "").strip()
-    conn = sqlite3.connect(str(hdb))
-    if query:
-        pattern = f"%{query}%"
-        rows = conn.execute(
-            "SELECT id, topic, template_name, poem, created_at, pinned "
-            "FROM history WHERE topic LIKE ? OR template_name LIKE ? "
-            "OR poem LIKE ? ORDER BY pinned DESC, id DESC LIMIT 50",
-            (pattern, pattern, pattern),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT id, topic, template_name, poem, created_at, pinned "
-            "FROM history ORDER BY pinned DESC, id DESC LIMIT 50"
-        ).fetchall()
-    conn.close()
+    try:
+        _init_history_db()
+        hdb = get_history_db_path()
+        query = request.args.get("q", "").strip()
+        conn = sqlite3.connect(str(hdb))
+        try:
+            if query:
+                escaped = (
+                    query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                )
+                pattern = f"%{escaped}%"
+                rows = conn.execute(
+                    "SELECT id, topic, template_name, poem, created_at, pinned "
+                    "FROM history WHERE topic LIKE ? ESCAPE '\\' "
+                    "OR template_name LIKE ? ESCAPE '\\' "
+                    "OR poem LIKE ? ESCAPE '\\' "
+                    "ORDER BY pinned DESC, id DESC LIMIT 50",
+                    (pattern, pattern, pattern),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, topic, template_name, poem, created_at, pinned "
+                    "FROM history ORDER BY pinned DESC, id DESC LIMIT 50"
+                ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.error("History read failed: %s", e)
+        return jsonify({"status": "error", "message": str(e)}), 500
     return jsonify(
         [
             {
@@ -2121,12 +2646,26 @@ def api_pin_history() -> Any:
         record_id = int(str(data.get("id")))
     except TypeError, ValueError:
         return jsonify({"status": "error", "message": "Invalid record id"}), 400
-    pinned = bool(data.get("pinned"))
-    _init_history_db()
-    conn = sqlite3.connect(str(get_history_db_path()))
-    conn.execute("UPDATE history SET pinned = ? WHERE id = ?", (int(pinned), record_id))
-    conn.commit()
-    conn.close()
+    pinned_value = data.get("pinned")
+    if not isinstance(pinned_value, bool):
+        return jsonify({"status": "error", "message": "pinned must be a boolean"}), 400
+    pinned = pinned_value
+    try:
+        _init_history_db()
+        conn = sqlite3.connect(str(get_history_db_path()))
+        try:
+            cursor = conn.execute(
+                "UPDATE history SET pinned = ? WHERE id = ?",
+                (int(pinned), record_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.error("History pin failed: %s", e)
+        return jsonify({"status": "error", "message": str(e)}), 500
+    if cursor.rowcount == 0:
+        return jsonify({"status": "error", "message": "Record not found"}), 404
     return jsonify({"status": "ok", "pinned": pinned})
 
 
@@ -2151,19 +2690,25 @@ def api_save_history() -> Any:
     if not isinstance(data, dict):
         return jsonify({"status": "error", "message": "Invalid request format"}), 400
 
-    _init_history_db()
-    hdb = get_history_db_path()
-    conn = sqlite3.connect(str(hdb))
-    conn.execute(
-        "INSERT INTO history (topic, template_name, poem) VALUES (?, ?, ?)",
-        (
-            str(data.get("topic", "")),
-            str(data.get("template_name", "")),
-            str(data.get("poem", "")),
-        ),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        _init_history_db()
+        hdb = get_history_db_path()
+        conn = sqlite3.connect(str(hdb))
+        try:
+            conn.execute(
+                "INSERT INTO history (topic, template_name, poem) VALUES (?, ?, ?)",
+                (
+                    str(data.get("topic", "")),
+                    str(data.get("template_name", "")),
+                    str(data.get("poem", "")),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.error("History save failed: %s", e)
+        return jsonify({"status": "error", "message": str(e)}), 500
     logger.info(
         "History record saved: %s (%s)",
         data.get("template_name", ""),
@@ -2231,9 +2776,17 @@ def main() -> None:
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
     try:
+        host = os.environ.get("STANZAWEAVER_HOST", "127.0.0.1").strip()
+        if host in ("", "0.0.0.0", "::"):
+            host = "127.0.0.1"
+        try:
+            port = int(os.environ.get("STANZAWEAVER_PORT", "5000"))
+        except ValueError:
+            port = 5000
+        url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         window = webview.create_window(
             "StanzaWeaver",
-            "http://127.0.0.1:5000",
+            f"http://{url_host}:{port}",
             width=900,
             height=700,
             min_size=(700, 500),

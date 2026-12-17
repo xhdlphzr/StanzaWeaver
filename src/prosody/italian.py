@@ -39,6 +39,41 @@ _DIPHTHONGS: set[str] = {
 _ACCENTED_VOWELS: set[str] = set("àèéìòóù")
 _APOSTROPHE_RE = re.compile(r"^[a-zA-ZàèéìòóùÀÈÉÌÒÓÙ]*['’]")
 _WORD_SPLIT_RE = re.compile(r"[^a-zA-ZàèéìòóùÀÈÉÌÒÓÙ0-9'’\-]+")
+#: Rising diphthongs: the stress falls on the second vowel, so the leading
+#: glide is not part of the rhyme tail (fiore -> "ore", like amore).
+_ASCENDING_DIPHTHONGS: frozenset[str] = frozenset(
+    {"ia", "ie", "io", "iu", "ua", "ue", "uo", "ui"}
+)
+
+
+def rhyme_tail(syllables: list[Syllable]) -> str:
+    """Return the Italian rhyme tail from the last stressed vowel to line end.
+
+    The tail includes the stressed nucleus (minus a leading glide in a rising
+    diphthong), its coda and all following syllables. When no syllable is
+    marked stressed, the last syllable is used.
+
+    Args:
+        syllables: Syllables of one line.
+
+    Returns:
+        Rhyme tail string; empty when there are no syllables.
+
+    """
+    if not syllables:
+        return ""
+    stress_idx = len(syllables) - 1
+    for idx in range(len(syllables) - 1, -1, -1):
+        if syllables[idx].attributes.get("stress") == "heavy":
+            stress_idx = idx
+            break
+    syl = syllables[stress_idx]
+    nucleus = syl.nucleus
+    if nucleus in _ASCENDING_DIPHTHONGS:
+        nucleus = nucleus[1:]
+    tail = nucleus + syl.coda
+    tail += "".join(s.nucleus + s.coda for s in syllables[stress_idx + 1 :])
+    return tail
 
 
 class ItalianAnalyzer(SyllableAnalyzer):
@@ -170,7 +205,7 @@ class ItalianAnalyzer(SyllableAnalyzer):
         if accent_idx >= 0:
             stress_idx = accent_idx
         elif word[-1] not in _VOWELS:
-            if len(word) >= 2 and word[-2] not in _VOWELS:
+            if n >= 2 and len(word) >= 2 and word[-2] not in _VOWELS:
                 stress_idx = n - 2
             else:
                 stress_idx = n - 1

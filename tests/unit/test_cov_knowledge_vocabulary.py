@@ -161,9 +161,9 @@ def test_search_no_constraints(vocab_db: Path) -> None:
     results = search_words("en", limit=20)
     texts = {r["text"] for r in results}
     assert texts == {"CAT", "HELLO"}
-    # HELLO has no syllables -> rebuild placeholder syllables
+    # HELLO has no syllables -> zero-syllable word remains empty
     hello = next(r for r in results if r["text"] == "HELLO")
-    assert hello["syllables"][0]["nucleus"] == "?"
+    assert hello["syllables"] == []
 
 
 def test_search_empty_syllables_json_branch(vocab_db: Path) -> None:

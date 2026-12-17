@@ -45,7 +45,8 @@ INSTALLER_PATTERNS: dict[str, str] = {
 
 FetchJson = Callable[[], dict[str, Any]]
 
-_CACHE: tuple[float, str, str, dict[str, Any]] | None = None
+#: ``(checked_at, token, channel, current_version, result)``.
+_CACHE: tuple[float, str, str, str, dict[str, Any]] | None = None
 
 
 class UpdateError(RuntimeError):
@@ -208,6 +209,27 @@ def find_installer_asset(
     return None
 
 
+def _asset_version(payload: dict[str, Any]) -> str:
+    """Return the raw release version used in CI-built asset filenames.
+
+    Build scripts name assets with the raw ``pyproject.toml`` version string,
+    whereas :class:`packaging.version.Version` normalizes non-canonical
+    spellings (for example ``6.5.0-1`` becomes ``6.5.0.post1``). Asset lookup
+    therefore uses the raw tag (without a leading ``v``), not ``str(latest)``.
+
+    Args:
+        payload: GitHub release JSON.
+
+    Returns:
+        The tag with surrounding whitespace and one leading ``v`` removed.
+    """
+    raw = payload.get("tag_name")
+    if not isinstance(raw, str):
+        return ""
+    value = raw.strip()
+    return value.removeprefix("v")
+
+
 def _build_result(
     payload: dict[str, Any],
     current_version: str,
@@ -234,8 +256,12 @@ def _build_result(
     latest = parse_version(payload.get("tag_name"))
     assert latest is not None  # guaranteed by is_release_allowed
     current = parse_version(current_version)
+    current_valid = current is not None and current != Version("0.0.0")
     platform_name = detect_platform()
-    installer = find_installer_asset(payload.get("assets"), platform_name, str(latest))
+    asset_version = _asset_version(payload)
+    installer = find_installer_asset(
+        payload.get("assets"), platform_name, asset_version
+    )
     installer_url = None
     if installer is not None:
         raw_url = installer.get("browser_download_url")
@@ -247,10 +273,11 @@ def _build_result(
         "status": "ok",
         "current_version": current_version,
         "latest_version": str(latest),
-        "available": current is None or latest > current,
+        "current_version_valid": current_valid,
+        "available": current_valid and current is not None and latest > current,
         "platform": platform_name,
         "installer_name": (
-            INSTALLER_PATTERNS[platform_name].format(version=str(latest))
+            INSTALLER_PATTERNS[platform_name].format(version=asset_version)
             if platform_name in INSTALLER_PATTERNS
             else None
         ),
@@ -268,6 +295,7 @@ def check_for_update(
     now: float | None = None,
     token: str = "",
     channel: str = "stable",
+    force: bool = False,
 ) -> dict[str, Any]:
     """Check GitHub Releases for a newer version.
 
@@ -277,6 +305,7 @@ def check_for_update(
         now: Optional monotonic-style timestamp used by tests.
         token: Optional GitHub API token used to raise rate limits.
         channel: Update channel (``stable`` or ``prerelease``).
+        force: Bypass a warm cache entry (used by an explicit manual refresh).
 
     Returns:
         Update result dictionary with ``status``, ``available`` and links.
@@ -290,17 +319,25 @@ def check_for_update(
     normalized_token = token.strip()
     normalized_channel = normalize_channel(channel)
     if (
-        _CACHE is not None
+        not force
+        and _CACHE is not None
         and _CACHE[1] == normalized_token
         and _CACHE[2] == normalized_channel
-        and moment - _CACHE[0] < CACHE_TTL
+        and _CACHE[3] == current_version
+        and 0 <= moment - _CACHE[0] < CACHE_TTL
     ):
-        return dict(_CACHE[3])
+        return dict(_CACHE[4])
     payload = (
         fetch()
         if fetch is not None
         else _fetch_latest_release(normalized_token, normalized_channel)
     )
     result = _build_result(payload, current_version, channel=normalized_channel)
-    _CACHE = (moment, normalized_token, normalized_channel, dict(result))
+    _CACHE = (
+        moment,
+        normalized_token,
+        normalized_channel,
+        current_version,
+        dict(result),
+    )
     return result

@@ -1075,6 +1075,13 @@
         socket.on("manual_edit_error", function (data) {
           document.getElementById("poem-editor-errors").textContent =
             (data.errors || []).join("\n");
+          document.getElementById("poem-editor-status").textContent = t(
+            "editor.invalid",
+          );
+          document
+            .getElementById("poem-editor-modal")
+            .classList.remove("hidden");
+          showToast(t("editor.invalid"), "error");
         });
         socket.on("done", handleDone);
         socket.on("sequence_progress", handleSequenceProgress);
@@ -2534,6 +2541,9 @@
         fetch("/api/config", { headers: csrfHeaders() })
           .then((r) => r.json())
           .then((cfg) => {
+            if (!cfg || !cfg.writer || !cfg.checker) {
+              throw new Error((cfg && cfg.message) || "Unable to load config");
+            }
             document.getElementById("cfg-writer-url").value =
               cfg.writer.base_url;
             document.getElementById("cfg-writer-key").value =
@@ -2560,6 +2570,13 @@
               cfg.update_channel || "stable";
             document.getElementById("cfg-language").value =
               cfg.language || "zh";
+          })
+          .catch(function (err) {
+            showToast(
+              (err && err.message) || t("toast.error_default"),
+              "error",
+            );
+            closeConfig();
           });
         document.getElementById("config-modal").classList.remove("hidden");
       }
@@ -2599,15 +2616,29 @@
           body: JSON.stringify(data),
         })
           .then((r) => r.json())
-          .then(() => {
+          .then((resp) => {
+            if (!resp || resp.status !== "ok") {
+              showToast(
+                (resp && resp.message) || t("toast.error_default"),
+                "error",
+              );
+              return;
+            }
             closeConfig();
             if (data.language !== prevLang) {
               location.reload();
             } else {
               showToast(t("toast.config_saved"), "success");
               // Re-check connectivity after saving (canceling does not trigger).
-              updateLLMStatus({ writer: "checking", checker: "checking" });
+              updateLLMStatus({
+                writer: "checking",
+                checker: "checking",
+                editor: "checking",
+              });
             }
+          })
+          .catch(function () {
+            showToast(t("toast.error_default"), "error");
           });
       }
 
@@ -2638,13 +2669,18 @@
         }
         var text = parts.join("\n");
         if (!text) return;
-        navigator.clipboard.writeText(text).then(function () {
-          var btn = document.getElementById("btn-copy");
-          btn.textContent = "\u2714";
-          setTimeout(function () {
-            btn.textContent = "\uD83D\uDCCB";
-          }, 1500);
-        });
+        navigator.clipboard
+          .writeText(text)
+          .then(function () {
+            var btn = document.getElementById("btn-copy");
+            btn.textContent = "\u2714";
+            setTimeout(function () {
+              btn.textContent = "\uD83D\uDCCB";
+            }, 1500);
+          })
+          .catch(function () {
+            showToast(t("toast.error_default"), "error");
+          });
       }
 
       function pinHistory(item) {
@@ -2660,7 +2696,14 @@
             return r.json();
           })
           .then(function (resp) {
-            if (resp && resp.status === "ok") openHistory();
+            if (resp && resp.status === "ok") {
+              openHistory();
+            } else {
+              showToast(
+                (resp && resp.message) || t("toast.error_default"),
+                "error",
+              );
+            }
           })
           .catch(function () {
             showToast(t("toast.error_default"), "error");
@@ -2696,7 +2739,10 @@
           ctx.fillText(line, width / 2, 210 + index * bodyLineHeight);
         });
         canvas.toBlob(function (blob) {
-          if (!blob) return;
+          if (!blob) {
+            showToast(t("toast.error_default"), "error");
+            return;
+          }
           const link = document.createElement("a");
           link.href = URL.createObjectURL(blob);
           link.download = "stanzaweaver-history-" + item.id + ".png";
@@ -2732,7 +2778,7 @@
             lastTitle,
             data.formatted_poem,
             lastPoem,
-            true,
+            data.centered !== false,
             true,
           );
         }
@@ -2807,19 +2853,8 @@
             return line.trim().length > 0;
           });
         if (!lines.length) return;
-        lastTitle = title;
-        lastPoem = title ? [title].concat(lines) : lines;
-        renderPoemContent(
-          document.getElementById("poem-display"),
-          title,
-          "",
-          lines,
-          true,
-          true,
-        );
         socket.emit("manual_edit", { title: title, lines: lines });
-        closePoemEditor();
-        applyButtonStates();
+        document.getElementById("poem-editor-errors").textContent = "";
       }
 
       function handleManualEditSaved(data) {
@@ -2831,10 +2866,11 @@
             lastTitle,
             data.formatted_poem,
             lastPoem,
-            true,
+            data.centered !== false,
             true,
           );
         }
+        closePoemEditor();
         showToast(t("editor.saved"), "success");
         applyButtonStates();
       }

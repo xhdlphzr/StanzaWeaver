@@ -8,15 +8,26 @@ lists, and writes them to SQLite. A dataset already imported is skipped (the
 meta table records the version).
 """
 
+import copy
+import gzip
+import http.client
 import re
+import sqlite3
 import urllib.request
+import xml.etree.ElementTree as ET
 from logging import Logger
+from typing import Any
 
 from ..logging_setup import get_logger
 from ..models.syllable import Syllable
 from ..models.word import Word
 from ..prosody.chinese import CHINESE_INITIALS, FINAL_TO_PARTS
-from .vocabulary import get_db_path, init_db, insert_words, set_en_pron
+from .vocabulary import (
+    get_db_path,
+    init_db,
+    insert_words,
+    set_en_pron_batch,
+)
 
 # Restore y/w zero-initial spellings to pypinyin-style finals so they stay
 # consistent with the real-time analysis in prosody/chinese.py
@@ -47,6 +58,37 @@ _YW_MAP: dict[str, str] = {
 
 logger: Logger = get_logger(__name__)
 
+#: Per-language status of the latest import pass.
+_import_status: dict[str, Any] = {"languages": {}, "failures": []}
+
+
+def get_import_status() -> dict[str, Any]:
+    """Return a defensive copy of the latest import status.
+
+    Returns:
+        Dictionary with ``languages`` status mapping and ``failures`` list.
+    """
+    return copy.deepcopy(_import_status)
+
+
+def _download_bytes(url: str, timeout: int = 10) -> bytes | None:
+    """Download raw resource bytes, returning None on any network error.
+
+    Args:
+        url: Resource URL.
+        timeout: Socket timeout in seconds.
+
+    Returns:
+        Raw bytes, or None when the request failed.
+    """
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+        return bytes(raw)
+    except OSError, http.client.HTTPException, EOFError, ValueError:
+        return None
+
 
 def _download_text(url: str, timeout: int = 10) -> str | None:
     """Download a text resource (return None on failure).
@@ -61,13 +103,10 @@ def _download_text(url: str, timeout: int = 10) -> str | None:
         Text content; None on failure.
 
     """
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = resp.read().decode("utf-8", errors="replace")
-            return str(data)
-    except OSError:
+    raw = _download_bytes(url, timeout=timeout)
+    if raw is None:
         return None
+    return raw.decode("utf-8", errors="replace")
 
 
 def _dataset_key(name: str) -> str:
@@ -128,31 +167,30 @@ def _set_dataset(lang: str, name: str) -> None:
     conn.close()
 
 
-def _import_chinese() -> None:
+def _import_chinese() -> bool:
     """Import CC-CEDICT (Chinese entries).
 
     Each reading of a polyphonic character becomes its own record.
     """
     if _check_dataset("zh", "CC-CEDICT"):
         logger.info("[zh] data already present, skipping")
-        return
-    import gzip
+        return True
 
     batch: list[Word] = []
     total = 0
+    raw = _download_bytes(
+        "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
+        timeout=60,
+    )
+    if raw is None:
+        logger.warning("[zh] CC-CEDICT download failed")
+        return False
     try:
-        req = urllib.request.Request(
-            "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            raw = gzip.decompress(resp.read())
-            text = raw.decode("utf-8", errors="replace")
-    except OSError as e:
-        # Network/decompression failure (URLError/HTTPError/BadGzipFile are all
-        # OSError subclasses)
+        text = gzip.decompress(raw).decode("utf-8", errors="replace")
+    except Exception as e:  # noqa: BLE001 - corrupt/truncated compressed payload
         logger.warning("[zh] CC-CEDICT error: %s", e)
-        return
+        return False
+    _sqlite_delete("zh")
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
@@ -199,6 +237,7 @@ def _import_chinese() -> None:
     if total > 0:
         _set_dataset("zh", "CC-CEDICT")
     logger.info("[zh@CC-CEDICT] %d", total)
+    return total > 0
 
 
 def _parse_pinyin(raw_list: list[str]) -> list[Syllable]:
@@ -215,10 +254,10 @@ def _parse_pinyin(raw_list: list[str]) -> list[Syllable]:
     results: list[Syllable] = []
     for raw in raw_list:
         tone_num = ""
-        base = raw.lower().rstrip("012 ")
+        base = raw.lower().replace("ü", "v").rstrip("012 ")
         if raw and raw[-1].isdigit():
             tone_num = raw[-1]
-            base = raw[:-1].lower()
+            base = raw[:-1].lower().replace("ü", "v")
         onset = ""
         final_part = base
         for init in sorted(CHINESE_INITIALS, key=len, reverse=True):
@@ -244,6 +283,19 @@ def _parse_pinyin(raw_list: list[str]) -> list[Syllable]:
     return results
 
 
+def _parse_pinyin_for_word(word: str, raw_list: list[str]) -> list[Syllable]:
+    """Parse pinyin readings for one imported word.
+
+    Args:
+        word: Word text being imported.
+        raw_list: Raw pinyin readings.
+
+    Returns:
+        Parsed syllable list, normalized to match the live analyzer.
+    """
+    return _parse_pinyin(raw_list)
+
+
 def _sqlite_delete(lang: str) -> None:
     """Delete word entries for one language.
 
@@ -251,39 +303,52 @@ def _sqlite_delete(lang: str) -> None:
         lang: Language code.
 
     """
-    import sqlite3
-
     conn = sqlite3.connect(str(get_db_path()))
-    conn.execute("DELETE FROM words WHERE language = ?", (lang,))
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("DELETE FROM words WHERE language = ?", (lang,))
+        if lang == "en":
+            conn.execute("DELETE FROM en_pron")
+        conn.commit()
+    finally:
+        conn.close()
 
 
 # ── English: CMUdict ──
 
 
-def _import_english() -> None:
+def _import_english() -> bool:
     """Import CMUdict (English; each pronunciation variant becomes its own record).
 
     Secondary stress is recorded as ``heavy``.
     """
     if _check_dataset("en", "CMUdict"):
         logger.info("[en] data already present, skipping")
-        return
+        return True
     try:
         import nltk  # type: ignore[import-untyped]
 
         nltk.data.find("corpora/cmudict.zip")
     except LookupError:
-        nltk.download("cmudict", quiet=True)
-    from nltk.corpus import cmudict  # type: ignore[import-untyped]
+        downloaded = nltk.download("cmudict", quiet=True)
+        if downloaded is False:
+            logger.warning("[en] CMUdict download failed")
+            return False
+    try:
+        from nltk.corpus import cmudict  # type: ignore[import-untyped]
+
+        cmudict_data = cmudict.dict()
+    except (ImportError, LookupError, OSError) as e:
+        logger.warning("[en] CMUdict unavailable: %s", e)
+        return False
 
     from ..prosody.english import EnglishAnalyzer
 
     en_analyzer = EnglishAnalyzer()
     batch: list[Word] = []
+    pron_batch: list[tuple[str, list[list[str]]]] = []
     total = 0
-    for word, pron_list in cmudict.dict().items():
+    _sqlite_delete("en")
+    for word, pron_list in cmudict_data.items():
         key = str(word).lower()
         if not key.isalpha():
             continue
@@ -304,18 +369,24 @@ def _import_english() -> None:
                     insert_words(batch)
                     batch.clear()
         if pron_holder:
-            set_en_pron(key, pron_holder)
+            pron_batch.append((key, pron_holder))
+            if len(pron_batch) >= 500:
+                set_en_pron_batch(list(pron_batch))
+                pron_batch.clear()
     if batch:
         insert_words(batch)
+    if pron_batch:
+        set_en_pron_batch(list(pron_batch))
     if total > 0:
         _set_dataset("en", "CMUdict")
     logger.info("[en@CMUdict] %d", total)
+    return total > 0
 
 
 # ── French: Lexique ──
 
 
-def _import_french() -> None:
+def _import_french() -> bool:
     """Import Lexique382 (French word forms).
 
     The real syllable structure is derived by FrenchAnalyzer.
@@ -325,7 +396,7 @@ def _import_french() -> None:
     _fr_analyzer = FrenchAnalyzer()
     if _check_dataset("fr", "Lexique382"):
         logger.info("[fr] data already present, skipping")
-        return
+        return True
     text = _download_text(
         "http://www.lexique.org/databases/Lexique382/Lexique382.tsv", timeout=15
     )
@@ -333,6 +404,7 @@ def _import_french() -> None:
     if text:
         lines = text.splitlines()
         if len(lines) > 1:
+            _sqlite_delete("fr")
             hdr = lines[0].split("\t")
             wc = next((i for i, h in enumerate(hdr) if h.lower() == "ortho"), 0)
             sc = next(
@@ -386,104 +458,123 @@ def _import_french() -> None:
     if total > 0:
         _set_dataset("fr", "Lexique382")
     logger.info("[fr@Lexique] %d", total)
+    return total > 0
 
 
 # ── Italian: GLAW-IT ──
 
-_GLAWIT_URL = "http://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2"
+_GLAWIT_URL = "https://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2"
 
 
-def _import_italian() -> None:
+def _import_italian() -> bool:
     """Import GLAW-IT (Italian word forms and meanings)."""
     if _check_dataset("it", "GLAW-IT"):
         logger.info("[it] data already present, skipping")
-        return
+        return True
     import bz2
 
     from ..prosody.italian import ItalianAnalyzer
+
+    raw = _download_bytes(_GLAWIT_URL, timeout=120)
+    if raw is None:
+        logger.warning("[it] GLAW-IT download failed")
+        return False
+    try:
+        if raw[:3] == b"BZh":
+            raw = bz2.decompress(raw)
+        text = raw.decode("utf-8", errors="replace")
+        root = ET.fromstring(text)
+    except Exception as e:  # noqa: BLE001 - corrupt/truncated payload or XML
+        logger.warning("[it] GLAW-IT error: %s", e)
+        return False
+    articles = list(root.iter("article"))
+    if not articles:
+        logger.warning("[it] GLAW-IT contained no articles")
+        return False
 
     analyzer = ItalianAnalyzer()
     seen: set[str] = set()
     batch: list[Word] = []
     total = 0
-    try:
-        req = urllib.request.Request(_GLAWIT_URL, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            raw = resp.read()
-            if raw[:3] == b"BZh":
-                raw = bz2.decompress(raw)
-            text = raw.decode("utf-8", errors="replace")
-    except OSError as e:
-        # Network/decompression failure (URLError/HTTPError/OSError subclasses)
-        logger.warning("[it] GLAW-IT error: %s", e)
-        text = None
-    if text:
-        titles = list(re.finditer(r"<title>([^<]+)</title>", text))
-        glosses = list(re.finditer(r"<txt>([^<]+)</txt>", text))
-        gloss_idx = 0
-        for tm in titles:
-            w = tm.group(1).strip().lower()
-            if not w or w in seen:
+
+    def _syllables(word: str) -> list[Syllable]:
+        """Compute syllables, falling back to placeholder syllables."""
+        syls = analyzer._syllabify_word(word)
+        if not syls:
+            count = max(analyzer.count_syllables_in_word(word), 1)
+            syls = [
+                Syllable(
+                    nucleus="?",
+                    attributes={"tone": "", "stress": "", "length": ""},
+                )
+                for _ in range(count)
+            ]
+        return syls
+
+    def _append(word: str, meaning: str) -> None:
+        """Append one unique word to the batch and flush if needed."""
+        nonlocal total
+        w = word.strip().lower()
+        if not w or w in seen:
+            return
+        seen.add(w)
+        batch.append(
+            Word(text=w, language="it", syllables=_syllables(w), meaning=meaning)
+        )
+        total += 1
+        if len(batch) >= 500:
+            insert_words(batch)
+            batch.clear()
+
+    _sqlite_delete("it")
+    for article in articles:
+        title_el = article.find("title")
+        title = ""
+        if title_el is not None and title_el.text:
+            title = title_el.text.strip()
+        if not title:
+            continue
+        meaning = ""
+        for definitions in article.iter("definitions"):
+            gloss = definitions.find(".//gloss")
+            if gloss is None:
                 continue
-            seen.add(w)
-            meaning = ""
-            while gloss_idx < len(glosses) and glosses[gloss_idx].start() < tm.start():
-                gloss_idx += 1
-            if gloss_idx < len(glosses):
-                meaning = glosses[gloss_idx].group(1).strip()[:120]
-                gloss_idx += 1
-            syls = analyzer._syllabify_word(w)
-            if not syls:
-                syls = [
-                    Syllable(
-                        nucleus="?",
-                        attributes={"tone": "", "stress": "", "length": ""},
-                    )
-                    for _ in range(max(analyzer.count_syllables_in_word(w), 1))
-                ]
-            batch.append(Word(text=w, language="it", syllables=syls, meaning=meaning))
-            total += 1
-            if len(batch) >= 500:
-                insert_words(batch)
-                batch.clear()
-        for m in re.finditer(r'form="([^"]+)"', text):
-            w = m.group(1).strip().lower()
-            if w and w not in seen:
-                seen.add(w)
-                syls = analyzer._syllabify_word(w)
-                if not syls:
-                    syls = [
-                        Syllable(
-                            nucleus="?",
-                            attributes={"tone": "", "stress": "", "length": ""},
-                        )
-                        for _ in range(max(analyzer.count_syllables_in_word(w), 1))
-                    ]
-                batch.append(Word(text=w, language="it", syllables=syls, meaning=""))
-                total += 1
-                if len(batch) >= 500:
-                    insert_words(batch)
-                    batch.clear()
+            txt = gloss.find(".//txt")
+            text_value = txt.text if txt is not None and txt.text else ""
+            if not text_value:
+                text_value = "".join(gloss.itertext()).strip()
+            if text_value:
+                meaning = text_value.strip()[:120]
+                break
+        _append(title, meaning)
+        for element in article.iter():
+            form = element.attrib.get("form")
+            if form:
+                _append(form, "")
     if batch:
         insert_words(batch)
     if total > 0:
         _set_dataset("it", "GLAW-IT")
     logger.info("[it@GLAW-IT] %d", total)
+    return total > 0
 
 
 # ── Latin: Lewis & Short ──
 
-_LS_URL = "https://raw.githubusercontent.com/telemachus/plaintext-lewis-short/main/lewis-short.txt"
+_LS_URL = (
+    "https://raw.githubusercontent.com/josephholsten/"
+    "plaintext-lewis-short/master/lewis-short.txt"
+)
 
 
-def _import_latin() -> None:
+def _import_latin() -> bool:
     """Import Lewis & Short (Latin entries).
 
     Vowel length is judged by orthographic heuristics.
     """
     if _check_dataset("la", "Lewis-Short"):
         logger.info("[la] data already present, skipping")
-        return
+        return True
     from ..prosody.latin import LatinAnalyzer
 
     analyzer = LatinAnalyzer()
@@ -492,6 +583,7 @@ def _import_latin() -> None:
     total = 0
     text = _download_text(_LS_URL, timeout=60)
     if text:
+        _sqlite_delete("la")
         for line in text.splitlines():
             line = line.strip()
             if not line:
@@ -525,15 +617,40 @@ def _import_latin() -> None:
     if total > 0:
         _set_dataset("la", "Lewis-Short")
     logger.info("[la@L&S] %d", total)
+    return total > 0
 
 
-def import_all() -> None:
+def import_all() -> dict[str, Any]:
     """Import every language vocabulary (idempotent; imported datasets are skipped)."""
+    global _import_status
     init_db()
     logger.info("[StanzaWeaver] Importing vocabulary...")
-    _import_chinese()
-    _import_english()
-    _import_french()
-    _import_italian()
-    _import_latin()
+    languages: dict[str, dict[str, str]] = {}
+    failures: list[str] = []
+    steps: list[tuple[str, object]] = [
+        ("zh", _import_chinese),
+        ("en", _import_english),
+        ("fr", _import_french),
+        ("it", _import_italian),
+        ("la", _import_latin),
+    ]
+    for lang, importer_func in steps:
+        try:
+            result = importer_func()  # type: ignore[operator]
+            if result is False:
+                languages[lang] = {
+                    "status": "failed",
+                    "error": "dataset download or parsing failed",
+                }
+                failures.append(lang)
+            else:
+                languages[lang] = {"status": "ok", "error": ""}
+        except Exception as e:  # noqa: BLE001 - isolate language failures
+            logger.warning(
+                "[StanzaWeaver] Vocabulary import for %s failed: %s", lang, e
+            )
+            languages[lang] = {"status": "failed", "error": str(e)}
+            failures.append(lang)
+    _import_status = {"languages": languages, "failures": failures}
     logger.info("[StanzaWeaver] Ready")
+    return get_import_status()

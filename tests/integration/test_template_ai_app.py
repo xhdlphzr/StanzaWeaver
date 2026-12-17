@@ -39,7 +39,9 @@ def _csrf_headers() -> dict[str, str]:
 
 def _sio_client() -> Any:
     """Create a SocketIO test client."""
-    return app_module.socketio.test_client(app_module.app)
+    return app_module.socketio.test_client(
+        app_module.app, auth={"csrf_token": app_module._CSRF_TOKEN}
+    )
 
 
 _RECEIVED: dict[int, list[dict[str, Any]]] = {}
@@ -487,7 +489,7 @@ def _structural_rules() -> dict[str, Any]:
 
 
 def test_build_code_with_structural_rules() -> None:
-    """Structural-rule source imports the generic checker and skips generic rhyme."""
+    """Structural-rule source keeps enforcing an explicitly supplied rhyme scheme."""
     alternatives = [[[_cell("平"), _cell()], [_cell("仄"), _cell()]]]
     code = app_module._build_custom_template_code(
         name="数据化结构",
@@ -508,7 +510,8 @@ def test_build_code_with_structural_rules() -> None:
     assert "from .structural import check_structural_rules" in code
     assert "check_structural_rules(" in code
     assert '"forbid_sanpingwei": True' in code or "'forbid_sanpingwei': True" in code
-    assert "check_rhyme_scheme" not in code
+    assert "from .rhyme import check_rhyme_scheme" in code
+    assert "check_rhyme_scheme(" in code
 
 
 def test_build_code_with_rule_note() -> None:
@@ -1108,10 +1111,7 @@ def test_route_create_bad_rhyme_scheme(client: FlaskClient) -> None:
 def test_route_create_alternatives_with_non_list_entries(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Non-list entries in alternatives are tolerated as empty tables."""
-    _patch_write(monkeypatch)
-    _patch_register(monkeypatch, [])
-    monkeypatch.setattr(app_module.socketio, "emit", lambda *a, **k: None)
+    """Non-list entries in alternatives are malformed and rejected as JSON 400."""
     resp = client.post(
         "/api/templates/custom",
         json={
@@ -1124,7 +1124,9 @@ def test_route_create_alternatives_with_non_list_entries(
         },
         headers=_csrf_headers(),
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 400
+    assert resp.is_json
+    assert "constraint" in resp.get_json()["message"].lower()
 
 
 # --------------------------------------------------------------------------- #

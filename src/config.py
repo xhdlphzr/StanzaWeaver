@@ -4,12 +4,30 @@
 """Application configuration (multi-endpoint LLM).
 
 The config file lives at ~/.stanza_weaver/config.json (mode 0600).
+
+Writes are atomic and synchronized: an in-process re-entrant lock plus a
+cross-process file lock serialize the read-merge-write cycle, and the new
+document is written to a temporary file before replacing the old one. A
+corrupt or non-object file is backed up as ``config.json.corrupt`` and treated
+as empty. Callers that need to validate several fields together can use
+:meth:`Config.transaction`.
 """
 
+from __future__ import annotations
+
+import copy
 import json
+import logging
 import os
+import shutil
+import tempfile
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+from filelock import FileLock
 
 DEFAULT_WRITER: dict[str, Any] = {
     "base_url": "https://api.openai.com/v1",
@@ -30,6 +48,18 @@ DEFAULT_EDITOR: dict[str, Any] = {
 }
 
 LLMEndpoint = dict[str, str]
+
+#: Suffix appended to the config filename when an unreadable document is kept.
+CORRUPT_SUFFIX = ".corrupt"
+
+#: Maximum number of seconds to wait for the cross-process config lock.
+_LOCK_TIMEOUT = 5.0
+
+#: Serializes loads/saves/transactions in this process. FileLock handles
+#: other processes; this re-entrant lock keeps threads from interleaving.
+_IO_LOCK = threading.RLock()
+
+logger = logging.getLogger(__name__)
 
 
 def _default_config_path() -> Path:
@@ -54,29 +84,170 @@ class Config:
         """
         self._path = config_path or _default_config_path()
         self._data: dict[str, Any] = {}
+        #: Snapshot of what was last read from/written to disk. Used to merge
+        #: this instance's changes with changes made by another instance.
+        self._snapshot: dict[str, Any] | None = None
         self._loaded = False
+
+    @property
+    def _lock_path(self) -> Path:
+        """Return the sidecar path used for cross-process locking."""
+        return self._path.with_name(self._path.name + ".lock")
+
+    def _read_disk(self) -> tuple[dict[str, Any] | None, bool]:
+        """Read the config document.
+
+        Returns:
+            ``(data, corrupt)``. ``data`` is None when the file is missing or
+            unreadable; ``corrupt`` is True when the file exists but is not a
+            JSON object (including invalid JSON).
+
+        """
+        try:
+            raw_text = self._path.read_text(encoding="utf-8")
+        except OSError:
+            return None, False
+        try:
+            raw: Any = json.loads(raw_text)
+        except json.JSONDecodeError, ValueError:
+            return None, True
+        if not isinstance(raw, dict):
+            return None, True
+        return raw, False
+
+    def _backup_corrupt(self) -> None:
+        """Keep a copy of a corrupt/non-object config before it is replaced."""
+        backup = self._path.with_name(self._path.name + CORRUPT_SUFFIX)
+        try:
+            shutil.copy2(self._path, backup)
+        except OSError as exc:
+            logger.warning("Could not back up corrupt config %s: %s", self._path, exc)
+            return
+        logger.warning(
+            "Config file %s is corrupt or not a JSON object; backed up to %s",
+            self._path,
+            backup,
+        )
 
     def _ensure_loaded(self) -> None:
         """Lazy-load the config file (treat a corrupt file as an empty config)."""
         if self._loaded:
             return
-        if self._path.exists():
-            try:
-                with open(self._path, "r", encoding="utf-8") as f:
-                    self._data = json.load(f)
-            except json.JSONDecodeError, OSError:
-                self._data = {}
-        self._loaded = True
+        with _IO_LOCK:
+            if self._loaded:
+                return
+            data, corrupt = self._read_disk()
+            if corrupt:
+                self._backup_corrupt()
+            self._data = data if data is not None else {}
+            self._snapshot = copy.deepcopy(self._data)
+            self._loaded = True
 
-    def save(self) -> None:
-        """Write the config file back (mode 0600)."""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self._path, "w", encoding="utf-8") as f:
-            json.dump(self._data, f, indent=2, ensure_ascii=False)
+    def _write_atomic(self, data: dict[str, Any]) -> None:
+        """Write ``data`` to a temp file and atomically replace the config.
+
+        On any failure the original config file is left untouched and the
+        temporary file is removed. The final file is restricted to 0600 where
+        the platform supports it.
+
+        Args:
+            data: Config dictionary to persist.
+
+        Raises:
+            OSError: The temp file could not be written or replaced.
+            TypeError: ``data`` is not JSON-serializable.
+
+        """
+        parent = self._path.parent
+        fd, temp_name = tempfile.mkstemp(
+            prefix=f".{self._path.name}.", suffix=".tmp", dir=str(parent)
+        )
+        temp_path = Path(temp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2, ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, self._path)
+        except BaseException:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         try:
             os.chmod(self._path, 0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.warning("Could not restrict permissions on %s: %s", self._path, exc)
+
+    def _merge_with_disk(self, disk: dict[str, Any] | None) -> dict[str, Any]:
+        """Merge this instance's unsaved changes with the latest on-disk data.
+
+        Args:
+            disk: Latest valid on-disk document, or None when unavailable.
+
+        Returns:
+            The merged document to write.
+
+        """
+        snapshot = self._snapshot
+        if snapshot is None or disk is None:
+            return copy.deepcopy(self._data)
+        merged = copy.deepcopy(disk)
+        for key, value in self._data.items():
+            if key not in snapshot or snapshot[key] != value or key not in merged:
+                merged[key] = copy.deepcopy(value)
+        for key in snapshot:
+            if key not in self._data:
+                merged.pop(key, None)
+        return merged
+
+    def save(self) -> None:
+        """Write the config file back (atomic replace, mode 0600).
+
+        Existing on-disk values changed by another instance since this one
+        loaded are preserved unless this instance changed the same key.
+
+        Raises:
+            OSError: The config directory/file could not be written or locked.
+            TypeError: The config contains a non-JSON-serializable value.
+
+        """
+        self._ensure_loaded()
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with _IO_LOCK, FileLock(str(self._lock_path), timeout=_LOCK_TIMEOUT):
+            disk, corrupt = self._read_disk()
+            if corrupt:
+                self._backup_corrupt()
+                disk = None
+            merged = self._merge_with_disk(disk)
+            self._write_atomic(merged)
+            self._data = merged
+            self._snapshot = copy.deepcopy(merged)
+
+    @contextmanager
+    def transaction(self) -> Iterator[Config]:
+        """Group several config mutations and a save into one atomic attempt.
+
+        The in-memory data is restored if the body raises; the on-disk file is
+        only changed if the body calls :meth:`save`. The context holds the
+        in-process lock for its entire duration so concurrent saves cannot
+        interleave with the staged changes.
+
+        Yields:
+            This Config instance.
+
+        """
+        with _IO_LOCK:
+            self._ensure_loaded()
+            data_before = copy.deepcopy(self._data)
+            snapshot_before = copy.deepcopy(self._snapshot)
+            try:
+                yield self
+            except BaseException:
+                self._data = data_before
+                self._snapshot = snapshot_before
+                raise
 
     @property
     def writer(self) -> LLMEndpoint:

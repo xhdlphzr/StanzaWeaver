@@ -24,6 +24,7 @@ from ..models.syllable import Syllable
 from .base import SyllableAnalyzer
 
 _NUMBERS_RE = re.compile(r"\d+")
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9]+(?:'[a-z0-9]+)*")
 
 _VOWEL_PHONEMES = {
     "AA",
@@ -100,7 +101,7 @@ class EnglishAnalyzer(SyllableAnalyzer):
             unknown word returns an empty list.
 
         """
-        lowered = word.lower()
+        lowered = word.lower().replace("\u2019", "'").replace("\u2018", "'").strip("'-")
         from ..knowledge import vocabulary
 
         db_prons = vocabulary.get_en_pron(lowered)
@@ -144,7 +145,11 @@ class EnglishAnalyzer(SyllableAnalyzer):
             stressed syllable.
 
         """
-        prons = self._get_pronunciations(word)
+        normalized = word.lower().replace("\u2019", "'").replace("\u2018", "'")
+        normalized = normalized.strip("'-")
+        if "-" in normalized:
+            normalized = normalized.rsplit("-", 1)[-1]
+        prons = self._get_pronunciations(normalized)
         if not prons:
             return []
         result: list[str] = []
@@ -204,7 +209,8 @@ class EnglishAnalyzer(SyllableAnalyzer):
             Candidate division list (at least one element).
 
         """
-        words = [w for w in re.split(r"[^a-zA-Z0-9'-]+", line.lower()) if w]
+        normalized = line.lower().replace("\u2019", "'").replace("\u2018", "'")
+        words = _WORD_TOKEN_RE.findall(normalized)
         combos: list[list[Syllable]] = [[]]
         for w in words:
             variants = self.analyze_variants(w)

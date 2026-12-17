@@ -32,6 +32,48 @@ ChatResult = dict[str, Any]
 ChunkCallback = Callable[[str], None] | None
 
 
+def _parse_tool_arguments(raw: Any) -> tuple[dict[str, Any], str | None]:
+    """Parse raw tool-call arguments.
+
+    Args:
+        raw: Raw arguments string returned by the model.
+
+    Returns:
+        ``(arguments_dict, error)``; the dictionary is empty and error is set
+        when the payload is invalid JSON or not a JSON object.
+
+    """
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        return {}, f"Invalid JSON tool arguments: {exc}"
+    if not isinstance(parsed, dict):
+        return {}, "Tool arguments must be a JSON object"
+    return parsed, None
+
+
+def extract_tool_arguments(
+    tool_call: dict[str, Any],
+) -> tuple[dict[str, Any], str | None]:
+    """Validate one parsed tool call's arguments.
+
+    Args:
+        tool_call: Tool-call dictionary produced by ``LLMClient.chat``.
+
+    Returns:
+        ``(arguments_dict, error)``; the dictionary is empty and error is set
+        when the call carries a parse error or non-object arguments.
+
+    """
+    parse_error = tool_call.get("parse_error")
+    if parse_error:
+        return {}, str(parse_error)
+    arguments = tool_call.get("arguments")
+    if not isinstance(arguments, dict):
+        return {}, "Tool arguments must be a JSON object"
+    return arguments, None
+
+
 def _is_loopback(base_url: str) -> bool:
     """Check whether a URL is a loopback address.
 
@@ -122,17 +164,15 @@ class LLMClient:
 
         if msg.tool_calls:
             for tc in msg.tool_calls:
-                try:
-                    args = json.loads(tc.function.arguments)
-                except json.JSONDecodeError:
-                    args = {}
-                result["tool_calls"].append(
-                    {
-                        "id": tc.id,
-                        "name": tc.function.name,
-                        "arguments": args,
-                    }
-                )
+                args, parse_error = _parse_tool_arguments(tc.function.arguments)
+                entry: dict[str, Any] = {
+                    "id": tc.id,
+                    "name": tc.function.name,
+                    "arguments": args,
+                }
+                if parse_error:
+                    entry["parse_error"] = parse_error
+                result["tool_calls"].append(entry)
 
         return result
 

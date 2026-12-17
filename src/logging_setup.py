@@ -9,6 +9,9 @@
   overwritten, i.e. "new logs overwrite the oldest ones once the quota is
   reached, keeping a fixed number of backups".
 - Console output: kept as well (visible when the desktop app starts).
+- File logging is best-effort: if the log directory or file cannot be opened
+  (read-only home, permission error, path collision), setup falls back to
+  console logging instead of aborting application startup.
 - Each module gets a named logger via get_logger(__name__); the log directory
   can be overridden with the STANZAWEAVER_LOG_DIR environment variable.
 """
@@ -16,6 +19,7 @@
 import logging
 import logging.handlers
 import os
+import threading
 from pathlib import Path
 
 DEFAULT_DIR = Path.home() / ".stanza_weaver" / "logs"
@@ -27,6 +31,7 @@ _FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 _DATEFMT = "%Y-%m-%d %H:%M:%S"
 
 _configured = False
+_CONFIG_LOCK = threading.Lock()
 
 
 def get_logs_dir() -> Path:
@@ -42,6 +47,24 @@ def get_logs_dir() -> Path:
     return DEFAULT_DIR
 
 
+def _set_mode(path: Path, mode: int) -> bool:
+    """Restrict ``path`` to ``mode`` where the platform permits it.
+
+    Args:
+        path: File or directory path.
+        mode: Permission bits for ``os.chmod``.
+
+    Returns:
+        True when the chmod succeeded, False otherwise.
+
+    """
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        return False
+    return True
+
+
 def setup_logging(
     logs_dir: Path | None = None,
     level: int = logging.INFO,
@@ -51,7 +74,11 @@ def setup_logging(
     """Configure the global logging system (idempotent; first call wins).
 
     Mount both a RotatingFileHandler and a console StreamHandler on the root
-    logger; each module's named logger propagates to both.
+    logger; each module's named logger propagates to both. If the log
+    directory/file cannot be created, only the console handler is mounted and
+    a warning is emitted after setup — the function does not raise for
+    filesystem permission/layout problems, so logging problems cannot prevent
+    the application from starting.
 
     Args:
         logs_dir: Log directory (defaults to get_logs_dir()).
@@ -66,38 +93,63 @@ def setup_logging(
     global _configured
     if _configured:
         return logging.getLogger("stanzaweaver")
-    _configured = True
+    with _CONFIG_LOCK:
+        if _configured:
+            return logging.getLogger("stanzaweaver")
 
-    logs_dir = logs_dir or get_logs_dir()
-    logs_dir.mkdir(parents=True, exist_ok=True)
-    log_file = logs_dir / DEFAULT_FILENAME
+        logs_dir = logs_dir or get_logs_dir()
+        log_file = logs_dir / DEFAULT_FILENAME
+        formatter = logging.Formatter(_FORMAT, datefmt=_DATEFMT)
+        file_handler: logging.handlers.RotatingFileHandler | None = None
+        file_error: OSError | None = None
+        permission_error = False
 
-    formatter = logging.Formatter(_FORMAT, datefmt=_DATEFMT)
+        created_dir = not logs_dir.exists()
+        try:
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            if created_dir and not _set_mode(logs_dir, 0o700):
+                permission_error = True
+            file_handler = logging.handlers.RotatingFileHandler(
+                log_file,
+                maxBytes=max_bytes,
+                backupCount=backup_count,
+                encoding="utf-8",
+            )
+            file_handler.setFormatter(formatter)
+        except OSError as exc:
+            file_error = exc
+            file_handler = None
 
-    file_handler = logging.handlers.RotatingFileHandler(
-        log_file,
-        maxBytes=max_bytes,
-        backupCount=backup_count,
-        encoding="utf-8",
-    )
-    file_handler.setFormatter(formatter)
+        if file_handler is not None and not _set_mode(log_file, 0o600):
+            permission_error = True
 
-    console_handler = logging.StreamHandler()
-    console_handler.setFormatter(formatter)
+        root = logging.getLogger()
+        root.setLevel(level)
+        console_handler = logging.StreamHandler()
+        console_handler.setFormatter(formatter)
+        root.addHandler(console_handler)
+        if file_handler is not None:
+            root.addHandler(file_handler)
+        _configured = True
 
-    root = logging.getLogger()
-    root.setLevel(level)
-    root.addHandler(file_handler)
-    root.addHandler(console_handler)
-
-    app_logger = logging.getLogger("stanzaweaver")
-    app_logger.debug(
-        "Logging system initialized: %s (max_bytes=%s, backup_count=%s)",
-        log_file,
-        max_bytes,
-        backup_count,
-    )
-    return app_logger
+        app_logger = logging.getLogger("stanzaweaver")
+        if file_error is not None:
+            app_logger.warning(
+                "File logging unavailable (%s); using console logging only",
+                file_error,
+            )
+        elif permission_error:
+            app_logger.warning(
+                "Could not restrict log file permissions under %s", logs_dir
+            )
+        else:
+            app_logger.debug(
+                "Logging system initialized: %s (max_bytes=%s, backup_count=%s)",
+                log_file,
+                max_bytes,
+                backup_count,
+            )
+        return app_logger
 
 
 def get_logger(name: str) -> logging.Logger:

@@ -22,7 +22,7 @@ from ..tools.template_tools import (
     draft_from_payload,
     execute_template_tool,
 )
-from .base import LLMClient, Message
+from .base import LLMClient, Message, extract_tool_arguments
 
 #: Maximum number of tool rounds for the template editor AI.
 MAX_EDITOR_ROUNDS = 12
@@ -199,10 +199,11 @@ class TemplateEditorAI:
             submitted = False
             for tool_call in tool_calls:
                 name = str(tool_call["name"])
-                arguments = tool_call.get("arguments")
-                if not isinstance(arguments, dict):
-                    arguments = {}
-                result = execute_template_tool(draft, name, arguments)
+                arguments, argument_error = extract_tool_arguments(tool_call)
+                if argument_error is not None:
+                    result = {"error": f"Invalid {name} arguments: {argument_error}"}
+                else:
+                    result = execute_template_tool(draft, name, arguments)
                 results_by_id[str(tool_call["id"])] = result
                 push(
                     {

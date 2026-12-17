@@ -109,16 +109,18 @@ def test_elision_reduces_syllables() -> None:
     assert len(a.analyze_line("vita est")) == 2
 
 
-def test_hendecasyllabic_syllable5_long() -> None:
-    """Verify the hendecasyllable requires syllable 5 to be long."""
+def test_hendecasyllabic_syllable5_short() -> None:
+    """Verify the second-foot dactyl requires syllable 5 to be short."""
     t = HendecasyllabusTemplate()
-    # Constraint table row 5 (index 4) must be long.
+    # Foot 2 is a dactyl at positions 3-5 (long-short-short).
     cons = t.get_syllable_constraints()
-    assert cons[0][4]["attributes"]["length"] == "long"
-    # Build 11 syllables with syllable 5 short -> validate_full must report it.
+    assert cons[0][4]["attributes"]["length"] == "short"
+    # The final syllable is anceps.
+    assert cons[0][10] == {}
+    # A canonical line (foot 1 spondee, foot 2 dactyl, feet 3-5 trochees) passes.
     lengths = [
         "long",
-        "short",
+        "long",
         "long",
         "short",
         "short",
@@ -129,8 +131,8 @@ def test_hendecasyllabic_syllable5_long() -> None:
         "long",
         "short",
     ]
-    errs = t.validate_full(["parulapara"], [_syls(lengths)])
-    assert any("Syllable 5" in e for e in errs)
+    errs = t.validate_full(["a a a a a a a a a a a"], [_syls(lengths)])
+    assert errs == []
 
 
 def test_distichon_pentameter_caesura() -> None:

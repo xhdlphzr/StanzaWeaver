@@ -258,15 +258,18 @@ class TestLatinMclOnset:
         )
 
     def test_stellae_split(self) -> None:
-        """stellae: ste-llae (the double consonant ll goes to the next onset)."""
+        """stellae: stel-lae (the geminate ll is split across syllables)."""
         la = LatinAnalyzer()
         syls = la.analyze_word("stellae")
         assert len(syls) == 2
         assert syls[0].onset == "st", (
             f"stellae first-syllable onset should be 'st', got {syls[0].onset!r}"
         )
-        assert syls[1].onset == "ll", (
-            f"stellae second-syllable onset should be 'll', got {syls[1].onset!r}"
+        assert syls[0].coda == "l", (
+            f"stellae first-syllable coda should be 'l', got {syls[0].coda!r}"
+        )
+        assert syls[1].onset == "l", (
+            f"stellae second-syllable onset should be 'l', got {syls[1].onset!r}"
         )
 
 
@@ -278,8 +281,8 @@ class TestLatinMclOnset:
 class TestLatinDoubleConsonant:
     """B4: how the double consonant ff is split affects syllable structure.
 
-    effugit: e-ffu-git = 3 syllables; the double consonant ff belongs as a
-    whole to the next syllable's onset.
+    effugit: ef-fu-git = 3 syllables; the geminate ff is split between the
+    first syllable's coda and the second syllable's onset.
     """
 
     def test_effugit_three_syllables(self) -> None:
@@ -288,11 +291,14 @@ class TestLatinDoubleConsonant:
         assert la.count_syllables("effugit") == 3
 
     def test_effugit_second_onset(self) -> None:
-        """Effugit's second-syllable onset should be 'ff' (the geminate moves next)."""
+        """Effugit is ef-fu-git: the geminate ff is split across syllables."""
         la = LatinAnalyzer()
         syls = la.analyze_word("effugit")
-        assert syls[1].onset == "ff", (
-            f"effugit second-syllable onset should be 'ff', got {syls[1].onset!r}"
+        assert syls[0].coda == "f", (
+            f"effugit first-syllable coda should be 'f', got {syls[0].coda!r}"
+        )
+        assert syls[1].onset == "f", (
+            f"effugit second-syllable onset should be 'f', got {syls[1].onset!r}"
         )
 
 
