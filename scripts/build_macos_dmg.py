@@ -21,7 +21,7 @@ def main() -> None:
         raise SystemExit(f"missing app bundle: {APP}")
     with (ROOT / "pyproject.toml").open("rb") as handle:
         version = str(tomllib.load(handle)["project"]["version"])
-    output = DIST / f"StanzaWeaver-{version}.dmg"
+    output = DIST / f"StanzaWeaver-macOS-{version}.dmg"
     subprocess.run(
         [
             "hdiutil",

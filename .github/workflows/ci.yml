@@ -254,7 +254,7 @@ jobs:
           [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
-          Get-ChildItem "dist\StanzaWeaver-*.msi" | ForEach-Object {
+          Get-ChildItem "dist\StanzaWeaver-Windows-*.msi" | ForEach-Object {
             & $signtool.FullName sign /fd sha256 /f $cert /p $env:WINDOWS_CERT_PASSWORD `
               /tr http://timestamp.digicert.com /td sha256 $_.FullName
             if ($LASTEXITCODE -ne 0) { throw "MSI signing failed" }
@@ -269,11 +269,11 @@ jobs:
         shell: bash
         run: |
           security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$RUNNER_TEMP/stanzaweaver.keychain-db"
-          codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" dist/StanzaWeaver-*.dmg
-          codesign --verify --strict --verbose=2 dist/StanzaWeaver-*.dmg
+          codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" dist/StanzaWeaver-macOS-*.dmg
+          codesign --verify --strict --verbose=2 dist/StanzaWeaver-macOS-*.dmg
           if [ -n "$MACOS_NOTARY_APPLE_ID" ] && [ -n "$MACOS_NOTARY_PASSWORD" ] && [ -n "$MACOS_NOTARY_TEAM_ID" ]; then
-            xcrun notarytool submit dist/StanzaWeaver-*.dmg               --apple-id "$MACOS_NOTARY_APPLE_ID"               --password "$MACOS_NOTARY_PASSWORD"               --team-id "$MACOS_NOTARY_TEAM_ID" --wait
-            xcrun stapler staple dist/StanzaWeaver-*.dmg
+            xcrun notarytool submit dist/StanzaWeaver-macOS-*.dmg               --apple-id "$MACOS_NOTARY_APPLE_ID"               --password "$MACOS_NOTARY_PASSWORD"               --team-id "$MACOS_NOTARY_TEAM_ID" --wait
+            xcrun stapler staple dist/StanzaWeaver-macOS-*.dmg
           fi
 
       - name: Compress Linux application zip
@@ -299,8 +299,8 @@ jobs:
         uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: |
-            dist/StanzaWeaver-*.msi
-            dist/StanzaWeaver-*.dmg
+            dist/StanzaWeaver-Windows-*.msi
+            dist/StanzaWeaver-macOS-*.dmg
             dist/StanzaWeaver-Linux-*.zip
             dist/StanzaWeaver-Linux-*.z*
 
@@ -311,8 +311,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           case "${RUNNER_OS}" in
-            Windows) files=(dist/StanzaWeaver-*.msi) ;;
-            macOS) files=(dist/StanzaWeaver-*.dmg) ;;
+            Windows) files=(dist/StanzaWeaver-Windows-*.msi) ;;
+            macOS) files=(dist/StanzaWeaver-macOS-*.dmg) ;;
             Linux) files=() ;;
             *) files=() ;;
           esac
