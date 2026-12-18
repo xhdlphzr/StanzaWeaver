@@ -68,3 +68,42 @@ def test_export_image_reports_blob_failure() -> None:
     section = _section("function exportHistoryImage(", "let manualEditTimer")
     assert "if (!blob)" in section
     assert 'showToast(t("toast.error_default"), "error")' in section
+
+
+def test_update_modal_uses_one_self_update_button() -> None:
+    """The available-update action triggers self-update instead of opening a tab."""
+    modal = _section('<div id="update-modal"', '<div id="template-modal"')
+    assert 'data-i18n="update.install"' in modal
+    assert "update.release_page" not in modal
+    assert "update.download" not in modal
+
+    update_js = _section("function renderUpdateInfo(data)", "function checkUpdates(")
+    assert "window.open" not in update_js
+    assert "release_page" not in update_js
+    assert 'fetch("/api/update/install"' in update_js
+    assert 'fetch("/api/update/install/status"' in update_js
+    assert "function startUpdate()" in update_js
+    assert 'data-i18n="update.install"' in HTML
+
+
+def test_update_translations_include_self_update_states() -> None:
+    """Both UI languages provide all self-update status strings."""
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            (root / "i18n" / f"{lang}.yaml").read_text(encoding="utf-8")
+        )
+        for key in (
+            "install",
+            "updating",
+            "downloading",
+            "installing",
+            "restarting",
+            "failed",
+            "unavailable",
+        ):
+            assert data["update"][key]

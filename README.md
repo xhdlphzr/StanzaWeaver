@@ -157,13 +157,21 @@ Why it works: constraints are symbolic, so each candidate line is validated dete
 
 ---
 
-## Desktop Downloads and Update Checks
+## Desktop Downloads and Self-Update
 
 Release packages are Windows MSI, macOS DMG, and Linux split zip. The standalone downloader and AppImage are no longer published.
 
 Update checks support a **Stable** channel (final releases only) and a **Prerelease** channel (alpha/beta/rc/pre builds too); choose it in the configuration dialog.
 
 An optional **GitHub Token** can be set in the LLM configuration dialog; update checks use it to avoid GitHub API rate limits.
+
+When an update is available, the dialog offers a single **Update now** button instead of opening a release page. The app downloads the release assets from GitHub, verifies every file against the release's `SHA256SUMS-<OS>` manifest, launches a detached installer/update helper, exits, and relaunches the updated application:
+
+- **Windows:** verifies and runs the MSI (a UAC prompt may appear), then relaunches `StanzaWeaver.exe`.
+- **macOS:** verifies the DMG, mounts it, replaces the installed `StanzaWeaver.app` bundle, and reopens it.
+- **Linux:** verifies and downloads the split zip (`.zip` + `.z01…`), extracts it with the system `unzip` utility, replaces the app directory, and relaunches `StanzaWeaver`; the install directory must be writable.
+
+If a release does not publish the required installer/archive or checksum manifest, the update dialog reports that self-update assets are unavailable.
 
 The extracted application includes a `StanzaWeaver-Uninstaller` executable; it asks for confirmation and removes the application files while keeping `~/.stanza_weaver` user data.
 

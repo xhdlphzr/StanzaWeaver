@@ -70,8 +70,13 @@ update:
   checking: 正在检查更新...
   disabled: 仅打包桌面版支持更新检查
   error: 检查更新失败，请稍后重试
-  download: 下载新版本
-  release_page: 打开发布页
+  install: 立即更新
+  updating: 正在准备更新...
+  downloading: "正在下载更新... {progress}%"
+  installing: 正在安装更新...
+  restarting: 正在重启以应用更新...
+  failed: "更新失败：{message}"
+  unavailable: 当前发布未提供自更新安装资源
   notes: 更新内容
   check: 检查更新
   close: 关闭

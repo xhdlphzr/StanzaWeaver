@@ -372,9 +372,9 @@
           <button
             id="btn-update-open"
             class="btn-primary hidden"
-            data-i18n="update.download"
+            data-i18n="update.install"
           >
-            下载新版本
+            立即更新
           </button>
           <button
             id="btn-update-check"
@@ -872,7 +872,7 @@
           });
         document
           .getElementById("btn-update-open")
-          .addEventListener("click", openUpdateDownload);
+          .addEventListener("click", startUpdate);
         document
           .getElementById("btn-close-update")
           .addEventListener("click", closeUpdateModal);
@@ -2458,10 +2458,6 @@
           document.getElementById("btn-update").classList.remove("has-update");
           return;
         }
-        setUpdateStatus(
-          t("update.available", { version: data.latest_version }),
-          false,
-        );
         document.getElementById("btn-update").classList.add("has-update");
         var notes = document.getElementById("update-notes");
         var body = document.getElementById("update-notes-body");
@@ -2472,10 +2468,18 @@
           notes.classList.add("hidden");
         }
         var open = document.getElementById("btn-update-open");
+        if (!data.can_update) {
+          setUpdateStatus(t("update.unavailable"), true);
+          open.classList.add("hidden");
+          return;
+        }
+        setUpdateStatus(
+          t("update.available", { version: data.latest_version }),
+          false,
+        );
         open.classList.remove("hidden");
-        open.textContent = data.installer_url
-          ? t("update.download")
-          : t("update.release_page");
+        open.disabled = false;
+        open.textContent = t("update.install");
       }
 
       function openUpdateModal() {
@@ -2491,13 +2495,90 @@
         document.getElementById("update-modal").classList.add("hidden");
       }
 
-      function openUpdateDownload() {
-        if (!UPDATE_INFO) return;
-        var url = UPDATE_INFO.installer_url || UPDATE_INFO.release_url;
-        if (url) window.open(url, "_blank");
+      var UPDATE_POLLING = false;
+
+      function setUpdateButtonEnabled(enabled) {
+        var btn = document.getElementById("btn-update-open");
+        if (btn) btn.disabled = !enabled;
+      }
+
+      function updateInstallStatusText(data) {
+        if (data.status === "downloading") {
+          return t("update.downloading", { progress: data.progress || 0 });
+        }
+        if (data.status === "installing") return t("update.installing");
+        if (data.status === "restarting") return t("update.restarting");
+        if (data.status === "error") {
+          return t("update.failed", {
+            message: data.message || t("update.error"),
+          });
+        }
+        return t("update.updating");
+      }
+
+      function pollUpdateInstall() {
+        fetch("/api/update/install/status", { headers: csrfHeaders() })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            if (!data) return;
+            if (data.status === "error") {
+              UPDATE_POLLING = false;
+              setUpdateStatus(updateInstallStatusText(data), true);
+              setUpdateButtonEnabled(true);
+              return;
+            }
+            setUpdateStatus(updateInstallStatusText(data), false);
+            setTimeout(pollUpdateInstall, 400);
+          })
+          .catch(function () {
+            // The local server disappears briefly while the app restarts.
+            setUpdateStatus(t("update.restarting"), false);
+            setTimeout(pollUpdateInstall, 700);
+          });
+      }
+
+      function startUpdate() {
+        if (UPDATE_POLLING) return;
+        if (!UPDATE_INFO || !UPDATE_INFO.can_update) {
+          setUpdateStatus(t("update.unavailable"), true);
+          return;
+        }
+        UPDATE_POLLING = true;
+        setUpdateButtonEnabled(false);
+        setUpdateStatus(t("update.updating"), false);
+        fetch("/api/update/install", {
+          method: "POST",
+          headers: csrfHeaders(),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            if (!data || data.status === "error") {
+              UPDATE_POLLING = false;
+              setUpdateButtonEnabled(true);
+              setUpdateStatus(
+                t("update.failed", {
+                  message: (data && data.message) || t("update.error"),
+                }),
+                true,
+              );
+              return;
+            }
+            setUpdateStatus(updateInstallStatusText(data), false);
+            pollUpdateInstall();
+          })
+          .catch(function () {
+            UPDATE_POLLING = false;
+            setUpdateButtonEnabled(true);
+            setUpdateStatus(t("update.error"), true);
+          });
       }
 
       function checkUpdates(silent) {
+        if (UPDATE_POLLING) return;
         if (!silent) setUpdateStatus(t("update.checking"), false);
         fetch("/api/update/check", { headers: csrfHeaders() })
           .then(function (r) {

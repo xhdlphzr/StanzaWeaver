@@ -157,13 +157,21 @@ flowchart TD
 
 ---
 
-## 桌面下载与更新检查
+## 桌面下载与自更新
 
 正式发布包为 Windows MSI、macOS DMG 和 Linux 分卷 zip；不再发布独立下载器和 AppImage。
 
 检查更新支持**正式版**和**预发布版**两个渠道：正式版只提示正式发布，预发布版还会包含 alpha/beta/rc/pre 版本；可在配置界面选择。
 
 可以在 LLM 配置中填写可选的 **GitHub Token**；检查更新时使用它来避免 GitHub API 限流。
+
+发现新版本后，更新弹窗只提供一个 **立即更新** 按钮（不再打开发布页）。应用会从 GitHub 下载对应发布资源，用发布中的 `SHA256SUMS-<OS>` 校验每个文件，启动独立更新助手，退出并在更新完成后重新启动：
+
+- **Windows**：校验并运行 MSI（可能弹出 UAC 提示），完成后重新启动 `StanzaWeaver.exe`。
+- **macOS**：校验 DMG、挂载并替换已安装的 `StanzaWeaver.app`，然后重新打开。
+- **Linux**：校验并下载分卷 zip（`.zip` 与 `.z01…`），使用系统 `unzip` 解压，替换应用目录并重新启动 `StanzaWeaver`；需要安装目录可写且系统提供 `unzip`。
+
+如果某个发布没有提供所需的安装包/压缩包或校验清单，更新弹窗会提示当前发布未提供自更新资源。
 
 解压后的应用目录里包含 `StanzaWeaver-Uninstaller`，双击后会弹出确认框；确认后删除应用文件，但保留 `~/.stanza_weaver` 用户数据。
 

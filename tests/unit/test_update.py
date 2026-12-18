@@ -313,3 +313,128 @@ def test_build_result_channel_policy() -> None:
     )
     assert result["available"] is True
     assert result["channel"] == "prerelease"
+
+
+def test_build_result_selects_downloads_and_checksums(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows/macOS/Linux releases advertise verified self-update downloads."""
+    checksum_names = {
+        "Windows": "SHA256SUMS-Windows",
+        "macOS": "SHA256SUMS-macOS",
+        "Linux": "SHA256SUMS-Linux",
+    }
+    for platform_name, installer in (
+        ("Windows", "StanzaWeaver-Windows-1.3.0.msi"),
+        ("macOS", "StanzaWeaver-macOS-1.3.0.dmg"),
+    ):
+        monkeypatch.setattr(update, "detect_platform", lambda p=platform_name: p)
+        assets = [
+            {
+                "name": installer,
+                "browser_download_url": f"https://example.test/{installer}",
+                "size": 123,
+            },
+            {
+                "name": checksum_names[platform_name],
+                "browser_download_url": f"https://example.test/{checksum_names[platform_name]}",
+            },
+        ]
+        result = update._build_result({"tag_name": "v1.3.0", "assets": assets}, "1.2.0")
+        assert result["can_update"] is True
+        assert result["installer_url"] == f"https://example.test/{installer}"
+        assert result["checksum_url"] == (
+            f"https://example.test/{checksum_names[platform_name]}"
+        )
+        assert result["downloads"] == [
+            {
+                "name": installer,
+                "url": f"https://example.test/{installer}",
+                "size": 123,
+            }
+        ]
+
+    monkeypatch.setattr(update, "detect_platform", lambda: "Linux")
+    names = [
+        "StanzaWeaver-Linux-1.3.0.z02",
+        "StanzaWeaver-Linux-1.3.0.zip",
+        "StanzaWeaver-Linux-1.3.0.z01",
+    ]
+    linux_assets = [
+        {
+            "name": name,
+            "browser_download_url": f"https://example.test/{name}",
+            "size": i,
+        }
+        for i, name in enumerate(names)
+    ] + [
+        1,
+        {"name": 123, "browser_download_url": "u"},
+        {
+            "name": "StanzaWeaver-Linux-1.3.0.z03",
+            "browser_download_url": 5,
+        },
+        {
+            "name": "SHA256SUMS-Linux",
+            "browser_download_url": "https://example.test/SHA256SUMS-Linux",
+        },
+    ]
+    result = update._build_result(
+        {"tag_name": "v1.3.0", "assets": linux_assets}, "1.2.0"
+    )
+    assert result["can_update"] is True
+    assert result["installer_url"] is None
+    assert [item["name"] for item in result["downloads"]] == [
+        "StanzaWeaver-Linux-1.3.0.z01",
+        "StanzaWeaver-Linux-1.3.0.z02",
+        "StanzaWeaver-Linux-1.3.0.zip",
+    ]
+
+
+@pytest.mark.parametrize("platform_name", ["Windows", "macOS", "Linux"])
+def test_build_result_without_checksums_disables_self_update(
+    monkeypatch: pytest.MonkeyPatch, platform_name: str
+) -> None:
+    """Missing checksum or asset URLs make can_update false."""
+    monkeypatch.setattr(update, "detect_platform", lambda: platform_name)
+    assets_by_platform = {
+        "Windows": [
+            {"name": "StanzaWeaver-Windows-1.3.0.msi", "browser_download_url": "u"}
+        ],
+        "macOS": [
+            {"name": "StanzaWeaver-macOS-1.3.0.dmg", "browser_download_url": "u"}
+        ],
+        "Linux": [
+            {"name": "StanzaWeaver-Linux-1.3.0.zip", "browser_download_url": "u"}
+        ],
+    }
+    result = update._build_result(
+        {"tag_name": "v1.3.0", "assets": assets_by_platform[platform_name]}, "1.2.0"
+    )
+    assert result["available"] is True
+    assert result["can_update"] is False
+    assert result["checksum_url"] is None
+
+    bad_assets = [1, {"name": "SHA256SUMS-" + platform_name, "browser_download_url": 5}]
+    bad = update._build_result({"tag_name": "v1.3.0", "assets": bad_assets}, "1.2.0")
+    assert bad["downloads"] == []
+    assert bad["can_update"] is False
+
+
+def test_build_result_unknown_platform_and_bad_asset_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unknown platforms and malformed assets cannot trigger self-update."""
+    monkeypatch.setattr(update, "detect_platform", lambda: "FreeBSD")
+    result = update._build_result(
+        {"tag_name": "v1.3.0", "assets": [{"name": "x", "browser_download_url": "y"}]},
+        "1.2.0",
+    )
+    assert result["downloads"] == []
+    assert result["can_update"] is False
+    assert result["checksum_url"] is None
+
+    monkeypatch.setattr(update, "detect_platform", lambda: "Windows")
+    # Malformed asset list entries are ignored without raising.
+    result = update._build_result({"tag_name": "v1.3.0", "assets": "bad"}, "1.2.0")
+    assert result["downloads"] == []

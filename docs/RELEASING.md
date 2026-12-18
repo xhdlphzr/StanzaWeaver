@@ -70,8 +70,10 @@ Release builds publish:
 | All | `SHA256SUMS-<OS>` |
 
 The standalone downloader, AppImage and Windows/macOS split zips are no longer
-published. Linux update checks fall back to the GitHub Release page because a
-split zip is not a single downloadable installer.
+published. The in-app self-updater uses `SHA256SUMS-<OS>` to verify the selected
+MSI/DMG/Linux split-zip assets before launching a detached install helper.
+Linux self-update requires the system `unzip` utility and a writable application
+directory.
 
 
 WiX v7 requires explicit EULA acceptance in non-interactive builds; the MSI build passes `-acceptEula wix7`.
