@@ -70,8 +70,13 @@ update:
   checking: Checking for updates...
   disabled: Update checks are only available in packaged desktop builds
   error: Update check failed; please try again later
-  download: Download new version
-  release_page: Open release page
+  install: Update now
+  updating: Starting update...
+  downloading: "Downloading update... {progress}%"
+  installing: Installing update...
+  restarting: Restarting to apply the update...
+  failed: "Update failed: {message}"
+  unavailable: This release does not provide self-update assets
   notes: Release notes
   check: Check for updates
   close: Close

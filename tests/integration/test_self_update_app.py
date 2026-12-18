@@ -1,0 +1,247 @@
+# Copyright (c) 2026 xhdlphzr
+# SPDX-License-Identifier: MIT
+
+"""Integration tests for the self-update installation endpoints."""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from flask.testing import FlaskClient
+
+import app as app_module
+from src.self_updater import UpdateInstallError
+from src.update import UpdateError
+
+
+@pytest.fixture()
+def client() -> Iterator[FlaskClient]:
+    """Provide a Flask test client."""
+    app_module.app.testing = True
+    with app_module.app.test_client() as flask_client:
+        yield flask_client
+
+
+@pytest.fixture(autouse=True)
+def _reset_update_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Isolate the self-update state between tests."""
+    monkeypatch.setattr(
+        app_module,
+        "_update_install_state",
+        {
+            "status": "idle",
+            "progress": 0,
+            "message": "",
+            "version": "",
+        },
+    )
+    yield
+
+
+def _csrf() -> dict[str, str]:
+    """Return CSRF headers for JSON POSTs."""
+    return {"X-CSRF-Token": app_module._CSRF_TOKEN}
+
+
+def _enable_update(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pretend the app is a frozen packaged build with an update available."""
+    monkeypatch.delenv("STANZAWEAVER_UPDATE_DISABLED", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(app_module, "get_version", lambda: "1.0.0")
+
+
+def _update_result(**overrides: Any) -> dict[str, Any]:
+    """Build a self-updatable check result."""
+    result: dict[str, Any] = {
+        "status": "ok",
+        "available": True,
+        "can_update": True,
+        "latest_version": "9.9.9",
+        "platform": "Windows",
+        "downloads": [],
+        "checksum_url": "https://github.com/xhdlphzr/StanzaWeaver/releases/download/v9.9.9/SHA256SUMS-Windows",
+    }
+    result.update(overrides)
+    return result
+
+
+def _wait_status(value: str, timeout: float = 3.0) -> dict[str, Any]:
+    """Wait until the install status reaches a value and return its snapshot."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with app_module._update_install_lock:
+            snapshot = dict(app_module._update_install_state)
+        if snapshot["status"] == value:
+            return snapshot
+        time.sleep(0.01)
+    raise AssertionError(f"status never reached {value!r}: {snapshot!r}")
+
+
+def test_update_install_status_starts_idle(client: FlaskClient) -> None:
+    """The status endpoint reports an idle state before any update."""
+    resp = client.get("/api/update/install/status")
+    assert resp.status_code == 200
+    assert resp.get_json()["status"] == "idle"
+
+
+def test_update_install_requires_csrf(client: FlaskClient) -> None:
+    """Installation requests require the CSRF header."""
+    resp = client.post("/api/update/install")
+    assert resp.status_code == 403
+    assert resp.get_json()["status"] == "error"
+
+
+def test_update_install_disabled_in_source_mode(client: FlaskClient) -> None:
+    """Installation is unavailable outside packaged builds."""
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 400
+    assert resp.get_json()["status"] == "error"
+    assert "packaged" in resp.get_json()["message"]
+
+
+def test_update_install_rejects_busy_state(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent update request is rejected while downloading/installing."""
+    _enable_update(monkeypatch)
+    app_module._update_install_state["status"] = "downloading"
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 409
+    assert "already in progress" in resp.get_json()["message"]
+
+
+def test_update_install_rejects_unavailable_and_uncapable_release(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Routes reject no-update and releases lacking self-update assets."""
+    _enable_update(monkeypatch)
+    monkeypatch.setattr(
+        app_module,
+        "check_for_update",
+        lambda *_a, **_k: _update_result(available=False),
+    )
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 400
+    assert "No update" in resp.get_json()["message"]
+
+    monkeypatch.setattr(
+        app_module,
+        "check_for_update",
+        lambda *_a, **_k: _update_result(can_update=False),
+    )
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 400
+    assert "self-update" in resp.get_json()["message"]
+
+
+def test_update_install_reports_check_errors(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Update check failures surface as JSON errors without starting a job."""
+    _enable_update(monkeypatch)
+
+    def _fail(*_a: Any, **_k: Any) -> Any:
+        raise UpdateError("offline")
+
+    monkeypatch.setattr(app_module, "check_for_update", _fail)
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 502
+    assert resp.get_json()["status"] == "error"
+    assert "offline" in resp.get_json()["message"]
+
+    def _crash(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(app_module, "check_for_update", _crash)
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 500
+    assert resp.get_json()["status"] == "error"
+    assert "unexpected" in resp.get_json()["message"]
+
+
+def test_update_install_passes_config_and_starts_worker(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The install route passes config to the check and launches the worker."""
+    from src.config import get_config
+
+    _enable_update(monkeypatch)
+    cfg = get_config()
+    cfg.github_token = "tok"
+    cfg.update_channel = "prerelease"
+    seen: list[dict[str, Any]] = []
+
+    def _check(_version: str, **kwargs: Any) -> dict[str, Any]:
+        seen.append(kwargs)
+        return _update_result()
+
+    exit_called = threading.Event()
+    install_called = threading.Event()
+    prepared = object()
+
+    def _prepare(info: dict[str, Any], *, progress: Any = None) -> Any:
+        assert info["latest_version"] == "9.9.9"
+        assert progress is not None
+        progress(50, 100, "a.bin")
+        progress(1, 0, "b.bin")
+        return prepared
+
+    def _install(p: Any, **kwargs: Any) -> None:
+        assert p is prepared
+        assert "executable" in kwargs and "pid" in kwargs
+        install_called.set()
+
+    monkeypatch.setattr(app_module, "check_for_update", _check)
+    monkeypatch.setattr(
+        app_module,
+        "self_updater",
+        SimpleNamespace(prepare_update=_prepare, install_prepared=_install),
+    )
+    monkeypatch.setattr(app_module, "_exit_desktop", exit_called.set)
+    monkeypatch.setattr(app_module, "UPDATE_RESTART_DELAY", 0.0)
+
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 202
+    assert seen and seen[0]["token"] == "tok"
+    assert seen[0]["channel"] == "prerelease"
+    assert install_called.wait(3)
+    assert exit_called.wait(3)
+    snapshot = _wait_status("restarting")
+    assert snapshot["version"] == "9.9.9"
+    assert snapshot["progress"] == 100
+
+
+def test_update_install_failure_records_error_and_allows_retry(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed download/install sets an error state without exiting."""
+    _enable_update(monkeypatch)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: _update_result()
+    )
+
+    def _fail(_info: dict[str, Any], *, progress: Any = None) -> Any:
+        raise UpdateInstallError("checksum mismatch")
+
+    monkeypatch.setattr(
+        app_module,
+        "self_updater",
+        SimpleNamespace(prepare_update=_fail, install_prepared=lambda *a, **k: None),
+    )
+    exited = threading.Event()
+    monkeypatch.setattr(app_module, "_exit_desktop", exited.set)
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 202
+    snapshot = _wait_status("error")
+    assert "checksum mismatch" in snapshot["message"]
+    assert not exited.is_set()
+
+    # An error state is not busy, so a later request can retry.
+    app_module._update_install_state["status"] = "error"
+    assert client.post("/api/update/install", headers=_csrf()).status_code == 202

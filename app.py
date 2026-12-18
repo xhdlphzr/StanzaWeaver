@@ -31,6 +31,7 @@ import yaml
 from flask import Flask, has_request_context, jsonify, render_template, request
 from flask_socketio import SocketIO, emit
 
+from src import self_updater
 from src.logging_setup import get_logger, setup_logging
 from src.templates import (
     custom_template_schemes,
@@ -238,6 +239,18 @@ _llm_status: dict[str, str] = {
     "editor": "unknown",
 }
 _llm_ping_event = threading.Event()
+
+#: Self-update installation state exposed to the frontend status poll.
+_update_install_state: dict[str, Any] = {
+    "status": "idle",
+    "progress": 0,
+    "message": "",
+    "version": "",
+}
+_update_install_lock = threading.RLock()
+
+#: Delay between launching the detached helper and exiting the app.
+UPDATE_RESTART_DELAY = 0.8
 
 
 #: Environment variable: overrides the custom template directory (Docker or
@@ -630,6 +643,114 @@ def api_update_check() -> Any:
     except Exception as e:  # noqa: BLE001 - unexpected update error
         logger.warning("[StanzaWeaver] Update check crashed: %s", e)
         return jsonify({"status": "error", "message": str(e)}), 500
+
+
+def _update_install_snapshot() -> dict[str, Any]:
+    """Return a thread-safe copy of the self-update installation state."""
+    with _update_install_lock:
+        return dict(_update_install_state)
+
+
+def _set_update_install_state(status: str, **fields: Any) -> dict[str, Any]:
+    """Update the self-update state atomically."""
+    with _update_install_lock:
+        _update_install_state["status"] = status
+        _update_install_state.update(fields)
+        return dict(_update_install_state)
+
+
+@app.route("/api/update/install/status")
+def api_update_install_status() -> Any:
+    """Return progress/status of the current self-update installation."""
+    return jsonify(_update_install_snapshot())
+
+
+def _run_update_install(info: dict[str, Any]) -> None:
+    """Worker thread: download, verify, launch installer and exit the app."""
+
+    def on_progress(done: int, total: int, _label: str) -> None:
+        """Update download progress as a percentage."""
+        percent = min(99, int(done * 100 / total)) if total > 0 else 0
+        with _update_install_lock:
+            _update_install_state["progress"] = max(0, percent)
+
+    try:
+        prepared = self_updater.prepare_update(info, progress=on_progress)
+        _set_update_install_state("installing", progress=100)
+        self_updater.install_prepared(
+            prepared, executable=Path(sys.executable), pid=os.getpid()
+        )
+        _set_update_install_state("restarting", progress=100)
+        time.sleep(UPDATE_RESTART_DELAY)
+        _exit_desktop()
+    except Exception as e:  # noqa: BLE001 - report any update failure to UI
+        logger.error("Self-update failed: %s", e)
+        _set_update_install_state("error", message=str(e))
+
+
+@app.route("/api/update/install", methods=["POST"])
+def api_update_install() -> Any:
+    """Start downloading and installing an available self-update.
+
+    Returns:
+        JSON Response (202 when the background updater starts).
+    """
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    if not _update_supported():
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Update installation is only available in packaged builds",
+            }
+        ), 400
+    with _update_install_lock:
+        if _update_install_state["status"] in (
+            "downloading",
+            "installing",
+            "restarting",
+        ):
+            return jsonify(
+                {"status": "error", "message": "An update is already in progress"}
+            ), 409
+        _update_install_state.update(
+            {
+                "status": "downloading",
+                "progress": 0,
+                "message": "",
+                "version": "",
+            }
+        )
+    try:
+        from src.config import get_config
+
+        config = get_config()
+        info = check_for_update(
+            get_version(),
+            token=config.github_token,
+            channel=config.update_channel,
+        )
+    except UpdateError as e:
+        _set_update_install_state("error", message=str(e))
+        return jsonify({"status": "error", "message": str(e)}), 502
+    except Exception as e:  # noqa: BLE001 - unexpected update check error
+        _set_update_install_state("error", message=str(e))
+        return jsonify({"status": "error", "message": str(e)}), 500
+    if not isinstance(info, dict) or not info.get("available"):
+        message = "No update is available"
+        _set_update_install_state("error", message=message)
+        return jsonify({"status": "error", "message": message}), 400
+    if not info.get("can_update"):
+        message = "This release does not provide self-update assets"
+        _set_update_install_state("error", message=message)
+        return jsonify({"status": "error", "message": message}), 400
+    version = str(info.get("latest_version", ""))
+    with _update_install_lock:
+        _update_install_state["version"] = version
+    threading.Thread(
+        target=_run_update_install, args=(dict(info),), daemon=True
+    ).start()
+    return jsonify(_update_install_snapshot()), 202
 
 
 @app.route("/api/llm-status")

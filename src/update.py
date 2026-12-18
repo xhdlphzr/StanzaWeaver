@@ -1,16 +1,17 @@
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
 
-"""Check GitHub Releases for a newer StanzaWeaver version.
+"""Check GitHub Releases for newer StanzaWeaver versions and their update assets.
 
-The application only checks and links to the matching native installer or release page;
-it never downloads or installs release assets itself.
+The checker only describes releases and selects trusted update/checksum assets;
+download, verification and installation live in :mod:`src.self_updater`.
 """
 
 from __future__ import annotations
 
 import json
 import platform
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -41,6 +42,16 @@ PLATFORM_NAMES: dict[str, str] = {
 INSTALLER_PATTERNS: dict[str, str] = {
     "Windows": "StanzaWeaver-Windows-{version}.msi",
     "macOS": "StanzaWeaver-macOS-{version}.dmg",
+}
+
+#: Linux release is a split zip; the main archive is the final part.
+LINUX_ZIP_PATTERN = "StanzaWeaver-Linux-{version}.zip"
+
+#: Per-platform checksum manifest assets published by CD.
+CHECKSUM_PATTERNS: dict[str, str] = {
+    "Windows": "SHA256SUMS-Windows",
+    "macOS": "SHA256SUMS-macOS",
+    "Linux": "SHA256SUMS-Linux",
 }
 
 FetchJson = Callable[[], dict[str, Any]]
@@ -209,6 +220,90 @@ def find_installer_asset(
     return None
 
 
+def _asset_entry(asset: Any) -> dict[str, Any] | None:
+    """Return a normalized download entry for a valid release asset.
+
+    Args:
+        asset: One GitHub release asset dictionary.
+
+    Returns:
+        ``{"name", "url", "size"}`` or None when required fields are invalid.
+    """
+    if not isinstance(asset, dict):
+        return None
+    name = asset.get("name")
+    url = asset.get("browser_download_url")
+    if not isinstance(name, str) or not name or not isinstance(url, str) or not url:
+        return None
+    raw_size = asset.get("size")
+    size = raw_size if isinstance(raw_size, int) and raw_size >= 0 else 0
+    return {"name": name, "url": url, "size": size}
+
+
+def _selected_downloads(
+    assets: Any, platform_name: str, asset_version: str
+) -> list[dict[str, Any]]:
+    """Select the installable assets for the current platform.
+
+    Args:
+        assets: Release ``assets`` list.
+        platform_name: Release platform name.
+        asset_version: Raw version used in CI asset names.
+
+    Returns:
+        Ordered download descriptors; empty when no usable asset exists.
+    """
+    if not isinstance(assets, list):
+        return []
+    if platform_name in INSTALLER_PATTERNS:
+        installer = find_installer_asset(assets, platform_name, asset_version)
+        entry = _asset_entry(installer)
+        return [entry] if entry is not None else []
+    if platform_name != "Linux":
+        return []
+    base_name = LINUX_ZIP_PATTERN.format(version=asset_version)
+    part_prefix = base_name[: -len(".zip")]
+    part_re = re.compile(rf"^{re.escape(part_prefix)}\.z\d+$")
+    parts: list[dict[str, Any]] = []
+    base: dict[str, Any] | None = None
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = asset.get("name")
+        if not isinstance(name, str):
+            continue
+        if name == base_name:
+            base = _asset_entry(asset)
+        elif part_re.fullmatch(name):
+            entry = _asset_entry(asset)
+            if entry is not None:
+                parts.append(entry)
+    if base is None:
+        return []
+    parts.sort(key=lambda item: str(item["name"]))
+    return [*parts, base]
+
+
+def _checksum_url(assets: Any, platform_name: str) -> str | None:
+    """Find the checksum manifest URL for the platform.
+
+    Args:
+        assets: Release ``assets`` list.
+        platform_name: Release platform name.
+
+    Returns:
+        Checksum asset download URL, or None when unavailable.
+    """
+    expected = CHECKSUM_PATTERNS.get(platform_name)
+    if expected is None or not isinstance(assets, list):
+        return None
+    for asset in assets:
+        entry = _asset_entry(asset)
+        if entry is not None and entry["name"] == expected:
+            return str(entry["url"])
+    return None
+
+
 def _asset_version(payload: dict[str, Any]) -> str:
     """Return the raw release version used in CI-built asset filenames.
 
@@ -259,14 +354,15 @@ def _build_result(
     current_valid = current is not None and current != Version("0.0.0")
     platform_name = detect_platform()
     asset_version = _asset_version(payload)
-    installer = find_installer_asset(
-        payload.get("assets"), platform_name, asset_version
-    )
+    assets = payload.get("assets")
+    installer = find_installer_asset(assets, platform_name, asset_version)
     installer_url = None
     if installer is not None:
         raw_url = installer.get("browser_download_url")
         if isinstance(raw_url, str):
             installer_url = raw_url
+    downloads = _selected_downloads(assets, platform_name, asset_version)
+    checksum_url = _checksum_url(assets, platform_name)
     release_url = payload.get("html_url")
     notes = payload.get("body")
     return {
@@ -282,6 +378,9 @@ def _build_result(
             else None
         ),
         "installer_url": installer_url,
+        "downloads": downloads,
+        "checksum_url": checksum_url,
+        "can_update": bool(downloads) and checksum_url is not None,
         "release_url": release_url if isinstance(release_url, str) else "",
         "notes": notes if isinstance(notes, str) else "",
         "channel": channel,
