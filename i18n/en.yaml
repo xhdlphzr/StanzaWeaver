@@ -75,6 +75,7 @@ update:
   downloading: "Downloading update... {progress}%"
   installing: Installing update...
   restarting: Restarting to apply the update...
+  applied: "Updated to version {version}"
   failed: "Update failed: {message}"
   unavailable: This release does not provide self-update assets
   notes: Release notes

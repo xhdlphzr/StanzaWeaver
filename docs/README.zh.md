@@ -165,11 +165,13 @@ flowchart TD
 
 可以在 LLM 配置中填写可选的 **GitHub Token**；检查更新时使用它来避免 GitHub API 限流。
 
-发现新版本后，更新弹窗只提供一个 **立即更新** 按钮（不再打开发布页）。应用会从 GitHub 下载对应发布资源，用发布中的 `SHA256SUMS-<OS>` 校验每个文件，启动独立更新助手，退出并在更新完成后重新启动：
+发现新版本后，更新弹窗只提供一个 **立即更新** 按钮（不再打开发布页）。应用会从 GitHub 下载对应发布资源，用发布中的 `SHA256SUMS-<OS>` 校验每个文件并验证真实性，启动独立更新助手，退出并在更新完成后重新启动：
 
-- **Windows**：校验并运行 MSI（可能弹出 UAC 提示），完成后重新启动 `StanzaWeaver.exe`。
-- **macOS**：校验 DMG、挂载并替换已安装的 `StanzaWeaver.app`，然后重新打开。
-- **Linux**：校验并下载分卷 zip（`.zip` 与 `.z01…`），使用系统 `unzip` 解压，替换应用目录并重新启动 `StanzaWeaver`；需要安装目录可写且系统提供 `unzip`。
+- **Windows**：要求 MSI 具有有效的 Authenticode 签名（未签名时回退到需要 `gh` 的 GitHub 构建来源证明验证），运行 MSI（可能弹出 UAC 提示），完成后重新启动 `StanzaWeaver.exe`。
+- **macOS**：挂载后校验应用包的 codesign 以及 Gatekeeper/公证状态（未签名时回退到 `gh` 构建来源证明验证），再替换已安装的 `StanzaWeaver.app` 并重新打开。
+- **Linux**：校验并下载分卷 zip（`.zip` 与 `.z01…`），要求 GitHub CLI（`gh`）验证每个分卷的构建来源证明，使用系统 `unzip` 解压，替换应用目录并重新启动 `StanzaWeaver`；需要安装目录可写且系统提供 `unzip`。
+
+如果应用退出后独立助手执行失败，助手会记录失败结果并重新启动旧/当前应用；下次启动时应用会提示更新结果（成功或失败）。下载文件保存在 `~/.stanza_weaver/updates`，结果文件位于 `~/.stanza_weaver/update-result.json`。
 
 如果某个发布没有提供所需的安装包/压缩包或校验清单，更新弹窗会提示当前发布未提供自更新资源。
 

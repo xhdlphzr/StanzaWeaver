@@ -665,6 +665,17 @@ def api_update_install_status() -> Any:
     return jsonify(_update_install_snapshot())
 
 
+@app.route("/api/update/result")
+def api_update_result() -> Any:
+    """Return and consume the result written by the detached update helper."""
+    try:
+        result = self_updater.read_update_result()
+    except Exception as e:  # noqa: BLE001 - result endpoint must stay available
+        logger.warning("Unable to read update result: %s", e)
+        result = None
+    return jsonify(result or {"status": "none"})
+
+
 def _run_update_install(info: dict[str, Any]) -> None:
     """Worker thread: download, verify, launch installer and exit the app."""
 
@@ -676,6 +687,7 @@ def _run_update_install(info: dict[str, Any]) -> None:
 
     try:
         prepared = self_updater.prepare_update(info, progress=on_progress)
+        self_updater.verify_prepared(prepared)
         _set_update_install_state("installing", progress=100)
         self_updater.install_prepared(
             prepared, executable=Path(sys.executable), pid=os.getpid()

@@ -82,7 +82,9 @@ def test_update_modal_uses_one_self_update_button() -> None:
     assert "release_page" not in update_js
     assert 'fetch("/api/update/install"' in update_js
     assert 'fetch("/api/update/install/status"' in update_js
+    assert 'fetch("/api/update/result"' in update_js
     assert "function startUpdate()" in update_js
+    assert "checkUpdateResult();" in HTML
     assert 'data-i18n="update.install"' in HTML
 
 
@@ -103,6 +105,7 @@ def test_update_translations_include_self_update_states() -> None:
             "downloading",
             "installing",
             "restarting",
+            "applied",
             "failed",
             "unavailable",
         ):

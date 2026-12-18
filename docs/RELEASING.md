@@ -29,12 +29,14 @@ before the release assets are compressed and uploaded.
 The workflow signs the `.app` bundle, the uninstaller inside it, and the DMG. If the three notarization secrets are present, it submits a zip of
 the application directory to `notarytool`.
 
-## Important macOS packaging note
+## macOS bundle note
 
-The current PyInstaller build is an onedir folder, not a `.app` bundle. Apple
-notarization works best with a signed `.app` bundle; until the macOS packaging is
-migrated to a bundle, notarization may not remove every Gatekeeper warning. The
-signing steps are safe to enable in advance.
+The macOS PyInstaller build produces a `.app` bundle (`BUNDLE` in
+`StanzaWeaver.spec`) and `scripts/build_macos_dmg.py` wraps that signed/notarized
+bundle into the versioned DMG. Configure the macOS signing/notarization secrets
+so the in-app self-updater can verify codesign and Gatekeeper before replacing
+the installed bundle. Unsigned releases can still be updated only when the
+client can verify GitHub build provenance through the `gh` CLI.
 
 ## Verifying locally
 
@@ -71,9 +73,12 @@ Release builds publish:
 
 The standalone downloader, AppImage and Windows/macOS split zips are no longer
 published. The in-app self-updater uses `SHA256SUMS-<OS>` to verify the selected
-MSI/DMG/Linux split-zip assets before launching a detached install helper.
-Linux self-update requires the system `unzip` utility and a writable application
-directory.
+MSI/DMG/Linux split-zip assets, then verifies Authenticode on Windows,
+codesign/Gatekeeper on macOS, or GitHub build provenance for Linux every part
+(and as fallback for unsigned Windows/macOS builds). It records helper results
+in `~/.stanza_weaver/update-result.json` and relaunches the current app on
+helper failure. Linux self-update requires `gh`, the system `unzip` utility and
+a writable application directory.
 
 
 WiX v7 requires explicit EULA acceptance in non-interactive builds; the MSI build passes `-acceptEula wix7`.

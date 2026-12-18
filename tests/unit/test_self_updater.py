@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -19,6 +20,15 @@ import pytest
 from src import self_updater
 
 BASE = "https://github.com/xhdlphzr/StanzaWeaver/releases/download/v1.2.3/"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_result_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep helper result files inside the test temp directory."""
+    path = tmp_path / ".stanza_weaver" / "update-result.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    return path
 
 
 class _Resp:
@@ -565,3 +575,265 @@ def test_install_prepared_rejects_unknown_platform_and_spawn_error(
 
     with pytest.raises(self_updater.UpdateInstallError, match="Unable to start"):
         self_updater.install_prepared(win, spawn=_fail)
+
+
+def test_read_update_result_handles_success_failure_and_invalid(
+    _isolate_result_file: Path,
+) -> None:
+    """Result files are consumed only when valid and requested."""
+    assert self_updater.read_update_result() is None
+
+    _isolate_result_file.write_text("{invalid", encoding="utf-8")
+    assert self_updater.read_update_result() is None
+    assert not _isolate_result_file.exists()
+
+    _isolate_result_file.write_text("[]", encoding="utf-8")
+    assert self_updater.read_update_result(consume=False) is None
+    assert _isolate_result_file.exists()
+
+    _isolate_result_file.write_text(
+        json.dumps({"status": "pending", "version": "1", "message": ""}),
+        encoding="utf-8",
+    )
+    assert self_updater.read_update_result() is None
+
+    _isolate_result_file.write_text(
+        json.dumps({"status": "success", "version": "1.2.3", "message": "ok"}),
+        encoding="utf-8",
+    )
+    assert self_updater.read_update_result(consume=False) == {
+        "status": "success",
+        "version": "1.2.3",
+        "message": "ok",
+    }
+    assert _isolate_result_file.exists()
+
+    _isolate_result_file.write_text(
+        json.dumps({"status": "failed", "version": "1.2.3", "message": "boom"}),
+        encoding="utf-8",
+    )
+    assert self_updater.read_update_result() == {
+        "status": "failed",
+        "version": "1.2.3",
+        "message": "boom",
+    }
+    assert not _isolate_result_file.exists()
+
+    _isolate_result_file.write_bytes(
+        b"\xef\xbb\xbf"
+        + json.dumps({"status": "success", "version": "1.2.3", "message": ""}).encode()
+    )
+    assert self_updater.read_update_result() == {
+        "status": "success",
+        "version": "1.2.3",
+        "message": "",
+    }
+
+
+def test_install_scripts_record_results_and_relaunch_on_failure(
+    tmp_path: Path, _isolate_result_file: Path
+) -> None:
+    """All platform helper scripts persist results and relaunch after failure."""
+    prepared_win, _ = _prepared(tmp_path, "Windows", ["StanzaWeaver-Windows-1.2.3.msi"])
+    win_cmd = self_updater.install_prepared(
+        prepared_win,
+        executable=tmp_path / "StanzaWeaver.exe",
+        spawn=lambda *a, **k: None,
+    )
+    win_script = Path(win_cmd[-1]).read_text(encoding="utf-8")
+    assert "Write-UpdateResult 'success'" in win_script
+    assert "Restart-OldApp" in win_script
+    assert str(_isolate_result_file) in win_script
+
+    prepared_mac, _ = _prepared(tmp_path, "macOS", ["a.dmg"])
+    app_root = tmp_path / "other" / "StanzaWeaver.app"
+    mac_exe = app_root / "Contents" / "MacOS" / "StanzaWeaver"
+    mac_exe.parent.mkdir(parents=True)
+    mac_exe.write_bytes(b"exe")
+    mac_cmd = self_updater.install_prepared(
+        prepared_mac, executable=mac_exe, spawn=lambda *a, **k: None
+    )
+    mac_script = Path(mac_cmd[-1]).read_text(encoding="utf-8")
+    assert "write_result failed" in mac_script
+    assert 'write_result success ""' in mac_script
+    assert str(_isolate_result_file) in mac_script
+
+    prepared_linux, _ = _prepared(tmp_path, "Linux", ["a.zip"])
+    linux_dir = tmp_path / "linux" / "StanzaWeaver"
+    linux_dir.mkdir(parents=True)
+    linux_exe = linux_dir / "StanzaWeaver"
+    linux_exe.write_bytes(b"exe")
+    linux_cmd = self_updater.install_prepared(
+        prepared_linux,
+        executable=linux_exe,
+        spawn=lambda *a, **k: None,
+        which=lambda _name: "/usr/bin/unzip",
+    )
+    linux_script = Path(linux_cmd[-1]).read_text(encoding="utf-8")
+    assert "write_result failed" in linux_script
+    assert "launch_app" in linux_script
+    assert str(_isolate_result_file) in linux_script
+
+
+def _completed(
+    command: list[str], code: int = 0, stdout: str = "", stderr: str = ""
+) -> Any:
+    return subprocess.CompletedProcess(command, code, stdout=stdout, stderr=stderr)
+
+
+def test_run_checked_success_failure_and_exceptions() -> None:
+    """Command verification distinguishes success, returned error and launch fail."""
+    self_updater._run_checked(["ok"], lambda *_a, **_k: _completed(["ok"]), "ok")
+    with pytest.raises(self_updater.UpdateInstallError, match="command failed"):
+        self_updater._run_checked(
+            ["bad"], lambda *_a, **_k: _completed(["bad"], 1), "bad"
+        )
+
+    def _raise(*_a: Any, **_k: Any) -> Any:
+        raise OSError("missing")
+
+    with pytest.raises(self_updater.UpdateInstallError, match="could not run"):
+        self_updater._run_checked(["missing"], _raise, "missing")
+
+
+def test_verify_prepared_windows_authenticode_valid(tmp_path: Path) -> None:
+    """A valid Authenticode signature passes without GitHub fallback."""
+    prepared, _ = _prepared(tmp_path, "Windows", ["a.msi"])
+    calls: list[list[str]] = []
+
+    def _run(command: list[str], **_kwargs: Any) -> Any:
+        calls.append(command)
+        return _completed(command)
+
+    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    assert len(calls) == 1
+    assert calls[0][0] == "powershell.exe"
+    assert "Get-AuthenticodeSignature" in calls[0][-1]
+
+
+def test_verify_prepared_windows_falls_back_to_github_attestation(
+    tmp_path: Path,
+) -> None:
+    """Unsigned Windows assets may pass through verified GitHub provenance."""
+    prepared, _ = _prepared(tmp_path, "Windows", ["a.msi"])
+    calls: list[list[str]] = []
+
+    def _run(command: list[str], **_kwargs: Any) -> Any:
+        calls.append(command)
+        if command[0] == "powershell.exe":
+            return _completed(command, 1, stderr="NotSigned")
+        return _completed(command)
+
+    self_updater.verify_prepared(prepared, run=_run, which=lambda name: "/usr/bin/gh")
+    assert len(calls) == 2
+    gh_command = calls[1]
+    assert gh_command[:3] == ["/usr/bin/gh", "attestation", "verify"]
+    assert "--repo" in gh_command and "xhdlphzr/StanzaWeaver" in gh_command
+    assert "--signer-workflow" in gh_command
+    assert "--deny-self-hosted-runners" in gh_command
+
+
+def test_verify_prepared_windows_reports_both_failures(tmp_path: Path) -> None:
+    """When both OS signature and GitHub fallback fail, the error explains both."""
+    prepared, _ = _prepared(tmp_path, "Windows", ["a.msi"])
+
+    def _run(command: list[str], **_kwargs: Any) -> Any:
+        if command[0] == "powershell.exe":
+            return _completed(command, 1, stderr="NotSigned")
+        return _completed(command, 1, stdout="not attested")
+
+    with pytest.raises(self_updater.UpdateInstallError, match="GitHub attestation"):
+        self_updater.verify_prepared(
+            prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+        )
+
+    with pytest.raises(self_updater.UpdateInstallError, match="GitHub CLI"):
+        self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+
+
+def test_verify_prepared_macos_codesign_and_gatekeeper(tmp_path: Path) -> None:
+    """MacOS mounts the DMG, verifies codesign and Gatekeeper, then detaches."""
+    prepared, _ = _prepared(tmp_path, "macOS", ["a.dmg"])
+    calls: list[list[str]] = []
+
+    def _run(command: list[str], **_kwargs: Any) -> Any:
+        calls.append(command)
+        return _completed(command)
+
+    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    assert [c[0] for c in calls] == ["hdiutil", "codesign", "spctl", "hdiutil"]
+    assert calls[1][:4] == ["codesign", "--verify", "--deep", "--strict"]
+    assert calls[2][:4] == ["spctl", "--assess", "--type", "execute"]
+
+
+def test_verify_prepared_macos_detaches_and_falls_back_after_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A codesign failure still detaches; detach errors are ignored before fallback."""
+    prepared, _ = _prepared(tmp_path, "macOS", ["a.dmg"])
+    calls: list[list[str]] = []
+
+    def _run(command: list[str], **_kwargs: Any) -> Any:
+        calls.append(command)
+        if command[0] == "codesign":
+            return _completed(command, 1, stderr="invalid signature")
+        if command[0] == "hdiutil" and command[1] == "detach":
+            raise OSError("detach failed")
+        return _completed(command)
+
+    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: "/usr/bin/gh")
+    assert [c[0] for c in calls] == [
+        "hdiutil",
+        "codesign",
+        "hdiutil",
+        "/usr/bin/gh",
+    ]
+
+    # Creating the verification mountpoint can fail; fallback is still attempted.
+    original_mkdir = Path.mkdir
+
+    def _deny_mount(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == "verify-mount":
+            raise OSError("mount directory denied")
+        return original_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", _deny_mount)
+    calls.clear()
+    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: "/usr/bin/gh")
+    assert calls and calls[-1][0] == "/usr/bin/gh"
+
+
+def test_verify_prepared_linux_requires_github_attestation(
+    tmp_path: Path,
+) -> None:
+    """Linux requires GitHub CLI provenance verification for every part."""
+    prepared, _ = _prepared(tmp_path, "Linux", ["a.z01", "a.zip"])
+    calls: list[list[str]] = []
+
+    def _run(command: list[str], **_kwargs: Any) -> Any:
+        calls.append(command)
+        return _completed(command)
+
+    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: "/usr/bin/gh")
+    assert len(calls) == 2
+    assert all(c[:3] == ["/usr/bin/gh", "attestation", "verify"] for c in calls)
+    assert calls[0][3].endswith("a.z01") and calls[1][3].endswith("a.zip")
+
+    with pytest.raises(self_updater.UpdateInstallError, match="GitHub CLI"):
+        self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+
+    def _fail(command: list[str], **_kwargs: Any) -> Any:
+        return _completed(command, 1, stderr="no attestation")
+
+    with pytest.raises(self_updater.UpdateInstallError, match="no attestation"):
+        self_updater.verify_prepared(
+            prepared, run=_fail, which=lambda _name: "/usr/bin/gh"
+        )
+
+
+def test_verify_prepared_rejects_empty_or_unknown(tmp_path: Path) -> None:
+    """Verification rejects missing assets and unsupported platforms."""
+    with pytest.raises(self_updater.UpdateInstallError, match="No downloaded assets"):
+        self_updater.verify_prepared({"platform": "Windows", "paths": []})
+    with pytest.raises(self_updater.UpdateInstallError, match="not supported"):
+        self_updater.verify_prepared({"platform": "FreeBSD", "paths": [tmp_path / "x"]})

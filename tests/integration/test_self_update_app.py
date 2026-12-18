@@ -9,13 +9,13 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from flask.testing import FlaskClient
 
 import app as app_module
+from src import self_updater as self_updater_module
 from src.self_updater import UpdateInstallError
 from src.update import UpdateError
 
@@ -184,6 +184,7 @@ def test_update_install_passes_config_and_starts_worker(
     exit_called = threading.Event()
     install_called = threading.Event()
     prepared = object()
+    verified: list[Any] = []
 
     def _prepare(info: dict[str, Any], *, progress: Any = None) -> Any:
         assert info["latest_version"] == "9.9.9"
@@ -198,11 +199,13 @@ def test_update_install_passes_config_and_starts_worker(
         install_called.set()
 
     monkeypatch.setattr(app_module, "check_for_update", _check)
+    monkeypatch.setattr(self_updater_module, "prepare_update", _prepare)
     monkeypatch.setattr(
-        app_module,
-        "self_updater",
-        SimpleNamespace(prepare_update=_prepare, install_prepared=_install),
+        self_updater_module,
+        "verify_prepared",
+        lambda prepared_obj: verified.append(prepared_obj),
     )
+    monkeypatch.setattr(self_updater_module, "install_prepared", _install)
     monkeypatch.setattr(app_module, "_exit_desktop", exit_called.set)
     monkeypatch.setattr(app_module, "UPDATE_RESTART_DELAY", 0.0)
 
@@ -215,6 +218,7 @@ def test_update_install_passes_config_and_starts_worker(
     snapshot = _wait_status("restarting")
     assert snapshot["version"] == "9.9.9"
     assert snapshot["progress"] == 100
+    assert verified == [prepared]
 
 
 def test_update_install_failure_records_error_and_allows_retry(
@@ -229,11 +233,9 @@ def test_update_install_failure_records_error_and_allows_retry(
     def _fail(_info: dict[str, Any], *, progress: Any = None) -> Any:
         raise UpdateInstallError("checksum mismatch")
 
-    monkeypatch.setattr(
-        app_module,
-        "self_updater",
-        SimpleNamespace(prepare_update=_fail, install_prepared=lambda *a, **k: None),
-    )
+    monkeypatch.setattr(self_updater_module, "prepare_update", _fail)
+    monkeypatch.setattr(self_updater_module, "verify_prepared", lambda *_a, **_k: None)
+    monkeypatch.setattr(self_updater_module, "install_prepared", lambda *a, **k: None)
     exited = threading.Event()
     monkeypatch.setattr(app_module, "_exit_desktop", exited.set)
     resp = client.post("/api/update/install", headers=_csrf())
@@ -245,3 +247,29 @@ def test_update_install_failure_records_error_and_allows_retry(
     # An error state is not busy, so a later request can retry.
     app_module._update_install_state["status"] = "error"
     assert client.post("/api/update/install", headers=_csrf()).status_code == 202
+
+
+def test_update_result_endpoint_reports_and_ignores_missing(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The startup result endpoint returns helper outcomes and none on failure."""
+    result = {
+        "status": "failed",
+        "version": "9.9.9",
+        "message": "installer failed",
+    }
+    monkeypatch.setattr(self_updater_module, "read_update_result", lambda: result)
+    resp = client.get("/api/update/result")
+    assert resp.status_code == 200
+    assert resp.get_json() == result
+
+    monkeypatch.setattr(self_updater_module, "read_update_result", lambda: None)
+    assert client.get("/api/update/result").get_json() == {"status": "none"}
+
+    def _boom() -> Any:
+        raise RuntimeError("bad result file")
+
+    monkeypatch.setattr(self_updater_module, "read_update_result", _boom)
+    resp = client.get("/api/update/result")
+    assert resp.status_code == 200
+    assert resp.get_json() == {"status": "none"}
