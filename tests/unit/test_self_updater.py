@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -385,7 +386,10 @@ def test_install_prepared_windows_writes_and_launches_script(
     )
     assert calls[0][0] == command
     assert command[:2] == ["powershell.exe", "-NoProfile"]
-    assert calls[0][1]["creationflags"]
+    assert calls[0][1]["creationflags"] == (
+        getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    )
     script = Path(command[-1]).read_text(encoding="utf-8")
     assert "4321" in script
     assert "''" in script
@@ -407,7 +411,7 @@ def test_install_prepared_windows_default_exe_and_pid(tmp_path: Path) -> None:
     command = self_updater.install_prepared(prepared, spawn=_spawn)
     script = Path(command[-1]).read_text(encoding="utf-8")
     assert str(os.getpid()) in script
-    assert str(Path(sys.executable)) in script or sys.executable in script
+    assert str(Path(sys.executable).resolve()) in script
     assert calls
 
 
