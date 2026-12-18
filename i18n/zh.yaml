@@ -75,6 +75,7 @@ update:
   downloading: "正在下载更新... {progress}%"
   installing: 正在安装更新...
   restarting: 正在重启以应用更新...
+  applied: "已更新到版本 {version}"
   failed: "更新失败：{message}"
   unavailable: 当前发布未提供自更新安装资源
   notes: 更新内容

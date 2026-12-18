@@ -2577,6 +2577,32 @@
           });
       }
 
+      function checkUpdateResult() {
+        fetch("/api/update/result", { headers: csrfHeaders() })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            if (!data || data.status === "none") return;
+            if (data.status === "success") {
+              showToast(
+                t("update.applied", { version: data.version || "" }),
+                "success",
+              );
+              return;
+            }
+            showToast(
+              t("update.failed", {
+                message: data.message || t("update.error"),
+              }),
+              "error",
+            );
+          })
+          .catch(function () {
+            // Update result reporting is optional on startup.
+          });
+      }
+
       function checkUpdates(silent) {
         if (UPDATE_POLLING) return;
         if (!silent) setUpdateStatus(t("update.checking"), false);
@@ -2603,6 +2629,7 @@
       }
 
       function initUpdateUI() {
+        checkUpdateResult();
         fetch("/api/version", { headers: csrfHeaders() })
           .then(function (r) {
             return r.json();

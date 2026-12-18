@@ -165,11 +165,13 @@ Update checks support a **Stable** channel (final releases only) and a **Prerele
 
 An optional **GitHub Token** can be set in the LLM configuration dialog; update checks use it to avoid GitHub API rate limits.
 
-When an update is available, the dialog offers a single **Update now** button instead of opening a release page. The app downloads the release assets from GitHub, verifies every file against the release's `SHA256SUMS-<OS>` manifest, launches a detached installer/update helper, exits, and relaunches the updated application:
+When an update is available, the dialog offers a single **Update now** button instead of opening a release page. The app downloads the release assets from GitHub, verifies every file against the release's `SHA256SUMS-<OS>` manifest and verifies authenticity, launches a detached installer/update helper, exits, and relaunches the updated application:
 
-- **Windows:** verifies and runs the MSI (a UAC prompt may appear), then relaunches `StanzaWeaver.exe`.
-- **macOS:** verifies the DMG, mounts it, replaces the installed `StanzaWeaver.app` bundle, and reopens it.
-- **Linux:** verifies and downloads the split zip (`.zip` + `.z01…`), extracts it with the system `unzip` utility, replaces the app directory, and relaunches `StanzaWeaver`; the install directory must be writable.
+- **Windows:** requires a valid Authenticode signature on the MSI (falls back to GitHub build-provenance verification with `gh` when unsigned), runs the MSI (a UAC prompt may appear), then relaunches `StanzaWeaver.exe`.
+- **macOS:** verifies codesign and Gatekeeper/notarization on the mounted app bundle (falls back to GitHub build-provenance verification with `gh` when unsigned), replaces the installed `StanzaWeaver.app` bundle, and reopens it.
+- **Linux:** verifies and downloads the split zip (`.zip` + `.z01…`), requires GitHub CLI (`gh`) to verify build provenance for every part, extracts with the system `unzip` utility, replaces the app directory, and relaunches `StanzaWeaver`; the install directory must be writable.
+
+If the detached helper fails after the app exits, it records the failure and relaunches the old/current application; on next startup the app shows the update result (success or failure). Downloads remain under `~/.stanza_weaver/updates`, and the helper result is stored at `~/.stanza_weaver/update-result.json`.
 
 If a release does not publish the required installer/archive or checksum manifest, the update dialog reports that self-update assets are unavailable.
 

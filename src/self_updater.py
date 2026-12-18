@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shlex
 import shutil
@@ -44,6 +45,49 @@ def updates_root() -> Path:
         User data update directory.
     """
     return Path.home() / ".stanza_weaver" / "updates"
+
+
+def result_file() -> Path:
+    """Return the path where update helpers record their final result.
+
+    Returns:
+        Path to ``~/.stanza_weaver/update-result.json``.
+    """
+    return Path.home() / ".stanza_weaver" / "update-result.json"
+
+
+def read_update_result(consume: bool = True) -> dict[str, str] | None:
+    """Read the result written by the detached update helper.
+
+    Args:
+        consume: Remove the result file after reading when True.
+
+    Returns:
+        ``{"status": "success"|"failed", "version", "message"}`` or None when
+        no valid result exists.
+    """
+    path = result_file()
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None
+    if consume:
+        with suppress(OSError):
+            path.unlink(missing_ok=True)
+    try:
+        data: Any = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    status = data.get("status")
+    if status not in ("success", "failed"):
+        return None
+    return {
+        "status": str(status),
+        "version": str(data.get("version", "")),
+        "message": str(data.get("message", "")),
+    }
 
 
 def parse_checksums(text: str) -> dict[str, str]:
@@ -296,7 +340,7 @@ def _ps_quote(value: str | Path) -> str:
 
 def _write_script(path: Path, content: str) -> Path:
     """Write an executable helper script."""
-    path.write_text(content, encoding="utf-8")
+    path.write_text(content, encoding="utf-8", newline="\n")
     with suppress(OSError):
         path.chmod(0o700)
     return path
@@ -332,31 +376,80 @@ def _spawn_helper(
         ) from exc
 
 
+def _shell_result_lines(result_path: Path, version: str) -> list[str]:
+    """Return POSIX shell helpers that persist the update result."""
+    return [
+        f"RESULT={shlex.quote(str(result_path))}",
+        f"VERSION_JSON={shlex.quote(json.dumps(version))}",
+        "write_result() {",
+        (
+            '    printf \'{"status":"%s","version":%s,"message":"%s"}\\n\' '
+            '"$1" "$VERSION_JSON" "$2" > "$RESULT.tmp" 2>/dev/null || return 0'
+        ),
+        '    mv -f "$RESULT.tmp" "$RESULT" 2>/dev/null || true',
+        "}",
+    ]
+
+
 def _install_windows(
     prepared: dict[str, Any],
     executable: Path,
     pid: int,
     work_dir: Path,
     spawn: SpawnProcess,
+    result_path: Path,
 ) -> list[str]:
     """Create and launch the Windows PowerShell installer helper."""
     msi = Path(prepared["paths"][0])
+    version = str(prepared.get("version", ""))
     script = _write_script(
         work_dir / "install_update.ps1",
         "\n".join(
             [
                 "$ErrorActionPreference = 'Stop'",
+                f"$resultPath = {_ps_quote(result_path)}",
+                f"$appExe = {_ps_quote(executable)}",
                 f"$waitPid = {pid}",
-                "while (Get-Process -Id $waitPid -ErrorAction SilentlyContinue) {",
-                "    Start-Sleep -Milliseconds 200",
-                "}",
-                f"$arguments = '/i \"{str(msi).replace(chr(39), chr(39) * 2)}\" /passive /norestart'",
+                "function Write-UpdateResult([string]$Status, [string]$Message) {",
+                "    $payload = [ordered]@{",
+                "        status = $Status",
+                f"        version = {_ps_quote(version)}",
+                "        message = $Message",
+                "    } | ConvertTo-Json -Compress",
+                "    try {",
                 (
-                    "$installer = Start-Process -FilePath 'msiexec.exe' "
-                    "-ArgumentList $arguments -Verb RunAs -Wait -PassThru"
+                    "        Set-Content -LiteralPath ($resultPath + '.tmp') "
+                    "-Value $payload -Encoding UTF8"
                 ),
-                "if ($installer.ExitCode -eq 0 -or $installer.ExitCode -eq 3010) {",
-                f"    Start-Process -FilePath {_ps_quote(executable)}",
+                (
+                    "        Move-Item -LiteralPath ($resultPath + '.tmp') "
+                    "-Destination $resultPath -Force"
+                ),
+                "    } catch { }",
+                "}",
+                "function Restart-OldApp {",
+                "    try { Start-Process -FilePath $appExe } catch { }",
+                "}",
+                "try {",
+                "    while (Get-Process -Id $waitPid -ErrorAction SilentlyContinue) {",
+                "        Start-Sleep -Milliseconds 200",
+                "    }",
+                f"    $arguments = '/i \"{str(msi).replace(chr(39), chr(39) * 2)}\" /passive /norestart'",
+                (
+                    "    $installer = Start-Process -FilePath 'msiexec.exe' "
+                    "-ArgumentList $arguments -Verb RunAs -Wait -PassThru "
+                    "-ErrorAction Stop"
+                ),
+                "    if ($installer.ExitCode -eq 0 -or $installer.ExitCode -eq 3010) {",
+                "        Write-UpdateResult 'success' ''",
+                "        Start-Process -FilePath $appExe",
+                "    } else {",
+                "        Write-UpdateResult 'failed' \"msiexec exited with code $($installer.ExitCode)\"",
+                "        Restart-OldApp",
+                "    }",
+                "} catch {",
+                "    Write-UpdateResult 'failed' (\"Update helper failed: \" + $_.Exception.Message)",
+                "    Restart-OldApp",
                 "}",
             ]
         )
@@ -383,6 +476,7 @@ def _install_macos(
     pid: int,
     work_dir: Path,
     spawn: SpawnProcess,
+    result_path: Path,
 ) -> list[str]:
     """Create and launch the macOS bundle replacement helper."""
     bundle = next(
@@ -403,32 +497,39 @@ def _install_macos(
     mount = work_dir / "mount"
     staged = bundle.with_name(bundle.name + ".new")
     backup = bundle.with_name(bundle.name + ".old")
+    version = str(prepared.get("version", ""))
     script = _write_script(
         work_dir / "install_update.sh",
         "\n".join(
             [
                 "#!/bin/sh",
-                "set -eu",
-                f"while kill -0 {pid} 2>/dev/null; do sleep 0.2; done",
                 f"MOUNT={shlex.quote(str(mount))}",
                 f"TARGET={shlex.quote(str(bundle))}",
                 f"STAGED={shlex.quote(str(staged))}",
                 f"BACKUP={shlex.quote(str(backup))}",
-                'mkdir -p "$MOUNT"',
-                f'hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" {shlex.quote(str(dmg))} >/dev/null',
-                "trap 'hdiutil detach \"$MOUNT\" >/dev/null 2>&1 || true' EXIT",
-                'rm -rf "$STAGED" "$BACKUP"',
-                'ditto "$MOUNT/StanzaWeaver.app" "$STAGED"',
-                'mv "$TARGET" "$BACKUP"',
-                'if mv "$STAGED" "$TARGET"; then',
-                '    rm -rf "$BACKUP"',
-                "else",
-                '    mv "$BACKUP" "$TARGET"',
+                *_shell_result_lines(result_path, version),
+                "fail() {",
+                '    write_result failed "$1"',
+                '    open "$TARGET" >/dev/null 2>&1 || true',
                 "    exit 1",
+                "}",
+                f"while kill -0 {pid} 2>/dev/null; do sleep 0.2; done",
+                'rm -rf "$STAGED" "$BACKUP" >/dev/null 2>&1 || true',
+                'mkdir -p "$MOUNT" || fail "Cannot create mount directory"',
+                f'hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" {shlex.quote(str(dmg))} >/dev/null || fail "Cannot mount DMG"',
+                'if ! ditto "$MOUNT/StanzaWeaver.app" "$STAGED"; then',
+                '    hdiutil detach "$MOUNT" >/dev/null 2>&1 || true',
+                '    fail "Cannot stage application bundle"',
                 "fi",
                 'hdiutil detach "$MOUNT" >/dev/null 2>&1 || true',
-                "trap - EXIT",
-                'open "$TARGET"',
+                'mv "$TARGET" "$BACKUP" || fail "Cannot back up current application"',
+                'if ! mv "$STAGED" "$TARGET"; then',
+                '    mv "$BACKUP" "$TARGET" >/dev/null 2>&1 || true',
+                '    fail "Cannot install new application bundle"',
+                "fi",
+                'rm -rf "$BACKUP" >/dev/null 2>&1 || true',
+                'write_result success ""',
+                'open "$TARGET" >/dev/null 2>&1 || true',
             ]
         )
         + "\n",
@@ -445,6 +546,7 @@ def _install_linux(
     work_dir: Path,
     spawn: SpawnProcess,
     which: Callable[[str], str | None],
+    result_path: Path,
 ) -> list[str]:
     """Create and launch the Linux split-zip replacement helper."""
     unzip_path = which("unzip")
@@ -464,29 +566,43 @@ def _install_linux(
     archive = Path(prepared["paths"][-1])
     stage = install_dir.with_name(install_dir.name + ".update-stage")
     backup = install_dir.with_name(install_dir.name + ".update-backup")
+    version = str(prepared.get("version", ""))
     script = _write_script(
         work_dir / "install_update.sh",
         "\n".join(
             [
                 "#!/bin/sh",
-                "set -eu",
-                f"while kill -0 {pid} 2>/dev/null; do sleep 0.2; done",
                 f"STAGE={shlex.quote(str(stage))}",
                 f"BACKUP={shlex.quote(str(backup))}",
                 f"INSTALL={shlex.quote(str(install_dir))}",
-                'rm -rf "$STAGE" "$BACKUP"',
-                'mkdir -p "$STAGE"',
-                f'{shlex.quote(unzip_path)} -q -o {shlex.quote(str(archive))} -d "$STAGE"',
-                'NEW_APP="$STAGE/StanzaWeaver"',
-                'test -x "$NEW_APP/StanzaWeaver"',
-                'mv "$INSTALL" "$BACKUP"',
-                'if mv "$NEW_APP" "$INSTALL"; then',
-                '    rm -rf "$BACKUP" "$STAGE"',
-                "else",
-                '    mv "$BACKUP" "$INSTALL"',
+                *_shell_result_lines(result_path, version),
+                "launch_app() {",
+                '    if [ -x "$INSTALL/StanzaWeaver" ]; then',
+                '        "$INSTALL/StanzaWeaver" >/dev/null 2>&1 &',
+                "    fi",
+                "}",
+                "fail() {",
+                '    write_result failed "$1"',
+                "    launch_app",
                 "    exit 1",
+                "}",
+                f"while kill -0 {pid} 2>/dev/null; do sleep 0.2; done",
+                'rm -rf "$STAGE" "$BACKUP" >/dev/null 2>&1 || true',
+                'mkdir -p "$STAGE" || fail "Cannot create staging directory"',
+                f'{shlex.quote(unzip_path)} -q -o {shlex.quote(str(archive))} -d "$STAGE" || {{ rm -rf "$STAGE"; fail "Cannot extract update archive"; }}',
+                'NEW_APP="$STAGE/StanzaWeaver"',
+                'if [ ! -x "$NEW_APP/StanzaWeaver" ]; then',
+                '    rm -rf "$STAGE" >/dev/null 2>&1 || true',
+                '    fail "Update archive is missing StanzaWeaver executable"',
                 "fi",
-                'exec "$INSTALL/StanzaWeaver" >/dev/null 2>&1 &',
+                'mv "$INSTALL" "$BACKUP" || fail "Cannot back up current installation"',
+                'if ! mv "$NEW_APP" "$INSTALL"; then',
+                '    mv "$BACKUP" "$INSTALL" >/dev/null 2>&1 || true',
+                '    fail "Cannot install new application files"',
+                "fi",
+                'rm -rf "$BACKUP" "$STAGE" >/dev/null 2>&1 || true',
+                'write_result success ""',
+                '"$INSTALL/StanzaWeaver" >/dev/null 2>&1 &',
             ]
         )
         + "\n",
@@ -496,11 +612,180 @@ def _install_linux(
     return command
 
 
+def _run_checked(command: list[str], run: Callable[..., Any], what: str) -> None:
+    """Run a verification command and raise a readable error on failure."""
+    try:
+        completed = run(command, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UpdateInstallError(f"{what} could not run: {exc}") from exc
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        raise UpdateInstallError(f"{what} failed: {detail or 'command failed'}")
+
+
+def _verify_windows_signature(msi: Path, run: Callable[..., Any]) -> None:
+    """Require a valid Authenticode signature on the downloaded MSI."""
+    script = (
+        "$sig = Get-AuthenticodeSignature -LiteralPath "
+        f"{_ps_quote(msi)}; "
+        "if ($sig.Status -ne 'Valid') { Write-Output $sig.Status; exit 1 }"
+    )
+    _run_checked(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ],
+        run,
+        "Windows Authenticode verification",
+    )
+
+
+def _verify_macos_signature(dmg: Path, work_dir: Path, run: Callable[..., Any]) -> None:
+    """Mount the DMG and verify codesign plus Gatekeeper/notarization."""
+    mount = work_dir / "verify-mount"
+    try:
+        mount.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise UpdateInstallError(
+            f"Unable to create macOS verification mountpoint: {exc}"
+        ) from exc
+    _run_checked(
+        [
+            "hdiutil",
+            "attach",
+            "-nobrowse",
+            "-readonly",
+            "-mountpoint",
+            str(mount),
+            str(dmg),
+        ],
+        run,
+        "macOS DMG mount",
+    )
+    try:
+        app_bundle = mount / "StanzaWeaver.app"
+        _run_checked(
+            [
+                "codesign",
+                "--verify",
+                "--deep",
+                "--strict",
+                "--verbose=2",
+                str(app_bundle),
+            ],
+            run,
+            "macOS code signature verification",
+        )
+        _run_checked(
+            [
+                "spctl",
+                "--assess",
+                "--type",
+                "execute",
+                "--verbose=4",
+                str(app_bundle),
+            ],
+            run,
+            "macOS Gatekeeper assessment",
+        )
+    finally:
+        try:
+            run(
+                ["hdiutil", "detach", str(mount)],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except OSError, subprocess.TimeoutExpired:
+            pass
+
+
+def _verify_attestations(
+    paths: list[Path],
+    run: Callable[..., Any],
+    which: Callable[[str], str | None],
+) -> None:
+    """Verify every downloaded asset against GitHub build provenance."""
+    gh = which("gh")
+    if not gh:
+        raise UpdateInstallError(
+            "GitHub CLI (gh) is required to verify build provenance"
+        )
+    for path in paths:
+        _run_checked(
+            [
+                gh,
+                "attestation",
+                "verify",
+                str(path),
+                "--repo",
+                "xhdlphzr/StanzaWeaver",
+                "--signer-workflow",
+                "xhdlphzr/StanzaWeaver/.github/workflows/ci.yml",
+                "--deny-self-hosted-runners",
+            ],
+            run,
+            f"GitHub build provenance verification for {path.name}",
+        )
+
+
+def verify_prepared(
+    prepared: dict[str, Any],
+    *,
+    run: Callable[..., Any] = subprocess.run,
+    which: Callable[[str], str | None] = shutil.which,
+) -> None:
+    """Verify platform signatures or GitHub provenance before installation.
+
+    Windows checks Authenticode on the MSI, macOS checks codesign and Gatekeeper
+    on the mounted app bundle, and Linux requires GitHub CLI attestation
+    verification. If an OS signature cannot be verified, GitHub build
+    provenance verification is tried as a fallback for Windows/macOS assets.
+
+    Args:
+        prepared: Prepared update dictionary.
+        run: Subprocess runner (injectable for tests).
+        which: Command lookup function (injectable for tests).
+
+    Raises:
+        UpdateInstallError: When authenticity cannot be established.
+    """
+    platform_name = str(prepared.get("platform", ""))
+    paths = [Path(item) for item in prepared.get("paths", [])]
+    if not paths:
+        raise UpdateInstallError("No downloaded assets are available to verify")
+    if platform_name == "Linux":
+        _verify_attestations(paths, run, which)
+        return
+    if platform_name not in ("Windows", "macOS"):
+        raise UpdateInstallError(
+            f"Self-update verification is not supported on platform {platform_name!r}"
+        )
+    try:
+        if platform_name == "Windows":
+            _verify_windows_signature(paths[0], run)
+        else:
+            _verify_macos_signature(paths[0], Path(prepared["work_dir"]), run)
+    except UpdateInstallError as native_error:
+        try:
+            _verify_attestations(paths, run, which)
+        except UpdateInstallError as provenance_error:
+            raise UpdateInstallError(
+                "Update authenticity verification failed: "
+                f"{native_error}; GitHub attestation fallback failed: "
+                f"{provenance_error}"
+            ) from provenance_error
+
+
 def install_prepared(
     prepared: dict[str, Any],
     *,
     executable: str | Path | None = None,
     pid: int | None = None,
+    result_path: Path | None = None,
     spawn: SpawnProcess = subprocess.Popen,
     which: Callable[[str], str | None] = shutil.which,
 ) -> list[str]:
@@ -510,6 +795,7 @@ def install_prepared(
         prepared: Return value from :func:`prepare_update`.
         executable: Current application executable (defaults to sys.executable).
         pid: Current process id (defaults to os.getpid()).
+        result_path: Result status path (defaults to :func:`result_file`).
         spawn: Process spawner (injectable for tests).
         which: Executable lookup function (Linux unzip detection).
 
@@ -523,12 +809,18 @@ def install_prepared(
     exe = Path(executable or sys.executable).resolve()
     current_pid = os.getpid() if pid is None else int(pid)
     work_dir = Path(prepared["work_dir"])
+    result = Path(result_path) if result_path is not None else result_file()
+    result.parent.mkdir(parents=True, exist_ok=True)
+    with suppress(OSError):
+        result.unlink(missing_ok=True)
     if platform_name == "Windows":
-        return _install_windows(prepared, exe, current_pid, work_dir, spawn)
+        return _install_windows(prepared, exe, current_pid, work_dir, spawn, result)
     if platform_name == "macOS":
-        return _install_macos(prepared, exe, current_pid, work_dir, spawn)
+        return _install_macos(prepared, exe, current_pid, work_dir, spawn, result)
     if platform_name == "Linux":
-        return _install_linux(prepared, exe, current_pid, work_dir, spawn, which)
+        return _install_linux(
+            prepared, exe, current_pid, work_dir, spawn, which, result
+        )
     raise UpdateInstallError(
         f"Self-update is not supported on platform {platform_name!r}"
     )
