@@ -85,6 +85,17 @@ def test_modify_line_non_int_line() -> None:
     assert "integer" in result["error"]
 
 
+def test_modify_line_rejects_fractional_line_index() -> None:
+    """A fractional line index is rejected rather than truncated."""
+    result = modify_module.execute_modify(
+        list(POEM),
+        ZH_TPL,
+        {"modify_type": "line", "line": 1.9, "content": "窗前明月光"},
+    )
+    assert "error" in result
+    assert "must be an integer" in result["error"]
+
+
 def test_modify_line_content_not_str() -> None:
     """Line type: return an error when content is not a string."""
     result = modify_module.execute_modify(

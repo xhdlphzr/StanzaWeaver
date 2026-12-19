@@ -65,3 +65,27 @@ def test_syllable_count_non_int_becomes_none(monkeypatch: pytest.MonkeyPatch) ->
     tpl = {"language": "zh"}
     search_words_module.execute_search_words(tpl, {"syllable_count": "五"})
     assert fake.calls[0]["syllable_count"] is None
+
+
+def test_null_optional_filters_are_not_stringified(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit JSON null optional args mean unconstrained, not 'None'."""
+    fake = _FakeDB()
+    monkeypatch.setattr(search_words_module, "db_search", fake)
+    tpl = {"language": "zh"}
+    search_words_module.execute_search_words(
+        tpl,
+        {
+            "query": None,
+            "onset": None,
+            "nucleus": None,
+            "coda": None,
+            "tone": None,
+            "stress": None,
+            "length": None,
+        },
+    )
+    call = fake.calls[0]
+    for key in ("query", "onset", "nucleus", "coda", "tone", "stress", "length"):
+        assert call[key] == ""

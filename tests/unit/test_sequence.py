@@ -93,10 +93,14 @@ def test_planning_tools_state_and_render() -> None:
     """Planning tools: title / add poem / set brief / missing detection / render."""
     state = PlanState()
     assert "error" in execute_set_sequence_title(state, {"title": " "})
+    assert "error" in execute_set_sequence_title(state, {"title": None})
     assert execute_set_sequence_title(state, {"title": "四季"})["status"] == "ok"
 
     assert "error" in execute_add_poem(
         state, {"title": "", "template_key": "zh_wujue"}, VALID
+    )
+    assert "error" in execute_add_poem(
+        state, {"title": None, "template_key": "zh_wujue"}, VALID
     )
     assert "error" in execute_add_poem(
         state, {"title": "春", "template_key": "nope"}, VALID
@@ -116,8 +120,10 @@ def test_planning_tools_state_and_render() -> None:
 
     assert missing_prompt_indices(state) == [0, 1]
     assert "error" in execute_set_poem_prompt(state, {"index": "x", "prompt": "p"})
+    assert "error" in execute_set_poem_prompt(state, {"index": 1.5, "prompt": "p"})
     assert "error" in execute_set_poem_prompt(state, {"index": 9, "prompt": "p"})
     assert "error" in execute_set_poem_prompt(state, {"index": 0, "prompt": " "})
+    assert "error" in execute_set_poem_prompt(state, {"index": 0, "prompt": None})
     assert (
         execute_set_poem_prompt(state, {"index": 0, "prompt": "写春"})["status"] == "ok"
     )

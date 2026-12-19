@@ -627,6 +627,25 @@ def execute_set_constraints(
                 f"{len(draft.alternatives)} constraint kinds"
             )
         }
+    if len(raw) > len(draft.alternatives[alternative_index]):
+        return {
+            "error": (
+                "constraints has too many rows: expected at most "
+                f"{len(draft.alternatives[alternative_index])}, got {len(raw)}"
+            )
+        }
+    for row_index, row_value in enumerate(raw):
+        if (
+            isinstance(row_value, list)
+            and len(row_value) > draft.syllables_per_line[row_index]
+        ):
+            return {
+                "error": (
+                    f"constraints row {row_index + 1} has too many cells: "
+                    f"expected at most {draft.syllables_per_line[row_index]}, "
+                    f"got {len(row_value)}"
+                )
+            }
     table: list[list[str]] = []
     for i in range(len(draft.alternatives[alternative_index])):
         row = raw[i] if i < len(raw) else []

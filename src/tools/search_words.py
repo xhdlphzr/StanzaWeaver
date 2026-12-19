@@ -8,6 +8,14 @@ from typing import Any
 from ..knowledge.vocabulary import search_words as db_search
 
 
+def _text(arguments: dict[str, Any], key: str) -> str:
+    """Return an optional string argument, treating null as empty."""
+    value = arguments.get(key, "")
+    if value is None:
+        return ""
+    return str(value)
+
+
 def execute_search_words(
     template: dict[str, Any], arguments: dict[str, Any]
 ) -> dict[str, Any]:
@@ -23,16 +31,16 @@ def execute_search_words(
 
     """
     language = str(template.get("language", "zh"))
-    query = str(arguments.get("query", ""))
+    query = _text(arguments, "query")
     syllable_count = arguments.get("syllable_count")
     if not isinstance(syllable_count, int):
         syllable_count = None
-    onset = str(arguments.get("onset", ""))
-    nucleus = str(arguments.get("nucleus", ""))
-    coda = str(arguments.get("coda", ""))
-    tone = str(arguments.get("tone", ""))
-    stress = str(arguments.get("stress", ""))
-    length = str(arguments.get("length", ""))
+    onset = _text(arguments, "onset")
+    nucleus = _text(arguments, "nucleus")
+    coda = _text(arguments, "coda")
+    tone = _text(arguments, "tone")
+    stress = _text(arguments, "stress")
+    length = _text(arguments, "length")
     try:
         limit = max(1, min(int(arguments.get("limit", 20)), 50))
     except TypeError, ValueError:

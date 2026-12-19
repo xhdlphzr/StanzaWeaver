@@ -13,6 +13,22 @@ allowed).
 from dataclasses import dataclass, field
 from typing import Any
 
+
+def _text(arguments: dict[str, Any], key: str) -> str:
+    """Return an optional string argument, treating null as empty."""
+    value = arguments.get(key, "")
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _parse_index(raw: Any) -> int:
+    """Parse an integer index, rejecting fractional floats."""
+    if isinstance(raw, float) and not raw.is_integer():
+        raise ValueError("index must be an integer")
+    return int(raw)
+
+
 SET_SEQUENCE_TITLE_TOOL: dict[str, Any] = {
     "type": "function",
     "function": {
@@ -111,7 +127,7 @@ def execute_set_sequence_title(
         ok or error result dictionary.
 
     """
-    title = str(arguments.get("title", "")).strip()
+    title = _text(arguments, "title").strip()
     if not title:
         return {"error": "Sequence title cannot be empty"}
     state.title = title
@@ -132,8 +148,8 @@ def execute_add_poem(
         ok result (with index) or error result dictionary.
 
     """
-    title = str(arguments.get("title", "")).strip()
-    template_key = str(arguments.get("template_key", "")).strip()
+    title = _text(arguments, "title").strip()
+    template_key = _text(arguments, "template_key").strip()
     if not title:
         return {"error": "Poem title cannot be empty"}
     if template_key not in valid_keys:
@@ -156,7 +172,7 @@ def execute_set_poem_prompt(
 
     """
     try:
-        index = int(arguments.get("index", -1))
+        index = _parse_index(arguments.get("index", -1))
     except TypeError, ValueError:
         return {"error": "Poem index must be an integer"}
     if index < 0 or index >= len(state.poems):
@@ -166,7 +182,7 @@ def execute_set_poem_prompt(
                 f"{len(state.poems)} poems"
             )
         }
-    prompt = str(arguments.get("prompt", "")).strip()
+    prompt = _text(arguments, "prompt").strip()
     if not prompt:
         return {"error": "Creative requirements cannot be empty"}
     state.poems[index].prompt = prompt
