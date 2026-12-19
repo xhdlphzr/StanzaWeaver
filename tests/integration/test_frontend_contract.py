@@ -192,3 +192,10 @@ def test_pause_controls_are_hidden_for_sequences() -> None:
     assert "isSequenceGenerating = true" in HTML
     assert "isSequenceGenerating = false" in HTML
     assert "!isGenerating || isSequenceGenerating" in HTML
+
+
+def test_pause_transition_prevents_duplicate_resume_and_pause_submits() -> None:
+    """Pause/Resume disables the button until the server confirms the transition."""
+    assert "pauseTransitioning" in HTML
+    assert "if (!isGenerating || pauseTransitioning || isSequenceGenerating) return;" in HTML
+    assert "pause.disabled = pauseTransitioning;" in HTML

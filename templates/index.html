@@ -762,6 +762,7 @@
       let isGenerating = false;
       let isSequenceGenerating = false;
       let isPaused = false;
+      let pauseTransitioning = false;
       let lastTitle = "";
       let llmDisabled = true;
       let llmConnected = false;
@@ -797,7 +798,7 @@
             "hidden",
             !isGenerating || isSequenceGenerating,
           );
-          pause.disabled = false;
+          pause.disabled = pauseTransitioning;
           pause.textContent = isPaused
             ? t("editor.resume")
             : t("editor.pause");
@@ -1089,6 +1090,7 @@
         socket.on("progress", handleProgress);
         socket.on("paused", handlePaused);
         socket.on("pause_requested", function () {
+          pauseTransitioning = true;
           document.getElementById("btn-pause").disabled = true;
           showToast(t("editor.pausing"), "warning");
         });
@@ -2047,6 +2049,11 @@
       }
 
       function handleProgress(data) {
+        if (pauseTransitioning && isPaused) {
+          pauseTransitioning = false;
+          isPaused = false;
+          applyButtonStates();
+        }
         const list = document.getElementById("progress-list");
 
         if (data.step !== currentStep) {
@@ -2265,6 +2272,7 @@
         isGenerating = false;
         isSequenceGenerating = false;
         isPaused = false;
+        pauseTransitioning = false;
         lastTitle = data.title || "";
         applyButtonStates();
 
@@ -2412,6 +2420,7 @@
       function handleSequenceDone(data) {
         isGenerating = false;
         isSequenceGenerating = false;
+        pauseTransitioning = false;
         applyButtonStates();
         document.getElementById("sequence-section").classList.add("hidden");
         document.getElementById("poem-section").classList.remove("hidden");
@@ -2458,6 +2467,7 @@
         isGenerating = false;
         isSequenceGenerating = false;
         isPaused = false;
+        pauseTransitioning = false;
         applyButtonStates();
       }
 
@@ -2985,19 +2995,21 @@
       let manualEditTimer = null;
 
       function togglePauseGeneration() {
-        if (!isGenerating) return;
+        if (!isGenerating || pauseTransitioning || isSequenceGenerating) return;
         if (isPaused) {
-          isPaused = false;
+          pauseTransitioning = true;
           applyButtonStates();
           socket.emit("resume_generation");
         } else {
+          pauseTransitioning = true;
           socket.emit("pause_generation");
-          document.getElementById("btn-pause").disabled = true;
+          applyButtonStates();
         }
       }
 
       function handlePaused(data) {
         isSequenceGenerating = false;
+        pauseTransitioning = false;
         isPaused = true;
         isGenerating = true;
         if (Array.isArray(data.draft) && data.draft.length) {
