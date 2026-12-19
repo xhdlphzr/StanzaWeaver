@@ -105,7 +105,12 @@ def test_msi_product_version_is_monotonic(
         monkeypatch.setattr(module, "version", lambda raw=raw: raw)
         assert module.msi_version() == expected
     monkeypatch.setattr(module, "version", lambda: "6.6.0.post1")
-    assert module.msi_version() == "6.6.999"
+    with pytest.raises(ValueError, match="Post releases"):
+        module.msi_version()
+    for raw in ("6.6.65", "6.6.0rc100", "6.6.0.dev100", "6.6.0rc1.dev1"):
+        monkeypatch.setattr(module, "version", lambda raw=raw: raw)
+        with pytest.raises(ValueError):
+            module.msi_version()
 
 
 def test_uninstaller_is_linux_only_in_release_workflow() -> None:
