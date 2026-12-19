@@ -186,7 +186,7 @@ jobs:
         shell: bash
         run: |
           if [ "${RUNNER_OS}" = "Linux" ]; then
-            cp dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller
+            mv dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller
             chmod +x dist/StanzaWeaver/StanzaWeaver-Uninstaller
           fi
           uv run python - <<'PY'

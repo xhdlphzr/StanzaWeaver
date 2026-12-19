@@ -121,6 +121,7 @@ def test_uninstaller_is_linux_only_in_release_workflow() -> None:
         "StanzaWeaver.app/Contents/MacOS/StanzaWeaver-Uninstaller" not in install_step
     )
     assert 'if [ "${RUNNER_OS}" = "Linux" ]' in install_step
+    assert "mv dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller" in install_step
     assert (
         "StanzaWeaver-Uninstaller.exe"
         not in workflow.split("- name: Sign Windows binaries", 1)[1].split(
