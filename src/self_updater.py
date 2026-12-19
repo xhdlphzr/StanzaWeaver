@@ -367,8 +367,9 @@ def _spawn_helper(
         "close_fds": True,
     }
     if windows:
-        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        # DETACHED_PROCESS causes powershell.exe to exit without running -File.
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+            subprocess, "CREATE_NO_WINDOW", 0
         )
         kwargs["creationflags"] = flags
     else:
