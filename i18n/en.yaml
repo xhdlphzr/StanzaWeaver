@@ -78,6 +78,8 @@ update:
   applied: "Updated to version {version}"
   failed: "Update failed: {message}"
   unavailable: This release does not provide self-update assets
+  continue_unsigned: Update anyway
+  unsigned_warning: "This update could not be verified ({message}). Install it anyway?"
   notes: Release notes
   check: Check for updates
   close: Close

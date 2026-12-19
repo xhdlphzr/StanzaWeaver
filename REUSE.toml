@@ -27,6 +27,7 @@ path = [
     "LICENSE",
     "pyproject.toml",
     "README.md",
+    "RELEASING.md",
     "REUSE.toml",
     "StanzaWeaver.spec",
     "uv.lock"

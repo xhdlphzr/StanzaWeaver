@@ -248,6 +248,7 @@ _update_install_state: dict[str, Any] = {
     "version": "",
 }
 _update_install_lock = threading.RLock()
+_pending_update_prepared: dict[str, Any] | None = None
 
 #: Delay between launching the detached helper and exiting the app.
 UPDATE_RESTART_DELAY = 0.8
@@ -676,19 +677,16 @@ def api_update_result() -> Any:
     return jsonify(result or {"status": "none"})
 
 
-def _run_update_install(info: dict[str, Any]) -> None:
-    """Worker thread: download, verify, launch installer and exit the app."""
+def _finish_update_install(prepared: dict[str, Any]) -> None:
+    """Launch the installer for a prepared update, then exit the app."""
+    global _pending_update_prepared
 
-    def on_progress(done: int, total: int, _label: str) -> None:
-        """Update download progress as a percentage."""
-        percent = min(99, int(done * 100 / total)) if total > 0 else 0
-        with _update_install_lock:
-            _update_install_state["progress"] = max(0, percent)
-
+    with _update_install_lock:
+        _pending_update_prepared = None
+        _update_install_state.update(
+            {"status": "installing", "progress": 100, "message": ""}
+        )
     try:
-        prepared = self_updater.prepare_update(info, progress=on_progress)
-        self_updater.verify_prepared(prepared)
-        _set_update_install_state("installing", progress=100)
         self_updater.install_prepared(
             prepared, executable=Path(sys.executable), pid=os.getpid()
         )
@@ -700,6 +698,40 @@ def _run_update_install(info: dict[str, Any]) -> None:
         _set_update_install_state("error", message=str(e))
 
 
+def _run_update_install(info: dict[str, Any]) -> None:
+    """Worker thread: download, verify, launch installer and exit the app."""
+    global _pending_update_prepared
+
+    def on_progress(done: int, total: int, _label: str) -> None:
+        """Update download progress as a percentage."""
+        percent = min(99, int(done * 100 / total)) if total > 0 else 0
+        with _update_install_lock:
+            _update_install_state["progress"] = max(0, percent)
+
+    try:
+        prepared = self_updater.prepare_update(info, progress=on_progress)
+        verification = self_updater.verify_prepared(prepared)
+    except Exception as e:  # noqa: BLE001 - report any update failure to UI
+        logger.error("Self-update failed: %s", e)
+        _set_update_install_state("error", message=str(e))
+        return
+    if not verification["verified"]:
+        reason = (
+            str(verification["reason"]) or "Update authenticity could not be verified"
+        )
+        with _update_install_lock:
+            _pending_update_prepared = prepared
+            _update_install_state.update(
+                {
+                    "status": "needs_confirmation",
+                    "progress": 100,
+                    "message": reason,
+                }
+            )
+        return
+    _finish_update_install(prepared)
+
+
 @app.route("/api/update/install", methods=["POST"])
 def api_update_install() -> Any:
     """Start downloading and installing an available self-update.
@@ -707,6 +739,8 @@ def api_update_install() -> Any:
     Returns:
         JSON Response (202 when the background updater starts).
     """
+    global _pending_update_prepared
+
     if not _require_csrf():
         return jsonify({"status": "error", "message": "Missing security token"}), 403
     if not _update_supported():
@@ -717,6 +751,15 @@ def api_update_install() -> Any:
             }
         ), 400
     with _update_install_lock:
+        if _update_install_state["status"] == "needs_confirmation":
+            return jsonify(
+                {
+                    "status": "needs_confirmation",
+                    "progress": 100,
+                    "message": _update_install_state["message"],
+                    "version": _update_install_state["version"],
+                }
+            ), 409
         if _update_install_state["status"] in (
             "downloading",
             "installing",
@@ -725,6 +768,7 @@ def api_update_install() -> Any:
             return jsonify(
                 {"status": "error", "message": "An update is already in progress"}
             ), 409
+        _pending_update_prepared = None
         _update_install_state.update(
             {
                 "status": "downloading",
@@ -761,6 +805,36 @@ def api_update_install() -> Any:
         _update_install_state["version"] = version
     threading.Thread(
         target=_run_update_install, args=(dict(info),), daemon=True
+    ).start()
+    return jsonify(_update_install_snapshot()), 202
+
+
+@app.route("/api/update/install/confirm", methods=["POST"])
+def api_update_install_confirm() -> Any:
+    """Install a downloaded update whose authenticity was not verified.
+
+    Returns:
+        JSON Response (202 when the install helper starts).
+    """
+    global _pending_update_prepared
+
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    with _update_install_lock:
+        prepared = _pending_update_prepared
+        if _update_install_state["status"] != "needs_confirmation" or prepared is None:
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "No update is awaiting confirmation",
+                }
+            ), 409
+        _pending_update_prepared = None
+        _update_install_state.update(
+            {"status": "installing", "progress": 100, "message": ""}
+        )
+    threading.Thread(
+        target=_finish_update_install, args=(prepared,), daemon=True
     ).start()
     return jsonify(_update_install_snapshot()), 202
 

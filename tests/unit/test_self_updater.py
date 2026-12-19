@@ -705,7 +705,9 @@ def test_verify_prepared_windows_authenticode_valid(tmp_path: Path) -> None:
         calls.append(command)
         return _completed(command)
 
-    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    assert result["verified"] is True
+    assert result["method"] == "authenticode"
     assert len(calls) == 1
     assert calls[0][0] == "powershell.exe"
     assert "Get-AuthenticodeSignature" in calls[0][-1]
@@ -724,7 +726,11 @@ def test_verify_prepared_windows_falls_back_to_github_attestation(
             return _completed(command, 1, stderr="NotSigned")
         return _completed(command)
 
-    self_updater.verify_prepared(prepared, run=_run, which=lambda name: "/usr/bin/gh")
+    result = self_updater.verify_prepared(
+        prepared, run=_run, which=lambda name: "/usr/bin/gh"
+    )
+    assert result["verified"] is True
+    assert result["method"] == "github-attestation"
     assert len(calls) == 2
     gh_command = calls[1]
     assert gh_command[:3] == ["/usr/bin/gh", "attestation", "verify"]
@@ -734,7 +740,7 @@ def test_verify_prepared_windows_falls_back_to_github_attestation(
 
 
 def test_verify_prepared_windows_reports_both_failures(tmp_path: Path) -> None:
-    """When both OS signature and GitHub fallback fail, the error explains both."""
+    """When both OS signature and GitHub fallback fail, return unverified."""
     prepared, _ = _prepared(tmp_path, "Windows", ["a.msi"])
 
     def _run(command: list[str], **_kwargs: Any) -> Any:
@@ -742,13 +748,16 @@ def test_verify_prepared_windows_reports_both_failures(tmp_path: Path) -> None:
             return _completed(command, 1, stderr="NotSigned")
         return _completed(command, 1, stdout="not attested")
 
-    with pytest.raises(self_updater.UpdateInstallError, match="GitHub attestation"):
-        self_updater.verify_prepared(
-            prepared, run=_run, which=lambda _name: "/usr/bin/gh"
-        )
+    result = self_updater.verify_prepared(
+        prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+    )
+    assert result["verified"] is False
+    assert result["method"] == "none"
+    assert "GitHub attestation" in result["reason"]
 
-    with pytest.raises(self_updater.UpdateInstallError, match="GitHub CLI"):
-        self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    assert result["verified"] is False
+    assert "GitHub CLI" in result["reason"]
 
 
 def test_verify_prepared_macos_codesign_and_gatekeeper(tmp_path: Path) -> None:
@@ -760,7 +769,9 @@ def test_verify_prepared_macos_codesign_and_gatekeeper(tmp_path: Path) -> None:
         calls.append(command)
         return _completed(command)
 
-    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    assert result["verified"] is True
+    assert result["method"] == "macos-codesign"
     assert [c[0] for c in calls] == ["hdiutil", "codesign", "spctl", "hdiutil"]
     assert calls[1][:4] == ["codesign", "--verify", "--deep", "--strict"]
     assert calls[2][:4] == ["spctl", "--assess", "--type", "execute"]
@@ -781,7 +792,11 @@ def test_verify_prepared_macos_detaches_and_falls_back_after_failure(
             raise OSError("detach failed")
         return _completed(command)
 
-    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: "/usr/bin/gh")
+    result = self_updater.verify_prepared(
+        prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+    )
+    assert result["verified"] is True
+    assert result["method"] == "github-attestation"
     assert [c[0] for c in calls] == [
         "hdiutil",
         "codesign",
@@ -799,14 +814,17 @@ def test_verify_prepared_macos_detaches_and_falls_back_after_failure(
 
     monkeypatch.setattr(Path, "mkdir", _deny_mount)
     calls.clear()
-    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: "/usr/bin/gh")
+    result = self_updater.verify_prepared(
+        prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+    )
+    assert result["verified"] is True
     assert calls and calls[-1][0] == "/usr/bin/gh"
 
 
-def test_verify_prepared_linux_requires_github_attestation(
+def test_verify_prepared_linux_github_attestation_or_unverified(
     tmp_path: Path,
 ) -> None:
-    """Linux requires GitHub CLI provenance verification for every part."""
+    """Linux auto-verifies with GitHub CLI and returns unverified otherwise."""
     prepared, _ = _prepared(tmp_path, "Linux", ["a.z01", "a.zip"])
     calls: list[list[str]] = []
 
@@ -814,21 +832,27 @@ def test_verify_prepared_linux_requires_github_attestation(
         calls.append(command)
         return _completed(command)
 
-    self_updater.verify_prepared(prepared, run=_run, which=lambda _name: "/usr/bin/gh")
+    result = self_updater.verify_prepared(
+        prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+    )
+    assert result["verified"] is True
+    assert result["method"] == "github-attestation"
     assert len(calls) == 2
     assert all(c[:3] == ["/usr/bin/gh", "attestation", "verify"] for c in calls)
     assert calls[0][3].endswith("a.z01") and calls[1][3].endswith("a.zip")
 
-    with pytest.raises(self_updater.UpdateInstallError, match="GitHub CLI"):
-        self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    assert result["verified"] is False
+    assert "GitHub CLI" in result["reason"]
 
     def _fail(command: list[str], **_kwargs: Any) -> Any:
         return _completed(command, 1, stderr="no attestation")
 
-    with pytest.raises(self_updater.UpdateInstallError, match="no attestation"):
-        self_updater.verify_prepared(
-            prepared, run=_fail, which=lambda _name: "/usr/bin/gh"
-        )
+    result = self_updater.verify_prepared(
+        prepared, run=_fail, which=lambda _name: "/usr/bin/gh"
+    )
+    assert result["verified"] is False
+    assert "no attestation" in result["reason"]
 
 
 def test_verify_prepared_rejects_empty_or_unknown(tmp_path: Path) -> None:

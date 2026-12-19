@@ -78,6 +78,8 @@ update:
   applied: "已更新到版本 {version}"
   failed: "更新失败：{message}"
   unavailable: 当前发布未提供自更新安装资源
+  continue_unsigned: 仍要继续更新
+  unsigned_warning: "此更新未通过代码签名或来源验证：{message}。是否仍要继续安装？"
   notes: 更新内容
   check: 检查更新
   close: 关闭
