@@ -2494,6 +2494,13 @@
       }
 
       function closeUpdateModal() {
+        if (UPDATE_NEEDS_CONFIRM && !UPDATE_POLLING) {
+          resetUpdateAction();
+          fetch("/api/update/install/cancel", {
+            method: "POST",
+            headers: csrfHeaders(),
+          }).catch(function () {});
+        }
         document.getElementById("update-modal").classList.add("hidden");
       }
 
@@ -2531,7 +2538,18 @@
         UPDATE_POLLING = false;
         UPDATE_NEEDS_CONFIRM = true;
         var modal = document.getElementById("update-modal");
-        if (modal.classList.contains("hidden")) openUpdateModal();
+        if (modal.classList.contains("hidden")) {
+          if (UPDATE_INFO) {
+            openUpdateModal();
+          } else {
+            modal.classList.remove("hidden");
+            document.getElementById("update-current").textContent = t(
+              "update.current",
+              { version: APP_VERSION || "..." },
+            );
+            setUpdateStatus(t("update.checking"), false);
+          }
+        }
         var btn = document.getElementById("btn-update-open");
         btn.classList.remove("hidden");
         btn.disabled = false;
@@ -2572,7 +2590,7 @@
 
       function startUpdate() {
         if (UPDATE_POLLING) return;
-        if (!UPDATE_INFO || !UPDATE_INFO.can_update) {
+        if (!UPDATE_NEEDS_CONFIRM && (!UPDATE_INFO || !UPDATE_INFO.can_update)) {
           setUpdateStatus(t("update.unavailable"), true);
           return;
         }
@@ -2641,10 +2659,41 @@
           });
       }
 
+      function hydrateUpdateState() {
+        return fetch("/api/update/install/status", {
+          headers: csrfHeaders(),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            if (!data) return;
+            if (data.status === "needs_confirmation") {
+              showUnsignedUpdatePrompt(data);
+              return;
+            }
+            if (
+              ["downloading", "installing", "restarting"].indexOf(data.status) !==
+              -1
+            ) {
+              UPDATE_POLLING = true;
+              document.getElementById("update-modal").classList.remove("hidden");
+              setUpdateButtonEnabled(false);
+              setUpdateStatus(updateInstallStatusText(data), false);
+              pollUpdateInstall();
+            }
+          })
+          .catch(function () {
+            // Status hydration is optional; the app still works without it.
+          });
+      }
+
       function checkUpdates(silent) {
-        if (UPDATE_POLLING) return;
+        if (UPDATE_POLLING || UPDATE_NEEDS_CONFIRM) return;
         if (!silent) setUpdateStatus(t("update.checking"), false);
-        fetch("/api/update/check", { headers: csrfHeaders() })
+        fetch(silent ? "/api/update/check" : "/api/update/check?refresh=1", {
+          headers: csrfHeaders(),
+        })
           .then(function (r) {
             return r.json();
           })
@@ -2668,19 +2717,21 @@
 
       function initUpdateUI() {
         checkUpdateResult();
-        fetch("/api/version", { headers: csrfHeaders() })
-          .then(function (r) {
-            return r.json();
-          })
-          .then(function (info) {
-            APP_VERSION = info.version || "";
-            if (!info.update_supported) return;
-            document.getElementById("btn-update").classList.remove("hidden");
-            checkUpdates(true);
-          })
-          .catch(function () {
-            // Version lookup is optional; the app still works without it.
-          });
+        hydrateUpdateState().then(function () {
+          fetch("/api/version", { headers: csrfHeaders() })
+            .then(function (r) {
+              return r.json();
+            })
+            .then(function (info) {
+              APP_VERSION = info.version || "";
+              if (!info.update_supported) return;
+              document.getElementById("btn-update").classList.remove("hidden");
+              checkUpdates(true);
+            })
+            .catch(function () {
+              // Version lookup is optional; the app still works without it.
+            });
+        });
       }
 
       function openConfig() {

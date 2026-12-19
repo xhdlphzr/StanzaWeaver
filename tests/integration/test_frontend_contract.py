@@ -85,6 +85,10 @@ def test_update_modal_uses_one_self_update_button() -> None:
     assert '"/api/update/install"' in update_js
     assert 'fetch("/api/update/install/status"' in update_js
     assert '"/api/update/install/confirm"' in update_js
+    assert '"/api/update/install/cancel"' in HTML
+    assert '"/api/update/check?refresh=1"' in HTML
+    assert "hydrateUpdateState" in update_js
+    assert 'data.status === "needs_confirmation"' in update_js
     assert "fetch(endpoint" in update_js
     assert 'fetch("/api/update/result"' in update_js
     assert "needs_confirmation" in update_js
