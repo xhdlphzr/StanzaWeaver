@@ -85,8 +85,11 @@ def test_dataset_urls_are_live_https_sources() -> None:
     assert "redac.univ-tlse2.fr/lexicons/glawit/" in importer._GLAWIT_URL
     assert importer._LS_URL == (
         "https://raw.githubusercontent.com/josephholsten/"
-        "plaintext-lewis-short/master/lewis-short.txt"
+        "plaintext-lewis-short/ee1e8310292a4458aaed382210c329b439496d80/"
+        "lewis-short.txt"
     )
+    assert importer._CEDICT_URL not in importer.DATASET_SHA256
+    assert importer._LS_URL in importer.DATASET_SHA256
 
 
 # --------------------------------------------------------------------------- #

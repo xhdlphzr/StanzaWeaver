@@ -76,12 +76,14 @@ _LEXIQUE_URL = "https://www.lexique.org/databases/Lexique382/Lexique382.tsv"
 _GLAWIT_URL = "https://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2"
 _LS_URL = (
     "https://raw.githubusercontent.com/josephholsten/"
-    "plaintext-lewis-short/master/lewis-short.txt"
+    "plaintext-lewis-short/ee1e8310292a4458aaed382210c329b439496d80/"
+    "lewis-short.txt"
 )
 
-#: Pinned SHA-256 digests of the datasets fetched directly by this module.
+#: Pinned SHA-256 digests for immutable/versioned dataset URLs. CC-CEDICT is
+#: intentionally unpinned because its live export changes daily; it relies on
+#: HTTPS plus the download/decompression caps instead of a stale digest.
 DATASET_SHA256: dict[str, str] = {
-    _CEDICT_URL: "5bf30ef11adb26f802088a8e7b7d970486ba203ea285f015d235e693203fc86e",
     _LEXIQUE_URL: "310a9f9c27d54611964d119b1087e78cad299aab1fc8c4d03fac15da686e23f8",
     _GLAWIT_URL: "ec7c76d89795785d55cad76f161351664559fb61b09ce0906e35ecf1fcf9df28",
     _LS_URL: "54dc7a002df4d973614eff7ce8d6357765a92d0b0bf65b8a1b95067d87d99a74",
