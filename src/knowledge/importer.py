@@ -18,6 +18,7 @@ import sqlite3
 import urllib.request
 import xml.etree.ElementTree as ET
 from logging import Logger
+from pathlib import Path
 from typing import Any
 
 from ..logging_setup import get_logger
@@ -91,6 +92,17 @@ DATASET_SHA256: dict[str, str] = {
     _LS_URL: "54dc7a002df4d973614eff7ce8d6357765a92d0b0bf65b8a1b95067d87d99a74",
 }
 _active_sha256: dict[str, str] = dict(DATASET_SHA256)
+
+#: Expected SHA-256 of NLTK's downloaded CMUdict archive (pinned data revision).
+CMUDICT_SHA256 = "d07cca47fd72ad32ea9d8ad1219f85301eeaf4568f8b6b73747506a71fb5afd6"
+
+
+def _cmudict_archive_ok(path: Path) -> bool:
+    """Return whether the NLTK CMUdict archive matches the pinned digest."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest() == CMUDICT_SHA256
+    except OSError:
+        return False
 
 
 class _CappedStream:
@@ -446,6 +458,15 @@ def _import_english() -> bool:
         downloaded = nltk.download("cmudict", quiet=True)
         if downloaded is False:
             logger.warning("[en] CMUdict download failed")
+            return False
+    try:
+        archive_pointer = nltk.data.find("corpora/cmudict.zip")
+    except LookupError:
+        archive_pointer = None
+    if archive_pointer is not None:
+        archive_path = Path(str(archive_pointer))
+        if archive_path.is_file() and not _cmudict_archive_ok(archive_path):
+            logger.warning("[en] CMUdict archive checksum mismatch")
             return False
     try:
         from nltk.corpus import cmudict  # type: ignore[import-untyped]

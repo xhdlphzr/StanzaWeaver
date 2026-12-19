@@ -387,6 +387,36 @@ def test_import_english_no_download() -> None:
         nltk_mod.download.assert_not_called()
 
 
+def test_import_english_rejects_tampered_cmudict_archive(tmp_path: Any) -> None:
+    """A downloaded CMUdict archive with the wrong hash aborts the import."""
+    archive = tmp_path / "cmudict.zip"
+    archive.write_bytes(b"tampered")
+    data = {"hi": [("HH", "AY1")]}
+    nltk_mod = types.ModuleType("nltk")
+    nltk_mod.data = mock.MagicMock()  # type: ignore[attr-defined]
+    nltk_mod.data.find.return_value = str(archive)
+    nltk_mod.download = mock.MagicMock()  # type: ignore[attr-defined]
+    corpus_mod = types.ModuleType("nltk.corpus")
+    cmudict_mod = types.ModuleType("nltk.corpus.cmudict")
+    cmudict_mod.dict = mock.MagicMock(return_value=data)  # type: ignore[attr-defined]
+    with (
+        mock.patch.dict(
+            "sys.modules",
+            {
+                "nltk": nltk_mod,
+                "nltk.corpus": corpus_mod,
+                "nltk.corpus.cmudict": cmudict_mod,
+            },
+        ),
+        mock.patch.object(imp, "_check_dataset", return_value=False),
+        mock.patch.object(imp, "insert_words") as ins,
+        mock.patch.object(imp, "_set_dataset") as set_ds,
+    ):
+        assert imp._import_english() is False
+        ins.assert_not_called()
+        set_ds.assert_not_called()
+
+
 # ── _import_french ──
 
 
