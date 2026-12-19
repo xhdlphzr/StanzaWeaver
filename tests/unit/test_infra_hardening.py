@@ -10,12 +10,16 @@ MSI same-version upgrade policy.
 
 from __future__ import annotations
 
+import getpass
 import json
 import logging
 import os
 import stat
+import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -546,3 +550,43 @@ def test_product_wxs_allows_same_version_upgrades() -> None:
     major = package.find("wix:MajorUpgrade", namespace)
     assert major is not None
     assert major.get("AllowSameVersionUpgrades") == "yes"
+
+
+def test_set_mode_windows_restricts_acl_with_icacls(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Windows permission hardening uses icacls ACLs instead of os.chmod."""
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    file_path = folder / "stanza.log"
+    file_path.write_text("x", encoding="utf-8")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(getpass, "getuser", lambda: "alice")
+
+    def _run(cmd: list[str], **_kwargs: Any) -> Any:
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        _run,
+    )
+    assert logging_setup_module._set_mode(folder, 0o700) is True
+    assert logging_setup_module._set_mode(file_path, 0o600) is True
+    assert calls[0][:3] == ["icacls", str(folder), "/inheritance:r"]
+    assert "alice:(OI)(CI)F" in calls[0]
+    assert "alice:F" in calls[1]
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=5),
+    )
+    assert logging_setup_module._set_mode(file_path, 0o600) is False
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("no icacls")),
+    )
+    assert logging_setup_module._set_mode(file_path, 0o600) is False
