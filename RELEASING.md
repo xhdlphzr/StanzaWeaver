@@ -48,7 +48,8 @@ signtool verify /pa /all dist\StanzaWeaver\StanzaWeaver.exe
 macOS:
 
 ```bash
-codesign --verify --strict --verbose=2 dist/StanzaWeaver/StanzaWeaver
+codesign --verify --deep --strict --verbose=2 dist/StanzaWeaver.app
+xcrun stapler validate dist/StanzaWeaver.app
 codesign --verify --strict --verbose=2 dist/StanzaWeaver-macOS-<version>.dmg
 xcrun stapler validate dist/StanzaWeaver-macOS-<version>.dmg
 ```

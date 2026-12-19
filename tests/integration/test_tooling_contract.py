@@ -190,3 +190,11 @@ def test_docker_image_installs_runtime_dependencies_only() -> None:
     """The runtime image must not install the dev dependency group."""
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "RUN uv sync --frozen --no-dev" in dockerfile
+
+
+def test_release_docs_verify_macos_bundle_path() -> None:
+    """Local macOS verification points to the real .app bundle, not a missing path."""
+    for name in ("RELEASING.md", "docs/RELEASING.zh.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "dist/StanzaWeaver/StanzaWeaver" not in text
+        assert "codesign --verify --deep --strict --verbose=2 dist/StanzaWeaver.app" in text
