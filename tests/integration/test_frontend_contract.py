@@ -185,3 +185,10 @@ def test_context_capacity_is_configurable_in_settings() -> None:
         )
         assert data["config_modal"]["context_capacity"]
         assert data["config_modal"]["context_capacity_hint"]
+
+
+def test_pause_controls_are_hidden_for_sequences() -> None:
+    """Sequence mode never exposes the single-poem Pause button."""
+    assert "isSequenceGenerating = true" in HTML
+    assert "isSequenceGenerating = false" in HTML
+    assert "!isGenerating || isSequenceGenerating" in HTML

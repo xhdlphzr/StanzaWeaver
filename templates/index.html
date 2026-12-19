@@ -760,6 +760,7 @@
         return { "X-CSRF-Token": CSRF_TOKEN };
       }
       let isGenerating = false;
+      let isSequenceGenerating = false;
       let isPaused = false;
       let lastTitle = "";
       let llmDisabled = true;
@@ -792,7 +793,10 @@
         document.getElementById("btn-feedback").disabled = llmDisabled;
         const pause = document.getElementById("btn-pause");
         if (pause) {
-          pause.classList.toggle("hidden", !isGenerating);
+          pause.classList.toggle(
+            "hidden",
+            !isGenerating || isSequenceGenerating,
+          );
           pause.disabled = false;
           pause.textContent = isPaused
             ? t("editor.resume")
@@ -1639,6 +1643,7 @@
             }
           }
           isGenerating = true;
+          isSequenceGenerating = true;
           isPaused = false;
           applyButtonStates();
           document.getElementById("progress-section").classList.add("hidden");
@@ -1667,6 +1672,7 @@
         }
 
         isGenerating = true;
+        isSequenceGenerating = false;
         isPaused = false;
         lastTitle = "";
         applyButtonStates();
@@ -2257,6 +2263,7 @@
 
       function handleDone(data) {
         isGenerating = false;
+        isSequenceGenerating = false;
         isPaused = false;
         lastTitle = data.title || "";
         applyButtonStates();
@@ -2404,6 +2411,7 @@
 
       function handleSequenceDone(data) {
         isGenerating = false;
+        isSequenceGenerating = false;
         applyButtonStates();
         document.getElementById("sequence-section").classList.add("hidden");
         document.getElementById("poem-section").classList.remove("hidden");
@@ -2448,6 +2456,7 @@
       function handleError(data) {
         showToast(data.message || t("toast.error_default"), "error");
         isGenerating = false;
+        isSequenceGenerating = false;
         isPaused = false;
         applyButtonStates();
       }
@@ -2988,6 +2997,7 @@
       }
 
       function handlePaused(data) {
+        isSequenceGenerating = false;
         isPaused = true;
         isGenerating = true;
         if (Array.isArray(data.draft) && data.draft.length) {
