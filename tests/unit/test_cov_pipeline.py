@@ -325,6 +325,23 @@ def test_continue_with_feedback_passes_user_message_to_checker() -> None:
     assert checker.calls[0]["user_feedback"] == "请更婉约"
 
 
+def test_resume_without_new_feedback_preserves_feedback_and_pending_checker_notes() -> None:
+    """Resume with blank feedback keeps user feedback and pending checker notes."""
+    writer = _FakeWriter([(["床前明月光", "疑是地上霜"], [], "炼句详情", 1)])
+    checker = _FakeChecker([{"pass": True, "suggestions": ""}])
+    pipeline = _make_pipeline(writer, checker)
+    state = _make_state()
+    state.user_feedback = "请保留这个要求"
+    state.pending_feedback = "来自 checker 的修改建议"
+
+    resumed = pipeline.continue_with_feedback(state, "")
+
+    assert resumed.user_feedback == "请保留这个要求"
+    assert writer.feedback_log[0] == "来自 checker 的修改建议"
+    assert checker.calls[0]["user_feedback"] == "请保留这个要求"
+    assert resumed.pending_feedback == ""
+
+
 def test_refine_checker_exception() -> None:
     """A checker failure is recorded and propagated, not fed back as criticism."""
     writer = _FakeWriter(
