@@ -232,6 +232,11 @@ jobs:
           if [ -d "dist/StanzaWeaver.app" ]; then
             codesign --force --deep --options runtime --timestamp               --sign "$MACOS_SIGN_IDENTITY" "dist/StanzaWeaver.app"
             codesign --verify --deep --strict --verbose=2 "dist/StanzaWeaver.app"
+            if [ -n "$MACOS_NOTARY_APPLE_ID" ] && [ -n "$MACOS_NOTARY_PASSWORD" ] && [ -n "$MACOS_NOTARY_TEAM_ID" ]; then
+              ditto -c -k --keepParent "dist/StanzaWeaver.app" "$RUNNER_TEMP/StanzaWeaver-app.zip"
+              xcrun notarytool submit "$RUNNER_TEMP/StanzaWeaver-app.zip" --apple-id "$MACOS_NOTARY_APPLE_ID" --password "$MACOS_NOTARY_PASSWORD" --team-id "$MACOS_NOTARY_TEAM_ID" --wait
+              xcrun stapler staple "dist/StanzaWeaver.app"
+            fi
           fi
 
       - name: Build Windows MSI

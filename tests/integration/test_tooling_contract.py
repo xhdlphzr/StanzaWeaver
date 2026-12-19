@@ -175,3 +175,12 @@ def test_per_machine_msi_shortcut_keypath_is_hklm() -> None:
     assert package is not None and package.get("Scope") == "perMachine"
     values = root.findall(".//wix:RegistryValue", ns)
     assert values and all(value.get("Root") == "HKLM" for value in values)
+
+
+def test_macos_app_and_dmg_are_both_notarized_and_stapled() -> None:
+    """The mounted inner .app carries its own stapled notarization ticket."""
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert 'ditto -c -k --keepParent "dist/StanzaWeaver.app"' in workflow
+    assert 'xcrun notarytool submit "$RUNNER_TEMP/StanzaWeaver-app.zip"' in workflow
+    assert 'xcrun stapler staple "dist/StanzaWeaver.app"' in workflow
+    assert "stapler staple dist/StanzaWeaver-macOS-*.dmg" in workflow

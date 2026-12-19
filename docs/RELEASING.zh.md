@@ -23,7 +23,7 @@
 | `MACOS_NOTARY_PASSWORD` | 用于公证的 App 专用密码 |
 | `MACOS_NOTARY_TEAM_ID` | Apple Developer Team ID |
 
-工作流会签名 `.app` bundle 以及 DMG。如果三个公证 secrets 都已配置，工作流会将 DMG 直接提交给 `notarytool`，并将公证票据 stapler 到 DMG。
+工作流会签名 `.app` bundle 以及 DMG。如果三个公证 secrets 都已配置，工作流会将压缩后的 `.app` bundle 和 DMG 都提交给 `notarytool`，并分别将公证票据 stapler 到对应产物。
 
 ## macOS bundle 说明
 
