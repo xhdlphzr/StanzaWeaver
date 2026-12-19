@@ -141,6 +141,8 @@ def _download_bytes(
     Args:
         url: Resource URL.
         timeout: Socket timeout in seconds.
+        max_bytes: Maximum accepted payload size in bytes.
+        expected_sha256: Expected SHA-256 hex digest, when pinned.
 
     Returns:
         Raw bytes, or None when the request failed.
@@ -184,6 +186,7 @@ def _download_text(
     Args:
         url: Resource URL.
         timeout: Timeout in seconds.
+        expected_sha256: Expected SHA-256 hex digest, when pinned.
 
     Returns:
         Text content; None on failure.
