@@ -563,6 +563,7 @@ def test_set_mode_windows_restricts_acl_with_icacls(
     calls: list[list[str]] = []
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(getpass, "getuser", lambda: "alice")
+    monkeypatch.delenv("USERDOMAIN", raising=False)
 
     def _run(cmd: list[str], **_kwargs: Any) -> Any:
         calls.append(cmd)
@@ -578,6 +579,9 @@ def test_set_mode_windows_restricts_acl_with_icacls(
     assert calls[0][:3] == ["icacls", str(folder), "/inheritance:r"]
     assert "alice:(OI)(CI)F" in calls[0]
     assert "alice:F" in calls[1]
+    monkeypatch.setenv("USERDOMAIN", "PC")
+    assert logging_setup_module._set_mode(file_path, 0o600) is True
+    assert "PC\\alice:F" in calls[2]
     monkeypatch.setattr(
         subprocess,
         "run",

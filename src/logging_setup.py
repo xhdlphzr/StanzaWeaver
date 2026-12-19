@@ -65,7 +65,10 @@ def _set_mode(path: Path, mode: int) -> bool:
     if sys.platform == "win32":
         # os.chmod only toggles the read-only bit on Windows; restrict the ACL
         # to the current user, SYSTEM and Administrators instead.
-        grant = f"{getpass.getuser()}:"
+        domain = os.environ.get("USERDOMAIN")
+        user = getpass.getuser()
+        account = f"{domain}\\{user}" if domain else user
+        grant = f"{account}:"
         grant += "(OI)(CI)F" if path.is_dir() else "F"
         command = [
             "icacls",
@@ -73,9 +76,7 @@ def _set_mode(path: Path, mode: int) -> bool:
             "/inheritance:r",
             "/grant:r",
             grant,
-            "/grant:r",
             "*S-1-5-18:F",
-            "/grant:r",
             "*S-1-5-32-544:F",
         ]
         try:
