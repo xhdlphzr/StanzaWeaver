@@ -128,6 +128,20 @@ def _is_consonantal_u_start(word: str, i: int) -> bool:
     return False
 
 
+def _is_consonantal_i(word: str, i: int) -> bool:
+    """Return whether ``word[i]`` is a consonantal i before a vowel.
+
+    Word-initial i before a vowel (iam, Iunonis) and intervocalic i
+    (Troiae, maior) are glides, not vowel nuclei. Other i positions
+    (in, alius, ibi) remain vowels.
+    """
+    if word[i] != "i" or i + 1 >= len(word):
+        return False
+    if not _is_vowel_char(word[i + 1]):
+        return False
+    return i == 0 or _is_vowel_char(word[i - 1])
+
+
 def _cluster_split(units: list[str]) -> tuple[str, str, int]:
     """Split an intervocalic consonant cluster into coda, onset and weight.
 
@@ -192,6 +206,10 @@ class LatinAnalyzer(SyllableAnalyzer):
             if _is_consonantal_u_start(raw, i):
                 pending.append(ch + "u")
                 i += 2
+                continue
+            if _is_consonantal_i(raw, i):
+                pending.append(ch)
+                i += 1
                 continue
             if ch in _VOWELS:
                 vowel_base = ch
@@ -285,6 +303,8 @@ class LatinAnalyzer(SyllableAnalyzer):
         for wi, w in enumerate(words):
             syls = self.analyze_word(w)
             if not syls:
+                continue
+            if len(syls) == 1 and syls[0].nucleus == "?":
                 continue
             elided = False
             if wi + 1 < m:
