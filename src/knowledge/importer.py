@@ -25,7 +25,9 @@ from ..models.syllable import Syllable
 from ..models.word import Word
 from ..prosody.chinese import CHINESE_INITIALS, FINAL_TO_PARTS
 from .vocabulary import (
+    _active_connection,
     get_db_path,
+    import_transaction,
     init_db,
     insert_words,
     set_en_pron_batch,
@@ -76,12 +78,14 @@ _LEXIQUE_URL = "https://www.lexique.org/databases/Lexique382/Lexique382.tsv"
 _GLAWIT_URL = "https://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2"
 _LS_URL = (
     "https://raw.githubusercontent.com/josephholsten/"
-    "plaintext-lewis-short/master/lewis-short.txt"
+    "plaintext-lewis-short/ee1e8310292a4458aaed382210c329b439496d80/"
+    "lewis-short.txt"
 )
 
-#: Pinned SHA-256 digests of the datasets fetched directly by this module.
+#: Pinned SHA-256 digests for immutable/versioned dataset URLs. CC-CEDICT is
+#: intentionally unpinned because its live export changes daily; it relies on
+#: HTTPS plus the download/decompression caps instead of a stale digest.
 DATASET_SHA256: dict[str, str] = {
-    _CEDICT_URL: "5bf30ef11adb26f802088a8e7b7d970486ba203ea285f015d235e693203fc86e",
     _LEXIQUE_URL: "310a9f9c27d54611964d119b1087e78cad299aab1fc8c4d03fac15da686e23f8",
     _GLAWIT_URL: "ec7c76d89795785d55cad76f161351664559fb61b09ce0906e35ecf1fcf9df28",
     _LS_URL: "54dc7a002df4d973614eff7ce8d6357765a92d0b0bf65b8a1b95067d87d99a74",
@@ -247,13 +251,20 @@ def _set_dataset(lang: str, name: str) -> None:
     """
     import sqlite3
 
-    conn = sqlite3.connect(str(get_db_path()))
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        (_dataset_key(lang), name),
-    )
-    conn.commit()
-    conn.close()
+    active = _active_connection()
+    owns_connection = active is None
+    conn = sqlite3.connect(str(get_db_path())) if owns_connection else active
+    assert conn is not None
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (_dataset_key(lang), name),
+        )
+        if owns_connection:
+            conn.commit()
+    finally:
+        if owns_connection:
+            conn.close()
 
 
 def _import_chinese() -> bool:
@@ -280,52 +291,60 @@ def _import_chinese() -> bool:
     except Exception as e:  # noqa: BLE001 - corrupt/truncated compressed payload
         logger.warning("[zh] CC-CEDICT error: %s", e)
         return False
-    _sqlite_delete("zh")
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split(" ", 2)
-        if len(parts) < 2:
-            continue
-        simplified = parts[1]
-        rest = parts[2] if len(parts) > 2 else ""
-        # Extract every pinyin group (primary reading, variants, neutral tone,
-        # etc.), not just the first
-        pinyin_groups = re.findall(r"\[([^\[\]/]+?)\]", rest)
-        meaning_match = re.search(r"/(.+?)/", rest)
-        if not pinyin_groups:
-            continue
-        valid_prons: list[list[str]] = []
-        for g in pinyin_groups:
-            toks = g.split()
-            if toks and all(
-                re.fullmatch(r"[a-züv]+[1-5]?", t, re.IGNORECASE) for t in toks
-            ):
-                valid_prons.append(toks)
-        if not valid_prons:
-            continue
-        meaning = (
-            meaning_match.group(1).replace("/", "; ")[:120] if meaning_match else ""
-        )
-        seen_pron: set[tuple[str, ...]] = set()
-        for toks in valid_prons:
-            key = tuple(toks)
-            if key in seen_pron:
+    with import_transaction() as conn:
+        _sqlite_delete("zh")
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
                 continue
-            seen_pron.add(key)
-            syls = _parse_pinyin(toks)
-            batch.append(
-                Word(text=simplified, language="zh", syllables=syls, meaning=meaning)
+            parts = line.split(" ", 2)
+            if len(parts) < 2:
+                continue
+            simplified = parts[1]
+            rest = parts[2] if len(parts) > 2 else ""
+            # Extract every pinyin group (primary reading, variants, neutral
+            # tone, etc.), not just the first
+            pinyin_groups = re.findall(r"\[([^\[\]/]+?)\]", rest)
+            meaning_match = re.search(r"/(.+?)/", rest)
+            if not pinyin_groups:
+                continue
+            valid_prons: list[list[str]] = []
+            for g in pinyin_groups:
+                toks = g.split()
+                if toks and all(
+                    re.fullmatch(r"[a-züv]+[1-5]?", t, re.IGNORECASE) for t in toks
+                ):
+                    valid_prons.append(toks)
+            if not valid_prons:
+                continue
+            meaning = (
+                meaning_match.group(1).replace("/", "; ")[:120] if meaning_match else ""
             )
-            total += 1
-            if len(batch) >= 500:
-                insert_words(batch)
-                batch.clear()
-    if batch:
-        insert_words(batch)
-    if total > 0:
-        _set_dataset("zh", "CC-CEDICT")
+            seen_pron: set[tuple[str, ...]] = set()
+            for toks in valid_prons:
+                key = tuple(toks)
+                if key in seen_pron:
+                    continue
+                seen_pron.add(key)
+                syls = _parse_pinyin(toks)
+                batch.append(
+                    Word(
+                        text=simplified,
+                        language="zh",
+                        syllables=syls,
+                        meaning=meaning,
+                    )
+                )
+                total += 1
+                if len(batch) >= 500:
+                    insert_words(batch)
+                    batch.clear()
+        if batch:
+            insert_words(batch)
+        if total > 0:
+            _set_dataset("zh", "CC-CEDICT")
+        else:
+            conn.rollback()
     logger.info("[zh@CC-CEDICT] %d", total)
     return total > 0
 
@@ -393,14 +412,19 @@ def _sqlite_delete(lang: str) -> None:
         lang: Language code.
 
     """
-    conn = sqlite3.connect(str(get_db_path()))
+    active = _active_connection()
+    owns_connection = active is None
+    conn = sqlite3.connect(str(get_db_path())) if owns_connection else active
+    assert conn is not None
     try:
         conn.execute("DELETE FROM words WHERE language = ?", (lang,))
         if lang == "en":
             conn.execute("DELETE FROM en_pron")
-        conn.commit()
+        if owns_connection:
+            conn.commit()
     finally:
-        conn.close()
+        if owns_connection:
+            conn.close()
 
 
 # ── English: CMUdict ──
@@ -437,38 +461,43 @@ def _import_english() -> bool:
     batch: list[Word] = []
     pron_batch: list[tuple[str, list[list[str]]]] = []
     total = 0
-    _sqlite_delete("en")
-    for word, pron_list in cmudict_data.items():
-        key = str(word).lower()
-        if not key.isalpha():
-            continue
-        seen: set[tuple[str, ...]] = set()
-        pron_holder: list[list[str]] = []
-        for phones in pron_list:
-            phones_list = [str(p) for p in phones]
-            pron_key = tuple(phones_list)
-            if pron_key in seen:
+    with import_transaction() as conn:
+        _sqlite_delete("en")
+        for word, pron_list in cmudict_data.items():
+            key = str(word).lower()
+            if not key.isalpha():
                 continue
-            seen.add(pron_key)
-            pron_holder.append(phones_list)
-            syls = en_analyzer._parse_phones(phones_list)
-            if syls:
-                batch.append(Word(text=key, language="en", syllables=syls, meaning=""))
-                total += 1
-                if len(batch) >= 500:
-                    insert_words(batch)
-                    batch.clear()
-        if pron_holder:
-            pron_batch.append((key, pron_holder))
-            if len(pron_batch) >= 500:
-                set_en_pron_batch(list(pron_batch))
-                pron_batch.clear()
-    if batch:
-        insert_words(batch)
-    if pron_batch:
-        set_en_pron_batch(list(pron_batch))
-    if total > 0:
-        _set_dataset("en", "CMUdict")
+            seen: set[tuple[str, ...]] = set()
+            pron_holder: list[list[str]] = []
+            for phones in pron_list:
+                phones_list = [str(p) for p in phones]
+                pron_key = tuple(phones_list)
+                if pron_key in seen:
+                    continue
+                seen.add(pron_key)
+                pron_holder.append(phones_list)
+                syls = en_analyzer._parse_phones(phones_list)
+                if syls:
+                    batch.append(
+                        Word(text=key, language="en", syllables=syls, meaning="")
+                    )
+                    total += 1
+                    if len(batch) >= 500:
+                        insert_words(batch)
+                        batch.clear()
+            if pron_holder:
+                pron_batch.append((key, pron_holder))
+                if len(pron_batch) >= 500:
+                    set_en_pron_batch(list(pron_batch))
+                    pron_batch.clear()
+        if batch:
+            insert_words(batch)
+        if pron_batch:
+            set_en_pron_batch(list(pron_batch))
+        if total > 0:
+            _set_dataset("en", "CMUdict")
+        else:
+            conn.rollback()
     logger.info("[en@CMUdict] %d", total)
     return total > 0
 
@@ -496,59 +525,65 @@ def _import_french() -> bool:
     if text:
         lines = text.splitlines()
         if len(lines) > 1:
-            _sqlite_delete("fr")
-            hdr = lines[0].split("\t")
-            wc = next((i for i, h in enumerate(hdr) if h.lower() == "ortho"), 0)
-            sc = next(
-                (i for i, h in enumerate(hdr) if h.lower() in ("nbsyl", "nbsyll")), -1
-            )
-            pc = next((i for i, h in enumerate(hdr) if h.lower() == "phon"), -1)
-            seen: set[str] = set()
-            batch: list[Word] = []
-            for line in lines[1:]:
-                cols = line.split("\t")
-                if len(cols) <= wc:
-                    continue
-                w = cols[wc].strip().lower()
-                if not w or w in seen:
-                    continue
-                seen.add(w)
-                n = 1
-                if sc >= 0 and sc < len(cols):
-                    try:
-                        n = int(cols[sc])
-                    except ValueError:
-                        n = 1
-                phon = cols[pc] if pc >= 0 and pc < len(cols) else ""
-                syls = _fr_analyzer._syllabify_word(w)
-                n = max(n, 1)
-                if not syls:
-                    syls = [
-                        Syllable(
+            with import_transaction() as conn:
+                _sqlite_delete("fr")
+                hdr = lines[0].split("\t")
+                wc = next((i for i, h in enumerate(hdr) if h.lower() == "ortho"), 0)
+                sc = next(
+                    (i for i, h in enumerate(hdr) if h.lower() in ("nbsyl", "nbsyll")),
+                    -1,
+                )
+                pc = next((i for i, h in enumerate(hdr) if h.lower() == "phon"), -1)
+                seen: set[str] = set()
+                batch: list[Word] = []
+                for line in lines[1:]:
+                    cols = line.split("\t")
+                    if len(cols) <= wc:
+                        continue
+                    w = cols[wc].strip().lower()
+                    if not w or w in seen:
+                        continue
+                    seen.add(w)
+                    n = 1
+                    if sc >= 0 and sc < len(cols):
+                        try:
+                            n = int(cols[sc])
+                        except ValueError:
+                            n = 1
+                    phon = cols[pc] if pc >= 0 and pc < len(cols) else ""
+                    syls = _fr_analyzer._syllabify_word(w)
+                    n = max(n, 1)
+                    if not syls:
+                        syls = [
+                            Syllable(
+                                nucleus="?",
+                                attributes={"tone": "", "stress": "", "length": ""},
+                            )
+                            for _ in range(n)
+                        ]
+                    elif len(syls) != n:
+                        placeholder = Syllable(
                             nucleus="?",
                             attributes={"tone": "", "stress": "", "length": ""},
                         )
-                        for _ in range(n)
-                    ]
-                elif len(syls) != n:
-                    placeholder = Syllable(
-                        nucleus="?",
-                        attributes={"tone": "", "stress": "", "length": ""},
+                        if len(syls) < n:
+                            while len(syls) < n:
+                                syls.append(placeholder)
+                        else:
+                            syls = syls[:n]
+                    batch.append(
+                        Word(text=w, language="fr", syllables=syls, meaning=phon)
                     )
-                    if len(syls) < n:
-                        while len(syls) < n:
-                            syls.append(placeholder)
-                    else:
-                        syls = syls[:n]
-                batch.append(Word(text=w, language="fr", syllables=syls, meaning=phon))
-                total += 1
-                if len(batch) >= 500:
+                    total += 1
+                    if len(batch) >= 500:
+                        insert_words(batch)
+                        batch.clear()
+                if batch:
                     insert_words(batch)
-                    batch.clear()
-            if batch:
-                insert_words(batch)
-    if total > 0:
-        _set_dataset("fr", "Lexique382")
+                if total > 0:
+                    _set_dataset("fr", "Lexique382")
+                else:
+                    conn.rollback()
     logger.info("[fr@Lexique] %d", total)
     return total > 0
 
@@ -556,13 +591,51 @@ def _import_french() -> bool:
 # ── Italian: GLAW-IT ──
 
 
+def _consume_glaw(raw: bytes, append: Any) -> None:
+    """Stream-parse a GLAW-IT XML payload and append each word."""
+    import bz2
+
+    if raw[:3] == b"BZh":
+        stream: Any = bz2.BZ2File(io.BytesIO(raw), "rb")
+    else:
+        stream = io.BytesIO(raw)
+    try:
+        capped = _CappedStream(stream, MAX_DECOMPRESSED_BYTES)
+        for _event, article in ET.iterparse(capped, events=("end",)):
+            if article.tag != "article":
+                continue
+            title_el = article.find("title")
+            title = ""
+            if title_el is not None and title_el.text:
+                title = title_el.text.strip()
+            if title:
+                meaning = ""
+                for definitions in article.iter("definitions"):
+                    gloss = definitions.find(".//gloss")
+                    if gloss is None:
+                        continue
+                    txt = gloss.find(".//txt")
+                    text_value = txt.text if txt is not None and txt.text else ""
+                    if not text_value:
+                        text_value = "".join(gloss.itertext()).strip()
+                    if text_value:
+                        meaning = text_value.strip()[:120]
+                        break
+                append(title, meaning)
+                for element in article.iter():
+                    form = element.attrib.get("form")
+                    if form:
+                        append(form, "")
+            article.clear()
+    finally:
+        stream.close()
+
+
 def _import_italian() -> bool:
     """Import GLAW-IT (Italian word forms and meanings)."""
     if _check_dataset("it", "GLAW-IT"):
         logger.info("[it] data already present, skipping")
         return True
-    import bz2
-
     from ..prosody.italian import ItalianAnalyzer
 
     raw = _download_bytes(
@@ -605,51 +678,22 @@ def _import_italian() -> bool:
             insert_words(batch)
             batch.clear()
 
-    _sqlite_delete("it")
     try:
-        if raw[:3] == b"BZh":
-            stream: Any = bz2.BZ2File(io.BytesIO(raw), "rb")
-        else:
-            stream = io.BytesIO(raw)
-        try:
-            capped = _CappedStream(stream, MAX_DECOMPRESSED_BYTES)
-            for _event, article in ET.iterparse(capped, events=("end",)):
-                if article.tag != "article":
-                    continue
-                title_el = article.find("title")
-                title = ""
-                if title_el is not None and title_el.text:
-                    title = title_el.text.strip()
-                if title:
-                    meaning = ""
-                    for definitions in article.iter("definitions"):
-                        gloss = definitions.find(".//gloss")
-                        if gloss is None:
-                            continue
-                        txt = gloss.find(".//txt")
-                        text_value = txt.text if txt is not None and txt.text else ""
-                        if not text_value:
-                            text_value = "".join(gloss.itertext()).strip()
-                        if text_value:
-                            meaning = text_value.strip()[:120]
-                            break
-                    _append(title, meaning)
-                    for element in article.iter():
-                        form = element.attrib.get("form")
-                        if form:
-                            _append(form, "")
-                article.clear()
-        finally:
-            stream.close()
+        with import_transaction() as conn:
+            _sqlite_delete("it")
+            _consume_glaw(raw, _append)
+            if total > 0:
+                if batch:
+                    insert_words(batch)
+                _set_dataset("it", "GLAW-IT")
+            else:
+                conn.rollback()
     except Exception as e:  # noqa: BLE001 - corrupt/truncated payload or XML
         logger.warning("[it] GLAW-IT error: %s", e)
         return False
     if total == 0:
         logger.warning("[it] GLAW-IT contained no articles")
         return False
-    if batch:
-        insert_words(batch)
-    _set_dataset("it", "GLAW-IT")
     logger.info("[it@GLAW-IT] %d", total)
     return True
 
@@ -675,39 +719,45 @@ def _import_latin() -> bool:
         _LS_URL, timeout=60, expected_sha256=_active_sha256.get(_LS_URL)
     )
     if text:
-        _sqlite_delete("la")
-        for line in text.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            if line[0] in "[({\"'":
-                continue
-            parts = line.split(None, 1)
-            w = parts[0].strip().lower()
-            clean = re.sub(r"[^a-zāēīōūȳăĕĭŏŭ]", "", w)
-            if not clean or clean in seen:
-                continue
-            meaning = parts[1].strip()[:120] if len(parts) > 1 else ""
-            seen.add(clean)
-            syllables = analyzer.analyze_line(clean)
-            if not syllables:
-                syllables = [
-                    Syllable(
-                        nucleus="?", attributes={"tone": "", "stress": "", "length": ""}
+        with import_transaction() as conn:
+            _sqlite_delete("la")
+            for line in text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                if line[0] in "[({\"'":
+                    continue
+                parts = line.split(None, 1)
+                w = parts[0].strip().lower()
+                clean = re.sub(r"[^a-zāēīōūȳăĕĭŏŭ]", "", w)
+                if not clean or clean in seen:
+                    continue
+                meaning = parts[1].strip()[:120] if len(parts) > 1 else ""
+                seen.add(clean)
+                syllables = analyzer.analyze_line(clean)
+                if not syllables:
+                    syllables = [
+                        Syllable(
+                            nucleus="?",
+                            attributes={"tone": "", "stress": "", "length": ""},
+                        )
+                        for _ in range(len(clean))
+                    ]
+                batch.append(
+                    Word(
+                        text=clean, language="la", syllables=syllables, meaning=meaning
                     )
-                    for _ in range(len(clean))
-                ]
-            batch.append(
-                Word(text=clean, language="la", syllables=syllables, meaning=meaning)
-            )
-            total += 1
-            if len(batch) >= 500:
+                )
+                total += 1
+                if len(batch) >= 500:
+                    insert_words(batch)
+                    batch.clear()
+            if batch:
                 insert_words(batch)
-                batch.clear()
-    if batch:
-        insert_words(batch)
-    if total > 0:
-        _set_dataset("la", "Lewis-Short")
+            if total > 0:
+                _set_dataset("la", "Lewis-Short")
+            else:
+                conn.rollback()
     logger.info("[la@L&S] %d", total)
     return total > 0
 

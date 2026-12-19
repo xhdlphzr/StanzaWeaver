@@ -48,9 +48,9 @@ def _get_model() -> Any:
                 raise RuntimeError(_MODEL_ERROR)
             _MODEL_ERROR = None
         if _MODEL is None:
-            from sentence_transformers import SentenceTransformer
-
             try:
+                from sentence_transformers import SentenceTransformer
+
                 _MODEL = SentenceTransformer(_MODEL_NAME)
             except Exception as exc:
                 _MODEL_ERROR = f"{type(exc).__name__}: {exc}"

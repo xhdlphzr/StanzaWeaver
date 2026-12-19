@@ -11,6 +11,9 @@
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +23,9 @@ from ..models.word import Word
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 _DB_PATH: Path | None = None
+_ACTIVE_IMPORT_CONN: ContextVar[sqlite3.Connection | None] = ContextVar(
+    "stanzaweaver_import_conn", default=None
+)
 
 #: Columns every current ``words`` table must have. Older databases (pre
 #: ``syllables_json``) are rebuilt and re-imported.
@@ -99,6 +105,27 @@ def _get_conn() -> sqlite3.Connection:
     return sqlite3.connect(str(get_db_path()))
 
 
+def _active_connection() -> sqlite3.Connection | None:
+    """Return the active import transaction connection, when present."""
+    return _ACTIVE_IMPORT_CONN.get()
+
+
+@contextmanager
+def import_transaction() -> Iterator[sqlite3.Connection]:
+    """Run one language import atomically in a single SQLite transaction."""
+    conn = _get_conn()
+    token = _ACTIVE_IMPORT_CONN.set(conn)
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        _ACTIVE_IMPORT_CONN.reset(token)
+        conn.close()
+
+
 def insert_word(word: Word) -> None:
     """Insert a single word entry (convenience wrapper, mainly for tests).
 
@@ -116,7 +143,10 @@ def insert_words(words: list[Word]) -> None:
         words: List of word entries.
 
     """
-    conn = _get_conn()
+    active = _active_connection()
+    owns_connection = active is None
+    conn = _get_conn() if owns_connection else active
+    assert conn is not None
     rows: list[tuple[str, str, str, str, int]] = []
     for word in words:
         syls = word.syllables
@@ -127,12 +157,16 @@ def insert_words(words: list[Word]) -> None:
             else "[]"
         )
         rows.append((word.text, word.language, word.meaning, syls_data, sc))
-    conn.executemany(
-        "INSERT INTO words (text, language, meaning, syllables_json, syllable_count) VALUES (?, ?, ?, ?, ?)",
-        rows,
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.executemany(
+            "INSERT INTO words (text, language, meaning, syllables_json, syllable_count) VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+        if owns_connection:
+            conn.commit()
+    finally:
+        if owns_connection:
+            conn.close()
 
 
 def _decode_syllables(syls_json: Any, syllable_count: Any) -> list[Syllable]:
@@ -377,15 +411,20 @@ def set_en_pron_batch(prons: list[tuple[str, list[list[str]]]]) -> None:
     rows = [(word, json.dumps(phones, ensure_ascii=False)) for word, phones in prons]
     if not rows:
         return
-    conn = _get_conn()
+    active = _active_connection()
+    owns_connection = active is None
+    conn = _get_conn() if owns_connection else active
+    assert conn is not None
     try:
         conn.executemany(
             "INSERT OR REPLACE INTO en_pron (word, phones_json) VALUES (?, ?)",
             rows,
         )
-        conn.commit()
+        if owns_connection:
+            conn.commit()
     finally:
-        conn.close()
+        if owns_connection:
+            conn.close()
 
 
 def get_en_pron(word: str) -> list[list[str]] | None:

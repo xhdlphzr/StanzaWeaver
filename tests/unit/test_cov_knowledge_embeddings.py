@@ -118,3 +118,19 @@ def test_get_model_retries_after_error_cooldown(
         embeddings._get_model()
     assert embeddings._get_model() is fake_model
     assert fake_st.call_count == 2
+
+
+def test_get_model_import_failure_uses_negative_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing sentence_transformers package is cached like a load failure."""
+    monkeypatch.setattr(embeddings, "_MODEL", None)
+    monkeypatch.setattr(embeddings, "_MODEL_ERROR", None)
+    monkeypatch.setattr(embeddings, "_MODEL_ERROR_AT", 0.0)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", None)
+    with pytest.raises(ModuleNotFoundError):
+        embeddings._get_model()
+    assert embeddings._MODEL_ERROR is not None
+    assert "ModuleNotFoundError" in embeddings._MODEL_ERROR
+    with pytest.raises(RuntimeError, match="ModuleNotFoundError"):
+        embeddings._get_model()

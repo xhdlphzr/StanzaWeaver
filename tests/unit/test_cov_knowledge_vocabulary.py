@@ -376,3 +376,33 @@ def test_search_words_uses_configurable_context_capacity(
     monkeypatch.setattr(vocabulary, "_get_conn", lambda: _Conn())
     assert search_words("en", query="moon", limit=5, context_capacity=777) == []
     assert captured[0][1][-1] == 777
+
+
+def test_import_transaction_commits_and_rolls_back_active_connection() -> None:
+    """Importer transaction shares the connection for inserts and rolls back."""
+    word = Word(
+        text="txword",
+        language="en",
+        syllables=[Syllable(nucleus="a")],
+        meaning="",
+    )
+    with vocabulary.import_transaction():
+        insert_words([word])
+        vocabulary.set_en_pron_batch([("txword", [["T", "W"]])])
+    rows = search_words("en", limit=10)
+    assert any(row["text"] == "txword" for row in rows)
+    assert get_en_pron("txword") == [["T", "W"]]
+
+    with pytest.raises(RuntimeError, match="boom"), vocabulary.import_transaction():
+        insert_words(
+            [
+                Word(
+                    text="rolledback",
+                    language="en",
+                    syllables=[Syllable(nucleus="a")],
+                    meaning="",
+                )
+            ]
+        )
+        raise RuntimeError("boom")
+    assert not any(row["text"] == "rolledback" for row in search_words("en", limit=20))
