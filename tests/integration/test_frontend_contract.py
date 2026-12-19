@@ -298,3 +298,12 @@ def test_context_capacity_is_validated_before_saving() -> None:
             .read_text(encoding="utf-8")
         )
         assert data["toast"]["context_capacity_invalid"]
+
+
+def test_reopening_or_switching_template_editor_keeps_custom_code() -> None:
+    """Reopening the editor or loading metadata must not clear typed code."""
+    refresh = _section("function refreshTplEditor()", "function createTemplate()")
+    assert 'cmEditor.setValue("")' not in refresh
+    assert 'cmEditor.setOption("placeholder", templateCodeHint(lang));' in refresh
+    create = _section("function createTemplate()", "</script>")
+    assert "if (resp.status === \"ok\") {\n              if (cmEditor) cmEditor.setValue(\"\");" in create

@@ -4391,7 +4391,6 @@
           });
         } else {
           cmEditor.setOption("placeholder", templateCodeHint(lang));
-          cmEditor.setValue("");
         }
         renderSyllableTables();
         renderRhymeLines();
@@ -4452,6 +4451,7 @@
           .then(function (resp) {
             showToast(resp.message, resp.status === "ok" ? "success" : "error");
             if (resp.status === "ok") {
+              if (cmEditor) cmEditor.setValue("");
               closeTemplateModal();
               loadTemplates();
             }
