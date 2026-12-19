@@ -480,7 +480,7 @@ def test_update_install_thread_start_failure_is_not_stuck(
         def start(self) -> None:
             raise RuntimeError("no thread")
 
-    monkeypatch.setattr(app_module.threading, "Thread", _BadThread)
+    monkeypatch.setattr(threading, "Thread", _BadThread)
     resp = client.post("/api/update/install", headers=_csrf())
     assert resp.status_code == 500
     assert resp.is_json
@@ -531,7 +531,7 @@ def test_update_confirm_thread_start_failure_restores_confirmation(
                 raise RuntimeError("thread limit")
             self._inner.start()
 
-    monkeypatch.setattr(app_module.threading, "Thread", _FailOnceThread)
+    monkeypatch.setattr(threading, "Thread", _FailOnceThread)
     resp = client.post("/api/update/install/confirm", headers=_csrf())
     assert resp.status_code == 500
     assert resp.is_json

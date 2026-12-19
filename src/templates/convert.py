@@ -437,6 +437,7 @@ def _carried_rule_codes(
     code: str,
     structural_rules: dict[str, Any] | None,
     rule_note: str,
+    has_constraints: bool,
 ) -> list[str]:
     """Build the list of rule codes carried by the conversion (for UI/AI display).
 
@@ -446,18 +447,12 @@ def _carried_rule_codes(
         code: Copied custom code.
         structural_rules: Converted structural rules.
         rule_note: Copied template rule description.
+        has_constraints: Whether the source declared any constraint values.
 
     Returns:
         Rule code list (constraints/rhyme/custom_code/jinti/ci).
 
     """
-    has_constraints = any(
-        str(value or "").strip()
-        for table in alternatives
-        for row in table
-        for cell in row
-        for value in (cell.get("attributes") or {}).values()
-    )
     carried = ["constraints"] if has_constraints else []
     if has_constraints and len(alternatives) > 1:
         carried.append("multiple_kinds")
@@ -520,6 +515,13 @@ def convert_template(
     lines = max(1, min(raw_lines, _MAX_LINES))
     syllables = _normalize_syllables(source_dict, lines)
     source_tables = _source_tables(source_dict, lines, syllables)
+    source_has_constraints = any(
+        str(value or "").strip()
+        for table in source_tables
+        for row in table
+        for cell in row
+        for value in (cell.get("attributes") or {}).values()
+    )
     alternatives: list[list[list[dict[str, Any]]]] = []
     for table in source_tables:
         alternatives.append(
@@ -570,7 +572,12 @@ def convert_template(
     if not rule_note:
         rule_note = str(source_dict.get("rule_description", "") or "").strip()
     carried_rules = _carried_rule_codes(
-        alternatives, rhyme_scheme, custom_code, structural_rules, rule_note
+        alternatives,
+        rhyme_scheme,
+        custom_code,
+        structural_rules,
+        rule_note,
+        source_has_constraints,
     )
     dropped_rules = [str(rule) for rule in (source_dict.get("special_rules") or [])]
     if structural_drop_reason:

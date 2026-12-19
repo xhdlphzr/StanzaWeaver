@@ -79,7 +79,9 @@ def test_update_modal_uses_one_self_update_button() -> None:
     assert "update.release_page" not in modal
     assert "update.download" not in modal
 
-    update_js = _section("function renderUpdateInfo(data)", "function checkUpdates(")
+    update_js = _section(
+        "function renderUpdateInfo(data, keepConfirmation)", "function checkUpdates("
+    )
     assert "window.open" not in update_js
     assert "release_page" not in update_js
     assert '"/api/update/install"' in update_js
@@ -339,14 +341,16 @@ def test_frontend_low_priority_robustness_and_localization() -> None:
     assert ".finally(function () {" in create
     ping = _section("function manualPing()", "function startGenerate()")
     assert ".catch(function () {" in ping
-    count = _section("function clampSequenceCount()", "function rebuildSequenceMeters()")
+    count = _section(
+        "function clampSequenceCount()", "function rebuildSequenceMeters()"
+    )
     assert "Math.min(20, Math.max(1, count))" in count
     for key in ("base_url", "api_key", "model"):
         assert f'data-i18n="config_modal.{key}"' in HTML
     assert 'data-i18n="config_modal.base_url"' in HTML
     assert 't("template_modal.convert_list_separator")' in HTML
     assert 't("template_modal.convert_dropped_separator")' in HTML
-    assert 'formatPoemBookTitle(' in HTML
+    assert "formatPoemBookTitle(" in HTML
     for lang in ("en", "zh"):
         data = yaml.safe_load(
             Path(__file__)
