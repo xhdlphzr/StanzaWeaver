@@ -1,22 +1,19 @@
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
 
-"""StanzaWeaver uninstaller.
+"""Linux uninstaller for StanzaWeaver portable zip installations.
 
-The uninstaller lives inside the application directory. It asks for
-confirmation, copies itself to a temporary location so Windows can release the
-running executable, then shows a progress window while removing every file in
-the application directory. User data in ``~/.stanza_weaver`` is intentionally
-preserved.
+Windows installations are uninstalled through Windows Installer (MSI), and
+macOS users remove StanzaWeaver.app with the Finder. This Linux-only helper
+asks for confirmation, copies itself to a temporary location, then removes
+StanzaWeaver-owned application files and the desktop launcher while preserving
+user data in ``~/.stanza_weaver``.
 """
 
 from __future__ import annotations
 
-import ctypes
-import importlib
 import os
 import queue
-import shlex
 import shutil
 import subprocess
 import sys
@@ -24,19 +21,16 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-from contextlib import suppress
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any, cast
 
 APP_TITLE = "StanzaWeaver Uninstaller"
 MARKER_NAME = ".stanzaweaver-install"
-#: Top-level entries owned by a StanzaWeaver onedir installation.
+#: Top-level entries owned by a StanzaWeaver Linux installation.
 OWNED_FILES: tuple[str, ...] = (
-    "StanzaWeaver.exe",
     "StanzaWeaver",
     "StanzaWeaver-Uninstaller",
-    "StanzaWeaver-Uninstaller.exe",
     MARKER_NAME,
 )
 OWNED_DIRS: tuple[str, ...] = ("_internal",)
@@ -65,13 +59,8 @@ def is_admin() -> bool:
     """Return whether the process is elevated.
 
     Returns:
-        True when elevated.
+        True when running as root.
     """
-    if sys.platform == "win32":
-        try:
-            return bool(ctypes.windll.shell32.IsUserAnAdmin())
-        except Exception:  # noqa: BLE001 - best-effort permission check
-            return False
     geteuid = getattr(os, "geteuid", None)
     return bool(geteuid and geteuid() == 0)
 
@@ -84,23 +73,8 @@ def _command() -> list[str]:
 
 
 def _relaunch_elevated() -> bool:
-    """Request elevated privileges from the operating system."""
+    """Request elevated privileges with pkexec."""
     command = _command()
-    if sys.platform == "win32":
-        result = ctypes.windll.shell32.ShellExecuteW(
-            None,
-            "runas",
-            command[0],
-            subprocess.list2cmdline(command[1:]),
-            None,
-            1,
-        )
-        return bool(int(result) > 32)
-    if sys.platform == "darwin":
-        command_text = " ".join(shlex.quote(part) for part in command)
-        script = f'do shell script "{command_text}" with administrator privileges'
-        subprocess.Popen(["osascript", "-e", script])
-        return True
     pkexec = shutil.which("pkexec")
     if pkexec is None:
         return False
@@ -133,52 +107,6 @@ def _set_icon(root: tk.Tk) -> tk.PhotoImage | None:
         return None
 
 
-def _shortcut_paths() -> list[Path]:
-    """Return Start Menu shortcut paths created by the installer."""
-    appdata = os.environ.get("APPDATA")
-    if not appdata:
-        return []
-    programs = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-    paths = [
-        programs / "StanzaWeaver.lnk",
-        programs / "StanzaWeaver" / "StanzaWeaver.lnk",
-    ]
-    programdata = os.environ.get("PROGRAMDATA")
-    if programdata:
-        all_programs = (
-            Path(programdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-        )
-        paths.extend(
-            [
-                all_programs / "StanzaWeaver.lnk",
-                all_programs / "StanzaWeaver" / "StanzaWeaver.lnk",
-            ]
-        )
-    return paths
-
-
-def _remove_windows_uninstall_entry() -> list[str]:
-    """Remove Windows Settings > Apps registry entries."""
-    errors: list[str] = []
-    try:
-        winreg = cast(Any, importlib.import_module("winreg"))
-    except ImportError:
-        return errors
-    key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StanzaWeaver"
-    for root, access in (
-        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY),
-        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
-        (winreg.HKEY_CURRENT_USER, 0),
-    ):
-        try:
-            winreg.DeleteKeyEx(root, key_path, access, 0)
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            errors.append(f"Uninstall registry entry: {e}")
-    return errors
-
-
 def _linux_desktop_file() -> Path | None:
     """Return the current user's freedesktop entry for StanzaWeaver."""
     import pwd
@@ -192,39 +120,20 @@ def _linux_desktop_file() -> Path | None:
     return home / ".local" / "share" / "applications" / "stanzaweaver.desktop"
 
 
-def _remove_shortcuts(root: Path) -> list[str]:
-    """Remove platform launchers and return non-fatal errors."""
-    errors: list[str] = []
-    if sys.platform == "win32":
-        errors.extend(_remove_windows_uninstall_entry())
-        for path in _shortcut_paths():
-            try:
-                path.unlink(missing_ok=True)
-            except OSError as e:
-                errors.append(f"{path}: {e}")
-            if path.parent.name == "StanzaWeaver":
-                try:
-                    path.parent.rmdir()
-                except OSError:
-                    pass
-    elif sys.platform == "darwin" and root.suffix != ".app":
-        bundle = root.parent / "StanzaWeaver.app"
-        try:
-            shutil.rmtree(bundle, ignore_errors=True)
-        except OSError as e:
-            errors.append(f"{bundle}: {e}")
-    else:
-        desktop = _linux_desktop_file()
-        if desktop is not None:
-            try:
-                desktop.unlink(missing_ok=True)
-            except OSError as e:
-                errors.append(f"{desktop}: {e}")
-    return errors
+def _remove_shortcuts() -> list[str]:
+    """Remove the freedesktop launcher and return non-fatal errors."""
+    desktop = _linux_desktop_file()
+    if desktop is None:
+        return []
+    try:
+        desktop.unlink(missing_ok=True)
+    except OSError as e:
+        return [f"{desktop}: {e}"]
+    return []
 
 
 def _retry_remove_file(path: Path) -> None:
-    """Remove one file with retries for transient Windows locks."""
+    """Remove one file with retries for transient locks."""
     last_error: OSError | None = None
     for _ in range(10):
         try:
@@ -244,12 +153,6 @@ def _retry_remove_file(path: Path) -> None:
 def _owned_entries(root: Path) -> list[Path]:
     """Return only files/directories owned by the app installation."""
     entries: list[Path] = []
-    if root.name == "StanzaWeaver.app":
-        for dirpath, dirnames, filenames in os.walk(root, topdown=False):
-            current = Path(dirpath)
-            entries.extend(current / name for name in filenames)
-            entries.extend(current / name for name in dirnames)
-        return entries
     for name in (*OWNED_FILES, *OWNED_DIRS):
         candidate = root / name
         if candidate.is_dir() and not candidate.is_symlink():
@@ -290,53 +193,8 @@ def _delete_contents(root: Path, progress: Any) -> list[str]:
     return errors
 
 
-def _stop_running_app() -> None:
-    """Terminate a running StanzaWeaver process on Windows before deleting files."""
-    if sys.platform != "win32":
-        return
-    taskkill = shutil.which("taskkill")
-    if not taskkill:
-        return
-    with suppress(OSError, subprocess.SubprocessError):
-        subprocess.run(
-            [taskkill, "/IM", "StanzaWeaver.exe", "/F"],
-            capture_output=True,
-            timeout=10,
-            check=False,
-        )
-
-
-def _wait_for_processes(pids: list[int], timeout_seconds: float = 20.0) -> None:
-    """Wait for the previous uninstaller processes to exit.
-
-    Args:
-        pids: Process IDs that may still use the installation directory as cwd.
-        timeout_seconds: Maximum total wait time.
-    """
-    if sys.platform != "win32" or not pids:
-        return
-    kernel32 = ctypes.windll.kernel32
-    synchronize = 0x00100000
-    deadline = time.monotonic() + timeout_seconds
-    for pid in pids:
-        if pid <= 0 or pid == os.getpid():
-            continue
-        remaining = int((deadline - time.monotonic()) * 1000)
-        if remaining <= 0:
-            break
-        handle = kernel32.OpenProcess(synchronize, False, pid)
-        if not handle:
-            # The process already exited or is inaccessible.
-            time.sleep(0.1)
-            continue
-        try:
-            kernel32.WaitForSingleObject(handle, remaining)
-        finally:
-            kernel32.CloseHandle(handle)
-
-
 def _remove_root(root: Path) -> list[str]:
-    """Remove the now-empty installation root directory.
+    """Remove the installation root only when no unrelated files remain.
 
     Args:
         root: Installation directory.
@@ -369,15 +227,13 @@ def _remove_root(root: Path) -> list[str]:
 class _UninstallWindow:  # pragma: no cover
     """Progress window for the temporary uninstaller process."""
 
-    def __init__(self, root: Path, wait_pids: list[int]) -> None:
+    def __init__(self, root: Path) -> None:
         """Create the progress window and start deletion.
 
         Args:
             root: Installation directory.
-            wait_pids: Previous uninstaller process IDs to wait for.
         """
         self.install_root = root
-        self.wait_pids = wait_pids
         self.window = tk.Tk()
         self.window.title(APP_TITLE)
         self.window.geometry("460x160")
@@ -403,14 +259,11 @@ class _UninstallWindow:  # pragma: no cover
 
     def _worker(self) -> None:
         """Delete files in a background thread."""
-        _stop_running_app()
-        shortcut_errors = _remove_shortcuts(self.install_root)
+        shortcut_errors = _remove_shortcuts()
         errors = _delete_contents(
             self.install_root,
             lambda done, total: self.messages.put(("progress", (done, total))),
         )
-        self.messages.put(("status", "Waiting for the uninstaller process to exit..."))
-        _wait_for_processes(self.wait_pids)
         self.messages.put(("status", "Removing installation folder..."))
         errors.extend(_remove_root(self.install_root))
         self.messages.put(("done", shortcut_errors + errors))
@@ -462,83 +315,23 @@ def _copy_and_relaunch(root: Path) -> None:
     temp_dir = Path(tempfile.mkdtemp(prefix="stanzaweaver-uninstall-"))
     target = temp_dir / Path(sys.executable).name
     shutil.copy2(sys.executable, target)
-    if sys.platform != "win32":
-        target.chmod(0o755)
-    command = [str(target), "--delete-root", str(root)]
-    if sys.platform == "win32" and getattr(sys, "frozen", False):
-        pid = os.getpid()
-        if pid > 0:
-            command.extend(["--wait-pids", str(pid)])
-    subprocess.Popen(command, cwd=str(temp_dir))
+    target.chmod(0o755)
+    subprocess.Popen([str(target), "--delete-root", str(root)], cwd=str(temp_dir))
 
 
-def _parse_wait_pids(argv: list[str]) -> list[int]:
-    """Parse the optional --wait-pids argument.
-
-    Args:
-        argv: Command-line arguments.
-
-    Returns:
-        Process IDs to wait for.
-    """
-    if "--wait-pids" not in argv:
-        return []
-    index = argv.index("--wait-pids")
-    if index + 1 >= len(argv):
-        return []
-    pids: list[int] = []
-    for value in argv[index + 1].split(","):
-        try:
-            pids.append(int(value))
-        except ValueError:
-            continue
-    return pids
-
-
-def _run_delete_mode(root: Path, wait_pids: list[int]) -> None:
+def _run_delete_mode(root: Path) -> None:
     """Run the temporary copy that removes the old installation."""
-    _UninstallWindow(root, wait_pids).run()
-
-
-def _delegate_msi_uninstall() -> bool:
-    """Uninstall via Windows Installer when installed by the MSI."""
-    if sys.platform != "win32":
-        return False
-    script = (
-        "Get-ItemProperty "
-        "'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',"
-        "'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',"
-        "'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' "
-        "-ErrorAction SilentlyContinue | "
-        "Where-Object { $_.DisplayName -eq 'StanzaWeaver' -and "
-        "$_.WindowsInstaller -eq 1 } | "
-        "Select-Object -First 1 -ExpandProperty PSChildName"
-    )
-    result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    product_code = result.stdout.strip()
-    if not product_code:
-        return False
-    subprocess.run(
-        ["msiexec.exe", "/x", product_code, "/passive", "/norestart"],
-        check=False,
-    )
-    return True
+    _UninstallWindow(root).run()
 
 
 def main() -> None:  # pragma: no cover
-    """Confirm and uninstall StanzaWeaver."""
+    """Confirm and uninstall StanzaWeaver on Linux."""
     if len(sys.argv) >= 3 and sys.argv[1] == "--delete-root":
         root = Path(sys.argv[2])
         if not (root / MARKER_NAME).exists():
             return
         ensure_admin()
-        _run_delete_mode(root, _parse_wait_pids(sys.argv))
+        _run_delete_mode(root)
         return
 
     executable_dir = Path(sys.executable).resolve().parent
@@ -552,11 +345,6 @@ def main() -> None:  # pragma: no cover
         hidden.destroy()
         raise SystemExit(1)
     root = executable_dir
-    for parent in executable_dir.parents:
-        if parent.suffix == ".app":
-            root = parent
-            break
-
     ensure_admin()
     root_window = tk.Tk()
     root_window.withdraw()
@@ -564,8 +352,6 @@ def main() -> None:  # pragma: no cover
     confirmed = messagebox.askyesno(APP_TITLE, CONFIRM_TEXT, icon=messagebox.WARNING)
     root_window.destroy()
     if not confirmed:
-        return
-    if _delegate_msi_uninstall():
         return
     _copy_and_relaunch(root)
 

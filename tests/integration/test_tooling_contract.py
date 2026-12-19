@@ -106,3 +106,31 @@ def test_msi_product_version_is_monotonic(
         assert module.msi_version() == expected
     monkeypatch.setattr(module, "version", lambda: "6.6.0.post1")
     assert module.msi_version() == "6.6.999"
+
+
+def test_uninstaller_is_linux_only_in_release_workflow() -> None:
+    """Windows/macOS releases do not build, bundle, or sign a custom uninstaller."""
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    build_step = workflow.split("- name: Build uninstaller\n", 1)[1]
+    assert "if: runner.os == 'Linux'" in build_step.split("run:", 1)[0]
+    install_step = workflow.split(
+        "- name: Install Linux uninstaller and create install marker", 1
+    )[1].split("# ---------- Optional", 1)[0]
+    assert "StanzaWeaver-Uninstaller.exe" not in install_step
+    assert (
+        "StanzaWeaver.app/Contents/MacOS/StanzaWeaver-Uninstaller" not in install_step
+    )
+    assert 'if [ "${RUNNER_OS}" = "Linux" ]' in install_step
+    assert (
+        "StanzaWeaver-Uninstaller.exe"
+        not in workflow.split("- name: Sign Windows binaries", 1)[1].split(
+            "- name: Sign macOS binaries", 1
+        )[0]
+    )
+    spec = (ROOT / "uninstaller" / "StanzaWeaverUninstaller.spec").read_text(
+        encoding="utf-8"
+    )
+    assert "win32" not in spec and "darwin" not in spec
+    for name in ("README.md", "docs/README.zh.md"):
+        docs = (ROOT / name).read_text(encoding="utf-8")
+        assert "StanzaWeaver-Uninstaller.exe" not in docs

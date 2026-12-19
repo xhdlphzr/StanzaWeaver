@@ -178,28 +178,16 @@ jobs:
         run: uv run pyinstaller StanzaWeaver.spec --clean
 
       - name: Build uninstaller
+        if: runner.os == 'Linux'
         run: uv run python scripts/build_uninstaller.py
 
-      - name: Install uninstaller into application directory
+      - name: Install Linux uninstaller and create install marker
         shell: bash
         run: |
-          case "${RUNNER_OS}" in
-            Windows)
-              cp dist/StanzaWeaver-Uninstaller.exe dist/StanzaWeaver/StanzaWeaver-Uninstaller.exe
-              ;;
-            macOS)
-              cp dist/StanzaWeaver-Uninstaller dist/StanzaWeaver.app/Contents/MacOS/StanzaWeaver-Uninstaller
-              chmod +x dist/StanzaWeaver.app/Contents/MacOS/StanzaWeaver-Uninstaller
-              ;;
-            Linux)
-              cp dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller
-              chmod +x dist/StanzaWeaver/StanzaWeaver-Uninstaller
-              ;;
-            *)
-              echo "Unsupported runner: ${RUNNER_OS}" >&2
-              exit 1
-              ;;
-          esac
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            cp dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller
+            chmod +x dist/StanzaWeaver/StanzaWeaver-Uninstaller
+          fi
           uv run python - <<'PY'
           from pathlib import Path
           base = Path("dist/StanzaWeaver.app/Contents/MacOS") if __import__("os").environ["RUNNER_OS"] == "macOS" else Path("dist/StanzaWeaver")
@@ -217,8 +205,7 @@ jobs:
             Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found" }
           foreach ($file in @(
-            "dist\StanzaWeaver\StanzaWeaver.exe",
-            "dist\StanzaWeaver\StanzaWeaver-Uninstaller.exe"
+            "dist\StanzaWeaver\StanzaWeaver.exe"
           )) {
             if (Test-Path $file) {
               & $signtool.FullName sign /fd sha256 /f $cert /p $env:WINDOWS_CERT_PASSWORD `

@@ -179,9 +179,9 @@ If the detached helper fails after the app exits, it records the failure and rel
 
 If a release does not publish the required installer/archive or checksum manifest, the update dialog reports that self-update assets are unavailable.
 
-The extracted application includes a `StanzaWeaver-Uninstaller` executable; it asks for confirmation and removes the application files while keeping `~/.stanza_weaver` user data.
+The Linux zip includes a `StanzaWeaver-Uninstaller` executable; it asks for confirmation, removes the application files and desktop launcher, and keeps `~/.stanza_weaver` user data. On Windows, uninstall through Settings → Apps (Windows Installer); on macOS, remove `StanzaWeaver.app` with the Finder.
 
-The MSI and DMG include Start Menu / Dock integration. The Linux zip contains an installed-style application directory and an uninstaller.
+The MSI and DMG include Start Menu / Dock integration. The Linux zip contains an installed-style application directory and the Linux uninstaller.
 
 ## Demo
 
