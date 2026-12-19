@@ -698,8 +698,20 @@ def _finish_update_install(prepared: dict[str, Any]) -> None:
         time.sleep(UPDATE_RESTART_DELAY)
         _exit_desktop()
     except Exception as e:  # noqa: BLE001 - report any update failure to UI
+        _discard_prepared_update(prepared)
         logger.error("Self-update failed: %s", e)
         _set_update_install_state("error", message=str(e))
+
+
+def _discard_prepared_update(prepared: dict[str, Any] | None) -> None:
+    """Best-effort removal of a staged update directory."""
+    if not prepared:
+        return
+    work_dir = prepared.get("work_dir")
+    if work_dir is None:
+        return
+    with suppress(Exception):
+        shutil.rmtree(Path(work_dir), ignore_errors=True)
 
 
 def _run_update_install(info: dict[str, Any]) -> None:
@@ -712,10 +724,12 @@ def _run_update_install(info: dict[str, Any]) -> None:
         with _update_install_lock:
             _update_install_state["progress"] = max(0, percent)
 
+    prepared: dict[str, Any] | None = None
     try:
         prepared = self_updater.prepare_update(info, progress=on_progress)
         verification = self_updater.verify_prepared(prepared)
     except Exception as e:  # noqa: BLE001 - report any update failure to UI
+        _discard_prepared_update(prepared)
         logger.error("Self-update failed: %s", e)
         _set_update_install_state("error", message=str(e))
         return
@@ -807,9 +821,16 @@ def api_update_install() -> Any:
     version = str(info.get("latest_version", ""))
     with _update_install_lock:
         _update_install_state["version"] = version
-    threading.Thread(
+    worker = threading.Thread(
         target=_run_update_install, args=(dict(info),), daemon=True
-    ).start()
+    )
+    try:
+        worker.start()
+    except Exception as e:  # noqa: BLE001 - worker creation failure is recoverable
+        message = f"Unable to start update worker: {e}"
+        _set_update_install_state("error", message=message)
+        logger.error("Self-update worker failed to start: %s", e)
+        return jsonify({"status": "error", "message": message}), 500
     return jsonify(_update_install_snapshot()), 202
 
 
@@ -833,13 +854,29 @@ def api_update_install_confirm() -> Any:
                     "message": "No update is awaiting confirmation",
                 }
             ), 409
+        waiting_message = str(_update_install_state["message"])
         _pending_update_prepared = None
         _update_install_state.update(
             {"status": "installing", "progress": 100, "message": ""}
         )
-    threading.Thread(
+    worker = threading.Thread(
         target=_finish_update_install, args=(prepared,), daemon=True
-    ).start()
+    )
+    try:
+        worker.start()
+    except Exception as e:  # noqa: BLE001 - keep staged update confirmable
+        with _update_install_lock:
+            _pending_update_prepared = prepared
+            _update_install_state.update(
+                {
+                    "status": "needs_confirmation",
+                    "progress": 100,
+                    "message": waiting_message,
+                }
+            )
+        message = f"Unable to start update worker: {e}"
+        logger.error("Self-update helper failed to start: %s", e)
+        return jsonify({"status": "error", "message": message}), 500
     return jsonify(_update_install_snapshot()), 202
 
 
@@ -868,8 +905,7 @@ def api_update_install_cancel() -> Any:
                 "version": "",
             }
         )
-    with suppress(Exception):
-        shutil.rmtree(Path(prepared["work_dir"]), ignore_errors=True)
+    _discard_prepared_update(prepared)
     return jsonify(_update_install_snapshot())
 
 

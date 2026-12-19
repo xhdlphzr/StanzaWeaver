@@ -417,3 +417,129 @@ def test_update_install_cancel_clears_pending_staged_update(
     again = client.post("/api/update/install/cancel", headers=_csrf())
     assert again.status_code == 409
     assert "awaiting confirmation" in again.get_json()["message"]
+
+
+def test_update_verification_or_launch_failure_cleans_staged_files(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Verification/launch failures remove the downloaded update directory."""
+    import shutil
+
+    _enable_update(monkeypatch)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: _update_result()
+    )
+    work_dir = tmp_path / "staged"
+    work_dir.mkdir()
+    (work_dir / "setup.msi").write_bytes(b"x")
+    prepared = {"platform": "Windows", "paths": [], "work_dir": work_dir}
+    monkeypatch.setattr(
+        self_updater_module, "prepare_update", lambda *_a, **_k: prepared
+    )
+    monkeypatch.setattr(
+        self_updater_module,
+        "verify_prepared",
+        lambda _p: (_ for _ in ()).throw(UpdateInstallError("bad signature")),
+    )
+    assert client.post("/api/update/install", headers=_csrf()).status_code == 202
+    assert "bad signature" in _wait_status("error")["message"]
+    assert not work_dir.exists()
+
+    shutil.rmtree(work_dir, ignore_errors=True)
+    work_dir.mkdir()
+    (work_dir / "setup.msi").write_bytes(b"x")
+    monkeypatch.setattr(
+        self_updater_module,
+        "verify_prepared",
+        lambda _p: {"verified": True, "method": "test", "reason": ""},
+    )
+    monkeypatch.setattr(
+        self_updater_module,
+        "install_prepared",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("spawn failed")),
+    )
+    app_module._update_install_state["status"] = "idle"
+    assert client.post("/api/update/install", headers=_csrf()).status_code == 202
+    assert "spawn failed" in _wait_status("error")["message"]
+    assert not work_dir.exists()
+
+
+def test_update_install_thread_start_failure_is_not_stuck(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed worker start returns JSON 500 and leaves a retryable error state."""
+    _enable_update(monkeypatch)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: _update_result()
+    )
+
+    class _BadThread:
+        def __init__(self, *_a: Any, **_k: Any) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("no thread")
+
+    monkeypatch.setattr(app_module.threading, "Thread", _BadThread)
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 500
+    assert resp.is_json
+    assert "no thread" in resp.get_json()["message"]
+    assert app_module._update_install_state["status"] == "error"
+
+
+def test_update_confirm_thread_start_failure_restores_confirmation(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed confirm worker start keeps the staged payload confirmable."""
+    _enable_update(monkeypatch)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: _update_result()
+    )
+    prepared = {
+        "platform": "Windows",
+        "paths": [],
+        "work_dir": Path(__file__).resolve().parent / "does-not-exist-append",
+    }
+    installed: list[Any] = []
+    monkeypatch.setattr(
+        self_updater_module, "prepare_update", lambda *_a, **_k: prepared
+    )
+    monkeypatch.setattr(
+        self_updater_module,
+        "verify_prepared",
+        lambda _p: {"verified": False, "method": "none", "reason": "unsigned"},
+    )
+    monkeypatch.setattr(
+        self_updater_module, "install_prepared", lambda p, **_k: installed.append(p)
+    )
+    monkeypatch.setattr(app_module, "UPDATE_RESTART_DELAY", 0.0)
+    monkeypatch.setattr(app_module, "_exit_desktop", lambda: None)
+    assert client.post("/api/update/install", headers=_csrf()).status_code == 202
+    _wait_status("needs_confirmation")
+
+    real_thread = threading.Thread
+    fails = [True]
+
+    class _FailOnceThread:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self._inner = real_thread(*args, **kwargs)
+
+        def start(self) -> None:
+            if fails[0]:
+                fails[0] = False
+                raise RuntimeError("thread limit")
+            self._inner.start()
+
+    monkeypatch.setattr(app_module.threading, "Thread", _FailOnceThread)
+    resp = client.post("/api/update/install/confirm", headers=_csrf())
+    assert resp.status_code == 500
+    assert resp.is_json
+    assert app_module._pending_update_prepared is prepared
+    assert app_module._update_install_state["status"] == "needs_confirmation"
+    retry = client.post("/api/update/install/confirm", headers=_csrf())
+    assert retry.status_code == 202
+    deadline = time.time() + 3
+    while not installed and time.time() < deadline:
+        time.sleep(0.01)
+    assert installed == [prepared]
