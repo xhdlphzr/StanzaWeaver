@@ -164,3 +164,24 @@ def test_frontend_runtime_assets_are_vendored_locally() -> None:
     ):
         assert (vendor / name).is_file()
         assert f"/static/vendor/{name}" in HTML
+
+
+def test_context_capacity_is_configurable_in_settings() -> None:
+    """The settings modal loads and saves context_capacity."""
+    modal = _section('<div id="config-modal"', '<div id="update-modal"')
+    assert 'id="cfg-context-capacity"' in modal
+    load = _section("function openConfig()", "function closeConfig()")
+    assert "cfg-context-capacity" in load
+    save = _section("function saveConfig()", "function copyPoem()")
+    assert "context_capacity" in save
+    assert "cfg-context-capacity" in save
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            Path(__file__)
+            .resolve()
+            .parents[2]
+            .joinpath("i18n", f"{lang}.yaml")
+            .read_text(encoding="utf-8")
+        )
+        assert data["config_modal"]["context_capacity"]
+        assert data["config_modal"]["context_capacity_hint"]

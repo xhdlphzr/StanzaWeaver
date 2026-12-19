@@ -11,6 +11,7 @@ patched out to avoid loading the embedding model.
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -356,3 +357,22 @@ def test_get_db_path_default(monkeypatch: pytest.MonkeyPatch) -> None:
     assert vocabulary.get_db_path() == (
         Path.home() / ".stanza_weaver" / "vocabulary.db"
     )
+
+
+def test_search_words_uses_configurable_context_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A semantic query fetches at least the configured candidate capacity."""
+    captured: list[tuple[str, list[Any]]] = []
+
+    class _Conn:
+        def execute(self, sql: str, params: list[Any]) -> Any:
+            captured.append((sql, params))
+            return SimpleNamespace(fetchall=list)
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(vocabulary, "_get_conn", lambda: _Conn())
+    assert search_words("en", query="moon", limit=5, context_capacity=777) == []
+    assert captured[0][1][-1] == 777

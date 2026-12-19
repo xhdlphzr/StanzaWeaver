@@ -257,3 +257,23 @@ def test_config_update_channel(tmp_path: Path) -> None:
     assert cfg.update_channel == "prerelease"
     cfg.update_channel = "invalid"
     assert cfg.update_channel == "stable"
+
+
+def test_config_context_capacity_bounds_and_fallback(tmp_path: Path) -> None:
+    """Context capacity defaults to 200, clamps in the setter, and rejects bad data."""
+    cfg = config_module.Config(config_path=tmp_path / "c.json")
+    assert cfg.context_capacity == config_module.DEFAULT_CONTEXT_CAPACITY == 200
+    cfg.context_capacity = 99999
+    assert cfg.context_capacity == config_module.MAX_CONTEXT_CAPACITY
+    cfg.context_capacity = 1
+    assert cfg.context_capacity == config_module.MIN_CONTEXT_CAPACITY
+    cfg.context_capacity = 750
+    assert cfg.context_capacity == 750
+    cfg.context_capacity = "bad"
+    assert cfg.context_capacity == 200
+    cfg._data["context_capacity"] = "bad"
+    assert cfg.context_capacity == 200
+    cfg._data["context_capacity"] = True
+    assert cfg.context_capacity == 200
+    cfg._data["context_capacity"] = 100000
+    assert cfg.context_capacity == config_module.MAX_CONTEXT_CAPACITY

@@ -46,6 +46,8 @@ def execute_search_words(
     except TypeError, ValueError:
         limit = 20
 
+    from ..config import get_config
+
     results = db_search(
         language=language,
         query=query,
@@ -57,5 +59,6 @@ def execute_search_words(
         stress=stress,
         length=length,
         limit=limit,
+        context_capacity=get_config().context_capacity,
     )
     return {"words": results}

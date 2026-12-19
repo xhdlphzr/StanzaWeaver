@@ -1317,6 +1317,7 @@ def api_get_config() -> Any:
             "github_token": config.github_token,
             "update_channel": config.update_channel,
             "language": config.language,
+            "context_capacity": config.context_capacity,
         }
     )
 
@@ -1335,7 +1336,11 @@ def api_save_config() -> Any:
     """
     if not _require_csrf():
         return jsonify({"status": "error", "message": "Missing security token"}), 403
-    from src.config import get_config
+    from src.config import (
+        MAX_CONTEXT_CAPACITY,
+        MIN_CONTEXT_CAPACITY,
+        get_config,
+    )
 
     config = get_config()
     data = request.get_json(silent=True)
@@ -1366,6 +1371,23 @@ def api_save_config() -> Any:
         lang = data["language"]
         if lang in ("zh", "en"):
             updates["language"] = lang
+    if "context_capacity" in data:
+        capacity = data["context_capacity"]
+        if (
+            isinstance(capacity, bool)
+            or not isinstance(capacity, int)
+            or not MIN_CONTEXT_CAPACITY <= capacity <= MAX_CONTEXT_CAPACITY
+        ):
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": (
+                        "Context capacity must be an integer between "
+                        f"{MIN_CONTEXT_CAPACITY} and {MAX_CONTEXT_CAPACITY}"
+                    ),
+                }
+            ), 400
+        updates["context_capacity"] = capacity
     try:
         with config.transaction():
             for key, value in updates.items():

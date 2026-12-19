@@ -232,6 +232,7 @@ def search_words(
     stress: str = "",
     length: str = "",
     limit: int = 20,
+    context_capacity: int = RERANK_MIN_CANDIDATES,
 ) -> list[dict[str, Any]]:
     """Search candidate words by constraints.
 
@@ -250,6 +251,7 @@ def search_words(
         stress: Stress constraint (empty = unconstrained).
         length: Length constraint (empty = unconstrained).
         limit: Maximum number of results.
+        context_capacity: Candidate context capacity for semantic reranking.
 
     Returns:
         List of word dictionaries.
@@ -271,7 +273,9 @@ def search_words(
 
     where_clause = " AND ".join(conditions)
     fetch_limit = (
-        max(limit * RERANK_CANDIDATE_FACTOR, RERANK_MIN_CANDIDATES) if query else limit
+        max(limit * RERANK_CANDIDATE_FACTOR, max(1, context_capacity))
+        if query
+        else limit
     )
     sql = (
         "SELECT text, language, meaning, syllables_json, syllable_count "

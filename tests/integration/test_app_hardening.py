@@ -791,3 +791,29 @@ def test_state_payload_includes_centered_and_language() -> None:
     default_payload = app_module._state_payload(PipelineState(), "paused")
     assert default_payload["centered"] is True
     assert default_payload["language"] == ""
+
+
+def test_config_context_capacity_roundtrip_and_validation(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """GET/POST /api/config expose and validate context_capacity."""
+    cfg = Config(tmp_path / "cfg.json")
+    monkeypatch.setattr("src.config.get_config", lambda: cfg)
+    initial = client.get("/api/config", headers=_csrf())
+    assert initial.status_code == 200
+    assert initial.get_json()["context_capacity"] == 200
+
+    saved = client.post("/api/config", json={"context_capacity": 750}, headers=_csrf())
+    assert saved.status_code == 200
+    assert cfg.context_capacity == 750
+    assert (
+        client.get("/api/config", headers=_csrf()).get_json()["context_capacity"] == 750
+    )
+
+    for bad in (True, "750", 750.0, 19, 5001):
+        resp = client.post(
+            "/api/config", json={"context_capacity": bad}, headers=_csrf()
+        )
+        assert resp.status_code == 400
+        assert "Context capacity" in resp.get_json()["message"]
+    assert cfg.context_capacity == 750
