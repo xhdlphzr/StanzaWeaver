@@ -273,6 +273,7 @@ def test_sequence_error_after_job_replaced_is_ignored(
             topic: str,
             on_progress: Any = None,
             template_keys: Any = None,
+            cancel_event: Any = None,
         ) -> Any:
             app_module._active_jobs[sid] = object()
             raise RuntimeError("boom")

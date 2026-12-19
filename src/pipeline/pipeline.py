@@ -47,6 +47,7 @@ class PipelineState:
     checker_pass: bool = False
     checker_suggestions: str = ""
     user_feedback: str = ""
+    pending_feedback: str = ""
     current_step: int = 0
     final_poem: list[str] = field(default_factory=list)
     step_details: list[dict[str, Any]] = field(default_factory=list)
@@ -328,7 +329,9 @@ class PoetryPipeline:
 
         if existing_state is not None:
             state = existing_state
-            state.user_feedback = user_feedback
+            if user_feedback:
+                state.user_feedback = user_feedback
+                state.pending_feedback = ""
             self._detail_seq = len(state.step_details)
             self._load_template(state.template_key)
             messages = list(state.messages)
@@ -479,7 +482,7 @@ class PoetryPipeline:
             messages: Shared conversation messages (appended to).
 
         """
-        checker_feedback = state.user_feedback
+        checker_feedback = state.pending_feedback or state.user_feedback
         self._reset_result_state(state)
 
         while True:
@@ -612,6 +615,7 @@ class PoetryPipeline:
             self._report(state)
 
             if state.checker_pass:
+                state.pending_feedback = ""
                 state.final_poem = (
                     [state.title] + state.draft if state.title else list(state.draft)
                 )
@@ -619,6 +623,7 @@ class PoetryPipeline:
                 break
 
             checker_feedback = state.checker_suggestions
+            state.pending_feedback = checker_feedback
 
         if not state.checker_pass and not state.final_poem:
             state.final_poem = (

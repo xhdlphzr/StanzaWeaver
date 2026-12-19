@@ -68,6 +68,7 @@ class _FakeSequence:
         topic: str,
         on_progress: Any = None,
         template_keys: list[str] | None = None,
+        cancel_event: Any = None,
     ) -> SequenceState:
         """Push one progress update and return the sequence result.
 
@@ -75,6 +76,7 @@ class _FakeSequence:
             topic: Overall topic of the poem sequence.
             on_progress: Progress callback.
             template_keys: Per-poem meter keys chosen by the user.
+            cancel_event: Cancellation event passed by the app.
 
         Returns:
             The fixed sequence state.
@@ -183,6 +185,7 @@ def test_generate_sequence_exception_errors(
             topic: str,
             on_progress: Any = None,
             template_keys: list[str] | None = None,
+            cancel_event: Any = None,
         ) -> SequenceState:
             raise RuntimeError("boom")
 

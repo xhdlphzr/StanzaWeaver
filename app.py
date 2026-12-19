@@ -231,6 +231,7 @@ socketio = SocketIO(
 _active_states: dict[str, dict[str, Any]] = {}
 _active_sequences: dict[str, dict[str, Any]] = {}
 _pause_events: dict[str, Any] = {}
+_sequence_cancel_events: dict[str, threading.Event] = {}
 _active_jobs: dict[str, object] = {}
 _history_db_lock = threading.RLock()
 _CSRF_TOKEN = secrets.token_hex(16)
@@ -1688,7 +1689,12 @@ def handle_manual_edit(data: Any = None) -> None:
         state.title = title
         state.checker_pass = False
         state.final_poem = []
-        state.formatted_poem = "\n".join([title, *lines] if title else lines)
+        from src.templates import get as get_template
+
+        template_obj = get_template(state.template_key)
+        poem_lines = [title, *lines]
+        formatted = str(template_obj.format_poem(poem_lines, state.punctuation or None))
+        state.formatted_poem = formatted if title else formatted.lstrip("\n")
         state.round_details.append(
             {
                 "round": max(
@@ -1699,6 +1705,7 @@ def handle_manual_edit(data: Any = None) -> None:
                 "content": "Manual edit",
                 "poem": list(lines),
                 "title": title,
+                "punctuation": list(state.punctuation),
             }
         )
         emit("manual_edit_saved", _state_payload(state, "manual_edit"))
@@ -1986,6 +1993,8 @@ def handle_generate_sequence(data: Any = None) -> None:
             return
         job_token = object()
         _active_jobs[session_id] = job_token
+        cancel_event = threading.Event()
+        _sequence_cancel_events[session_id] = cancel_event
 
     def _job_is_current() -> bool:
         """Return whether this thread still owns the sequence job."""
@@ -1995,6 +2004,7 @@ def handle_generate_sequence(data: Any = None) -> None:
         """Remove the sequence job marker when still owned by this thread."""
         with _session_lock:
             _active_jobs.pop(session_id, None)
+            _sequence_cancel_events.pop(session_id, None)
 
     def on_progress(state_dict: dict[str, Any]) -> None:
         """Push sequence planning/generation progress to the session.
@@ -2010,7 +2020,10 @@ def handle_generate_sequence(data: Any = None) -> None:
         """Run the sequence pipeline in a background thread and emit events."""
         try:
             state = pipeline.run(
-                topic, on_progress=on_progress, template_keys=template_keys
+                topic,
+                on_progress=on_progress,
+                template_keys=template_keys,
+                cancel_event=cancel_event,
             )
         except Exception as e:  # noqa: BLE001 - sequence thread: emit error
             with _session_lock:
@@ -2046,6 +2059,9 @@ def handle_disconnect() -> None:
         event = _pause_events.pop(session_id, None)
         if event is not None:
             event.set()
+        sequence_event = _sequence_cancel_events.pop(session_id, None)
+        if sequence_event is not None:
+            sequence_event.set()
         _active_states.pop(session_id, None)
         _active_sequences.pop(session_id, None)
         _active_jobs.pop(session_id, None)

@@ -760,7 +760,9 @@
         return { "X-CSRF-Token": CSRF_TOKEN };
       }
       let isGenerating = false;
+      let isSequenceGenerating = false;
       let isPaused = false;
+      let pauseTransitioning = false;
       let lastTitle = "";
       let llmDisabled = true;
       let llmConnected = false;
@@ -792,8 +794,11 @@
         document.getElementById("btn-feedback").disabled = llmDisabled;
         const pause = document.getElementById("btn-pause");
         if (pause) {
-          pause.classList.toggle("hidden", !isGenerating);
-          pause.disabled = false;
+          pause.classList.toggle(
+            "hidden",
+            !isGenerating || isSequenceGenerating,
+          );
+          pause.disabled = pauseTransitioning;
           pause.textContent = isPaused
             ? t("editor.resume")
             : t("editor.pause");
@@ -1085,6 +1090,7 @@
         socket.on("progress", handleProgress);
         socket.on("paused", handlePaused);
         socket.on("pause_requested", function () {
+          pauseTransitioning = true;
           document.getElementById("btn-pause").disabled = true;
           showToast(t("editor.pausing"), "warning");
         });
@@ -1639,6 +1645,7 @@
             }
           }
           isGenerating = true;
+          isSequenceGenerating = true;
           isPaused = false;
           applyButtonStates();
           document.getElementById("progress-section").classList.add("hidden");
@@ -1667,6 +1674,7 @@
         }
 
         isGenerating = true;
+        isSequenceGenerating = false;
         isPaused = false;
         lastTitle = "";
         applyButtonStates();
@@ -1901,9 +1909,12 @@
           });
         }
         card.classList.remove("running", "success", "error");
-        const status = ["running", "success", "error"].indexOf(round.status) >= 0
-          ? round.status
-          : "running";
+        const status =
+          round.status === "manual"
+            ? "success"
+            : ["running", "success", "error"].indexOf(round.status) >= 0
+              ? round.status
+              : "running";
         card.classList.add(status);
         const roundTitle = card.querySelector(".step-round-title");
         roundTitle.textContent =
@@ -1911,7 +1922,10 @@
             ? t("steps.manual_edit_label")
             : t("steps.refine_round_label", { n: roundNumber });
         const pre = card.querySelector(".step-round-body > pre");
-        const content = round.content || t("steps.refine_round_waiting");
+        const content =
+          round.status === "manual"
+            ? t("steps.manual_edit_label")
+            : round.content || t("steps.refine_round_waiting");
         if (pre.textContent !== content) pre.textContent = content;
         card._round = round;
         updateRoundCaret(card);
@@ -1931,6 +1945,13 @@
         return diff.join("\n");
       }
 
+      function templateCentered(key) {
+        var entry = (TEMPLATES || []).find(function (item) {
+          return item.key === key;
+        });
+        return !entry || entry.centered !== false;
+      }
+
       function applyRoundSnapshot(round) {
         if (!round || !Array.isArray(round.poem) || !round.poem.length) return;
         lastTitle = round.title || "";
@@ -1940,7 +1961,7 @@
           lastTitle,
           "",
           round.poem,
-          true,
+          templateCentered(getSelectedTemplate()),
           true,
         );
         socket.emit("manual_edit", {
@@ -2041,6 +2062,11 @@
       }
 
       function handleProgress(data) {
+        if (pauseTransitioning && isPaused) {
+          pauseTransitioning = false;
+          isPaused = false;
+          applyButtonStates();
+        }
         const list = document.getElementById("progress-list");
 
         if (data.step !== currentStep) {
@@ -2257,7 +2283,9 @@
 
       function handleDone(data) {
         isGenerating = false;
+        isSequenceGenerating = false;
         isPaused = false;
+        pauseTransitioning = false;
         lastTitle = data.title || "";
         applyButtonStates();
 
@@ -2404,6 +2432,8 @@
 
       function handleSequenceDone(data) {
         isGenerating = false;
+        isSequenceGenerating = false;
+        pauseTransitioning = false;
         applyButtonStates();
         document.getElementById("sequence-section").classList.add("hidden");
         document.getElementById("poem-section").classList.remove("hidden");
@@ -2448,7 +2478,9 @@
       function handleError(data) {
         showToast(data.message || t("toast.error_default"), "error");
         isGenerating = false;
+        isSequenceGenerating = false;
         isPaused = false;
+        pauseTransitioning = false;
         applyButtonStates();
       }
 
@@ -2976,18 +3008,21 @@
       let manualEditTimer = null;
 
       function togglePauseGeneration() {
-        if (!isGenerating) return;
+        if (!isGenerating || pauseTransitioning || isSequenceGenerating) return;
         if (isPaused) {
-          isPaused = false;
+          pauseTransitioning = true;
           applyButtonStates();
           socket.emit("resume_generation");
         } else {
+          pauseTransitioning = true;
           socket.emit("pause_generation");
-          document.getElementById("btn-pause").disabled = true;
+          applyButtonStates();
         }
       }
 
       function handlePaused(data) {
+        isSequenceGenerating = false;
+        pauseTransitioning = false;
         isPaused = true;
         isGenerating = true;
         if (Array.isArray(data.draft) && data.draft.length) {
