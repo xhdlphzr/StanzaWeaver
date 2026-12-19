@@ -737,29 +737,40 @@ def verify_prepared(
     *,
     run: Callable[..., Any] = subprocess.run,
     which: Callable[[str], str | None] = shutil.which,
-) -> None:
+) -> dict[str, Any]:
     """Verify platform signatures or GitHub provenance before installation.
 
     Windows checks Authenticode on the MSI, macOS checks codesign and Gatekeeper
-    on the mounted app bundle, and Linux requires GitHub CLI attestation
-    verification. If an OS signature cannot be verified, GitHub build
-    provenance verification is tried as a fallback for Windows/macOS assets.
+    on the mounted app bundle, and Linux uses GitHub CLI attestation
+    verification. If verification cannot be established, returns an
+    unverified result so the caller can ask the user for explicit consent.
 
     Args:
         prepared: Prepared update dictionary.
         run: Subprocess runner (injectable for tests).
         which: Command lookup function (injectable for tests).
 
+    Returns:
+        ``{"verified": bool, "method": str, "reason": str}`` describing
+        whether authenticity was verified.
+
     Raises:
-        UpdateInstallError: When authenticity cannot be established.
+        UpdateInstallError: When assets or the platform are invalid.
     """
     platform_name = str(prepared.get("platform", ""))
     paths = [Path(item) for item in prepared.get("paths", [])]
     if not paths:
         raise UpdateInstallError("No downloaded assets are available to verify")
     if platform_name == "Linux":
-        _verify_attestations(paths, run, which)
-        return
+        try:
+            _verify_attestations(paths, run, which)
+        except UpdateInstallError as exc:
+            return {"verified": False, "method": "none", "reason": str(exc)}
+        return {
+            "verified": True,
+            "method": "github-attestation",
+            "reason": "",
+        }
     if platform_name not in ("Windows", "macOS"):
         raise UpdateInstallError(
             f"Self-update verification is not supported on platform {platform_name!r}"
@@ -767,17 +778,29 @@ def verify_prepared(
     try:
         if platform_name == "Windows":
             _verify_windows_signature(paths[0], run)
+            native_method = "authenticode"
         else:
             _verify_macos_signature(paths[0], Path(prepared["work_dir"]), run)
+            native_method = "macos-codesign"
     except UpdateInstallError as native_error:
         try:
             _verify_attestations(paths, run, which)
         except UpdateInstallError as provenance_error:
-            raise UpdateInstallError(
-                "Update authenticity verification failed: "
-                f"{native_error}; GitHub attestation fallback failed: "
-                f"{provenance_error}"
-            ) from provenance_error
+            return {
+                "verified": False,
+                "method": "none",
+                "reason": (
+                    "Update authenticity verification failed: "
+                    f"{native_error}; GitHub attestation fallback failed: "
+                    f"{provenance_error}"
+                ),
+            }
+        return {
+            "verified": True,
+            "method": "github-attestation",
+            "reason": "",
+        }
+    return {"verified": True, "method": native_method, "reason": ""}
 
 
 def install_prepared(

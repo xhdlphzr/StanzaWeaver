@@ -2446,6 +2446,7 @@
 
       function renderUpdateInfo(data) {
         UPDATE_INFO = data;
+        UPDATE_NEEDS_CONFIRM = false;
         APP_VERSION = data.current_version || APP_VERSION;
         document.getElementById("update-current").textContent = t(
           "update.current",
@@ -2496,6 +2497,7 @@
       }
 
       var UPDATE_POLLING = false;
+      var UPDATE_NEEDS_CONFIRM = false;
 
       function setUpdateButtonEnabled(enabled) {
         var btn = document.getElementById("btn-update-open");
@@ -2516,6 +2518,31 @@
         return t("update.updating");
       }
 
+      function resetUpdateAction() {
+        UPDATE_POLLING = false;
+        UPDATE_NEEDS_CONFIRM = false;
+        setUpdateButtonEnabled(true);
+        var btn = document.getElementById("btn-update-open");
+        if (btn) btn.textContent = t("update.install");
+      }
+
+      function showUnsignedUpdatePrompt(data) {
+        UPDATE_POLLING = false;
+        UPDATE_NEEDS_CONFIRM = true;
+        var modal = document.getElementById("update-modal");
+        if (modal.classList.contains("hidden")) openUpdateModal();
+        var btn = document.getElementById("btn-update-open");
+        btn.classList.remove("hidden");
+        btn.disabled = false;
+        btn.textContent = t("update.continue_unsigned");
+        setUpdateStatus(
+          t("update.unsigned_warning", {
+            message: data.message || t("update.error"),
+          }),
+          true,
+        );
+      }
+
       function pollUpdateInstall() {
         fetch("/api/update/install/status", { headers: csrfHeaders() })
           .then(function (r) {
@@ -2523,10 +2550,13 @@
           })
           .then(function (data) {
             if (!data) return;
+            if (data.status === "needs_confirmation") {
+              showUnsignedUpdatePrompt(data);
+              return;
+            }
             if (data.status === "error") {
-              UPDATE_POLLING = false;
+              resetUpdateAction();
               setUpdateStatus(updateInstallStatusText(data), true);
-              setUpdateButtonEnabled(true);
               return;
             }
             setUpdateStatus(updateInstallStatusText(data), false);
@@ -2545,10 +2575,14 @@
           setUpdateStatus(t("update.unavailable"), true);
           return;
         }
+        var confirmUnsigned = UPDATE_NEEDS_CONFIRM;
         UPDATE_POLLING = true;
         setUpdateButtonEnabled(false);
         setUpdateStatus(t("update.updating"), false);
-        fetch("/api/update/install", {
+        var endpoint = confirmUnsigned
+          ? "/api/update/install/confirm"
+          : "/api/update/install";
+        fetch(endpoint, {
           method: "POST",
           headers: csrfHeaders(),
         })
@@ -2557,8 +2591,7 @@
           })
           .then(function (data) {
             if (!data || data.status === "error") {
-              UPDATE_POLLING = false;
-              setUpdateButtonEnabled(true);
+              resetUpdateAction();
               setUpdateStatus(
                 t("update.failed", {
                   message: (data && data.message) || t("update.error"),
@@ -2567,12 +2600,16 @@
               );
               return;
             }
+            if (data.status === "needs_confirmation") {
+              showUnsignedUpdatePrompt(data);
+              return;
+            }
+            UPDATE_NEEDS_CONFIRM = false;
             setUpdateStatus(updateInstallStatusText(data), false);
             pollUpdateInstall();
           })
           .catch(function () {
-            UPDATE_POLLING = false;
-            setUpdateButtonEnabled(true);
+            resetUpdateAction();
             setUpdateStatus(t("update.error"), true);
           });
       }

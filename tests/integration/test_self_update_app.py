@@ -41,6 +41,7 @@ def _reset_update_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
             "version": "",
         },
     )
+    monkeypatch.setattr(app_module, "_pending_update_prepared", None)
     yield
 
 
@@ -198,13 +199,13 @@ def test_update_install_passes_config_and_starts_worker(
         assert "executable" in kwargs and "pid" in kwargs
         install_called.set()
 
+    def _verify(prepared_obj: Any) -> dict[str, Any]:
+        verified.append(prepared_obj)
+        return {"verified": True, "method": "test", "reason": ""}
+
     monkeypatch.setattr(app_module, "check_for_update", _check)
     monkeypatch.setattr(self_updater_module, "prepare_update", _prepare)
-    monkeypatch.setattr(
-        self_updater_module,
-        "verify_prepared",
-        lambda prepared_obj: verified.append(prepared_obj),
-    )
+    monkeypatch.setattr(self_updater_module, "verify_prepared", _verify)
     monkeypatch.setattr(self_updater_module, "install_prepared", _install)
     monkeypatch.setattr(app_module, "_exit_desktop", exit_called.set)
     monkeypatch.setattr(app_module, "UPDATE_RESTART_DELAY", 0.0)
@@ -234,7 +235,11 @@ def test_update_install_failure_records_error_and_allows_retry(
         raise UpdateInstallError("checksum mismatch")
 
     monkeypatch.setattr(self_updater_module, "prepare_update", _fail)
-    monkeypatch.setattr(self_updater_module, "verify_prepared", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        self_updater_module,
+        "verify_prepared",
+        lambda *_a, **_k: {"verified": True, "method": "test", "reason": ""},
+    )
     monkeypatch.setattr(self_updater_module, "install_prepared", lambda *a, **k: None)
     exited = threading.Event()
     monkeypatch.setattr(app_module, "_exit_desktop", exited.set)
@@ -247,6 +252,106 @@ def test_update_install_failure_records_error_and_allows_retry(
     # An error state is not busy, so a later request can retry.
     app_module._update_install_state["status"] = "error"
     assert client.post("/api/update/install", headers=_csrf()).status_code == 202
+
+
+def test_unsigned_update_requires_explicit_confirmation(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unverified build waits for explicit confirmation before install."""
+    _enable_update(monkeypatch)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: _update_result()
+    )
+    prepared = {"platform": "Windows", "paths": []}
+    installed: list[Any] = []
+    exited = threading.Event()
+    reason = "Authenticode NotSigned; GitHub CLI (gh) unavailable"
+    monkeypatch.setattr(
+        self_updater_module,
+        "prepare_update",
+        lambda *_a, **_k: prepared,
+    )
+    monkeypatch.setattr(
+        self_updater_module,
+        "verify_prepared",
+        lambda _p: {"verified": False, "method": "none", "reason": reason},
+    )
+
+    def _install(p: Any, **_kwargs: Any) -> None:
+        installed.append(p)
+
+    monkeypatch.setattr(self_updater_module, "install_prepared", _install)
+    monkeypatch.setattr(app_module, "_exit_desktop", exited.set)
+    monkeypatch.setattr(app_module, "UPDATE_RESTART_DELAY", 0.0)
+
+    resp = client.post("/api/update/install", headers=_csrf())
+    assert resp.status_code == 202
+    waiting = _wait_status("needs_confirmation")
+    assert waiting["progress"] == 100
+    assert reason in waiting["message"]
+    assert app_module._pending_update_prepared is prepared
+    assert installed == []
+    assert not exited.is_set()
+
+    # Starting a new check while confirmation is pending returns the warning.
+    again = client.post("/api/update/install", headers=_csrf())
+    assert again.status_code == 409
+    assert again.get_json()["status"] == "needs_confirmation"
+    assert reason in again.get_json()["message"]
+
+    # Confirmation requires CSRF.
+    assert client.post("/api/update/install/confirm").status_code == 403
+
+    confirmed = client.post("/api/update/install/confirm", headers=_csrf())
+    assert confirmed.status_code == 202
+    assert installed == [prepared]
+    assert exited.wait(3)
+    assert _wait_status("restarting")["progress"] == 100
+    assert app_module._pending_update_prepared is None
+
+
+def test_update_confirm_without_pending_update_is_rejected(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There is nothing to confirm before an unsigned update is staged."""
+    resp = client.post("/api/update/install/confirm", headers=_csrf())
+    assert resp.status_code == 409
+    assert resp.get_json()["status"] == "error"
+    assert "No update" in resp.get_json()["message"]
+
+
+def test_confirmed_install_failure_records_error(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A launch failure after confirmation is reported without exiting."""
+    _enable_update(monkeypatch)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: _update_result()
+    )
+    prepared = {"platform": "Windows", "paths": []}
+    monkeypatch.setattr(
+        self_updater_module, "prepare_update", lambda *_a, **_k: prepared
+    )
+    monkeypatch.setattr(
+        self_updater_module,
+        "verify_prepared",
+        lambda _p: {"verified": False, "method": "none", "reason": "unsigned"},
+    )
+
+    def _fail_install(*_a: Any, **_k: Any) -> None:
+        raise UpdateInstallError("cannot launch helper")
+
+    monkeypatch.setattr(self_updater_module, "install_prepared", _fail_install)
+    exited = threading.Event()
+    monkeypatch.setattr(app_module, "_exit_desktop", exited.set)
+    assert client.post("/api/update/install", headers=_csrf()).status_code == 202
+    _wait_status("needs_confirmation")
+    assert (
+        client.post("/api/update/install/confirm", headers=_csrf()).status_code == 202
+    )
+    snapshot = _wait_status("error")
+    assert "cannot launch helper" in snapshot["message"]
+    assert not exited.is_set()
 
 
 def test_update_result_endpoint_reports_and_ignores_missing(

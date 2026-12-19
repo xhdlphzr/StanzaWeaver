@@ -80,9 +80,14 @@ def test_update_modal_uses_one_self_update_button() -> None:
     update_js = _section("function renderUpdateInfo(data)", "function checkUpdates(")
     assert "window.open" not in update_js
     assert "release_page" not in update_js
-    assert 'fetch("/api/update/install"' in update_js
+    assert '"/api/update/install"' in update_js
     assert 'fetch("/api/update/install/status"' in update_js
+    assert '"/api/update/install/confirm"' in update_js
+    assert "fetch(endpoint" in update_js
     assert 'fetch("/api/update/result"' in update_js
+    assert "needs_confirmation" in update_js
+    assert "update.continue_unsigned" in update_js
+    assert "update.unsigned_warning" in update_js
     assert "function startUpdate()" in update_js
     assert "checkUpdateResult();" in HTML
     assert 'data-i18n="update.install"' in HTML
@@ -108,5 +113,7 @@ def test_update_translations_include_self_update_states() -> None:
             "applied",
             "failed",
             "unavailable",
+            "continue_unsigned",
+            "unsigned_warning",
         ):
             assert data["update"][key]
