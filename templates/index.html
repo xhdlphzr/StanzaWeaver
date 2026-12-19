@@ -2493,9 +2493,9 @@
         el.classList.toggle("error", !!isError);
       }
 
-      function renderUpdateInfo(data) {
+      function renderUpdateInfo(data, keepConfirmation) {
         UPDATE_INFO = data;
-        UPDATE_NEEDS_CONFIRM = false;
+        if (!keepConfirmation) UPDATE_NEEDS_CONFIRM = false;
         APP_VERSION = data.current_version || APP_VERSION;
         document.getElementById("update-current").textContent = t(
           "update.current",
@@ -2538,7 +2538,7 @@
           "update.current",
           { version: APP_VERSION || "..." },
         );
-        if (UPDATE_INFO) renderUpdateInfo(UPDATE_INFO);
+        if (UPDATE_INFO) renderUpdateInfo(UPDATE_INFO, true);
       }
 
       function closeUpdateModal() {
@@ -2584,7 +2584,6 @@
 
       function showUnsignedUpdatePrompt(data) {
         UPDATE_POLLING = false;
-        UPDATE_NEEDS_CONFIRM = true;
         var modal = document.getElementById("update-modal");
         if (modal.classList.contains("hidden")) {
           if (UPDATE_INFO) {
@@ -2598,6 +2597,7 @@
             setUpdateStatus(t("update.checking"), false);
           }
         }
+        UPDATE_NEEDS_CONFIRM = true;
         var btn = document.getElementById("btn-update-open");
         btn.classList.remove("hidden");
         btn.disabled = false;
@@ -2756,6 +2756,7 @@
               }
               return;
             }
+            if (UPDATE_NEEDS_CONFIRM) return;
             renderUpdateInfo(data);
           })
           .catch(function () {

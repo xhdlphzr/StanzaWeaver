@@ -210,3 +210,12 @@ def test_refine_snapshots_use_template_centering_and_manual_status() -> None:
     assert "templateCentered(getSelectedTemplate())" in HTML
     assert 'round.status === "manual"\n            ? "success"' in HTML
     assert '? t("steps.manual_edit_label")\n            : round.content' in HTML
+
+
+def test_unsigned_prompt_keeps_confirmation_state_across_modal_render() -> None:
+    """Reopening the update modal cannot clear an active unsigned confirmation."""
+    assert "function renderUpdateInfo(data, keepConfirmation)" in HTML
+    assert "if (!keepConfirmation) UPDATE_NEEDS_CONFIRM = false;" in HTML
+    assert "renderUpdateInfo(UPDATE_INFO, true)" in HTML
+    updates = _section("function checkUpdates(silent)", "function initUpdateUI()")
+    assert "if (UPDATE_NEEDS_CONFIRM) return;" in updates
