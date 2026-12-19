@@ -325,7 +325,9 @@ def test_continue_with_feedback_passes_user_message_to_checker() -> None:
     assert checker.calls[0]["user_feedback"] == "请更婉约"
 
 
-def test_resume_without_new_feedback_preserves_feedback_and_pending_checker_notes() -> None:
+def test_resume_without_new_feedback_preserves_feedback_and_pending_checker_notes() -> (
+    None
+):
     """Resume with blank feedback keeps user feedback and pending checker notes."""
     writer = _FakeWriter([(["床前明月光", "疑是地上霜"], [], "炼句详情", 1)])
     checker = _FakeChecker([{"pass": True, "suggestions": ""}])

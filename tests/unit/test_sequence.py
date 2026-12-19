@@ -377,7 +377,7 @@ def test_sequence_pipeline_cancel_before_or_during_a_poem() -> None:
 
     pipeline2, _ = _sequence_pipeline(plan)
     pausing = _PausingPoemPipeline()
-    pipeline2._make_poem_pipeline = lambda: pausing  # type: ignore[method-assign, assignment, return-value]
+    pipeline2._make_poem_pipeline = lambda: pausing
     state2 = pipeline2.run("x", cancel_event=threading.Event())
     assert pausing.calls == 1
     assert state2.completed is False
@@ -385,6 +385,37 @@ def test_sequence_pipeline_cancel_before_or_during_a_poem() -> None:
     pipeline3, _ = _sequence_pipeline(plan)
     state3 = pipeline3.run("x", cancel_event=threading.Event())
     assert state3.ok is True
+
+    event2 = threading.Event()
+
+    class _CancellingArchitect:
+        def plan(self, *_args: Any, **_kwargs: Any) -> PlanResult:
+            event2.set()
+            return PlanResult(
+                True, "题", [SequencePoemPlan("春", "zh_wujue", "写春")], ""
+            )
+
+    pipeline4, _ = _sequence_pipeline(plan)
+    pipeline4.architect = cast(Any, _CancellingArchitect())
+    state4 = pipeline4.run("x", cancel_event=event2)
+    assert state4.completed is False
+
+    event3 = threading.Event()
+
+    class _CompletingPoemPipeline:
+        def run(self, **_kwargs: Any) -> PipelineState:
+            event3.set()
+            return PipelineState(
+                draft=["句"],
+                title="题",
+                punctuation=["，"],
+                formatted_poem="句，",
+            )
+
+    pipeline5, _ = _sequence_pipeline(plan)
+    pipeline5._make_poem_pipeline = lambda: _CompletingPoemPipeline()
+    state5 = pipeline5.run("x", cancel_event=event3)
+    assert state5.poems[0].done is False
 
 
 def test_sequence_poem_instruction_previous_without_draft() -> None:

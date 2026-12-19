@@ -76,6 +76,7 @@ class _FakeSequence:
             topic: Overall topic of the poem sequence.
             on_progress: Progress callback.
             template_keys: Per-poem meter keys chosen by the user.
+            cancel_event: Cancellation event passed by the app.
 
         Returns:
             The fixed sequence state.

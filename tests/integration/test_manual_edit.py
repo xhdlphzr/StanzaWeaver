@@ -149,36 +149,40 @@ def test_manual_edit_preserves_template_format_and_round_punctuation() -> None:
     )
     app_module._active_states["manual"] = {"pipeline_state": state}
     try:
-        with patch.object(app_module, "request", SimpleNamespace(sid="manual")):
-            with patch.object(app_module, "emit"):
-                app_module.handle_manual_edit(
-                    {
-                        "title": "测试",
-                        "lines": [
-                            "远岫依烟岭",
-                            "溪流伴月明",
-                            "桃红迷柳岸",
-                            "古道远山风",
-                        ],
-                    }
-                )
+        with (
+            patch.object(app_module, "request", SimpleNamespace(sid="manual")),
+            patch.object(app_module, "emit"),
+        ):
+            app_module.handle_manual_edit(
+                {
+                    "title": "测试",
+                    "lines": [
+                        "远岫依烟岭",
+                        "溪流伴月明",
+                        "桃红迷柳岸",
+                        "古道远山风",
+                    ],
+                }
+            )
         assert "远岫依烟岭，" in state.formatted_poem
         assert "古道远山风。" in state.formatted_poem
         manual = [item for item in state.round_details if item["status"] == "manual"]
         assert manual[-1]["punctuation"] == ["，", "。", "，", "。"]
-        with patch.object(app_module, "request", SimpleNamespace(sid="manual")):
-            with patch.object(app_module, "emit"):
-                app_module.handle_manual_edit(
-                    {
-                        "title": "",
-                        "lines": [
-                            "远岫依烟岭",
-                            "溪流伴月明",
-                            "桃红迷柳岸",
-                            "古道远山风",
-                        ],
-                    }
-                )
+        with (
+            patch.object(app_module, "request", SimpleNamespace(sid="manual")),
+            patch.object(app_module, "emit"),
+        ):
+            app_module.handle_manual_edit(
+                {
+                    "title": "",
+                    "lines": [
+                        "远岫依烟岭",
+                        "溪流伴月明",
+                        "桃红迷柳岸",
+                        "古道远山风",
+                    ],
+                }
+            )
         assert state.formatted_poem.startswith("远岫依烟岭，")
     finally:
         app_module._active_states.pop("manual", None)
