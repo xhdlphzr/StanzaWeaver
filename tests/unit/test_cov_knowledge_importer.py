@@ -417,6 +417,41 @@ def test_import_english_rejects_tampered_cmudict_archive(tmp_path: Any) -> None:
         set_ds.assert_not_called()
 
 
+def test_import_english_accepts_matching_cmudict_archive(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """A matching pinned CMUdict archive proceeds to the normal import path."""
+    import hashlib
+
+    archive = tmp_path / "cmudict.zip"
+    data = b"good-archive"
+    archive.write_bytes(data)
+    monkeypatch.setattr(imp, "CMUDICT_SHA256", hashlib.sha256(data).hexdigest())
+    data_dict = {"hi": [("HH", "AY1")]}
+    nltk_mod = types.ModuleType("nltk")
+    nltk_mod.data = mock.MagicMock()  # type: ignore[attr-defined]
+    nltk_mod.data.find.return_value = str(archive)
+    nltk_mod.download = mock.MagicMock()  # type: ignore[attr-defined]
+    corpus_mod = types.ModuleType("nltk.corpus")
+    cmudict_mod = types.ModuleType("nltk.corpus.cmudict")
+    cmudict_mod.dict = mock.MagicMock(return_value=data_dict)  # type: ignore[attr-defined]
+    with (
+        mock.patch.dict(
+            "sys.modules",
+            {
+                "nltk": nltk_mod,
+                "nltk.corpus": corpus_mod,
+                "nltk.corpus.cmudict": cmudict_mod,
+            },
+        ),
+        mock.patch.object(imp, "_check_dataset", return_value=False),
+        mock.patch.object(imp, "insert_words"),
+        mock.patch.object(imp, "set_en_pron_batch"),
+        mock.patch.object(imp, "_set_dataset"),
+    ):
+        assert imp._import_english() is True
+
+
 # ── _import_french ──
 
 

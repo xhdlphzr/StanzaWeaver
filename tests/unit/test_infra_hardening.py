@@ -474,11 +474,27 @@ def test_setup_logging_permission_chmod_failure_is_tolerated(
     def _deny(*_args: Any, **_kwargs: Any) -> None:
         raise OSError("chmod denied")
 
+    monkeypatch.setattr(logging_setup_module.sys, "platform", "linux")
     monkeypatch.setattr("os.chmod", _deny)
     logging_setup_module.setup_logging(logs_dir=logs_dir)
     assert logging_setup_module._configured is True
     assert (logs_dir / "stanza.log").exists()
     assert any(isinstance(h, logging.FileHandler) for h in logging_state.handlers)
+
+
+def test_set_mode_posix_uses_chmod(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The POSIX path uses chmod directly and reports failures."""
+    target = tmp_path / "log.txt"
+    target.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(logging_setup_module.sys, "platform", "linux")
+    assert logging_setup_module._set_mode(target, 0o600) is True
+    monkeypatch.setattr(
+        "os.chmod",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("denied")),
+    )
+    assert logging_setup_module._set_mode(target, 0o600) is False
 
 
 # --------------------------------------------------------------------------- #
