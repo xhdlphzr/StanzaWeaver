@@ -257,3 +257,11 @@ def test_early_llm_status_and_socket_errors_wait_for_translations() -> None:
     assert "if (PENDING_LLM_STATUS) {" in HTML
     status = _section("function updateLLMStatus(data)", "function manualPing()")
     assert "if (!I18N_READY) {\n          PENDING_LLM_STATUS = data;" in status
+
+
+def test_reopening_settings_resets_password_fields_to_hidden() -> None:
+    """Previously toggled API keys return to password inputs on each open."""
+    opening = _section("function openConfig()", "function closeConfig()")
+    assert 'querySelectorAll("#config-modal .password-field input")' in opening
+    assert 'input.type = "password";' in opening
+    assert "syncPasswordToggle(button, input, true);" in opening

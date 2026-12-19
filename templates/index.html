@@ -2824,6 +2824,13 @@
       }
 
       function openConfig() {
+        document
+          .querySelectorAll("#config-modal .password-field input")
+          .forEach(function (input) {
+            input.type = "password";
+            var button = input.parentNode.querySelector(".password-toggle");
+            if (button) syncPasswordToggle(button, input, true);
+          });
         fetch("/api/config", { headers: csrfHeaders() })
           .then((r) => r.json())
           .then((cfg) => {
