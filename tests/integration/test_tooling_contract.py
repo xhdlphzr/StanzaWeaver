@@ -163,3 +163,15 @@ def test_powershell_run_docs_use_correct_switch_name() -> None:
     for name in ("README.md", "docs/README.zh.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
         assert ".\\scripts\\run.ps1 [-p port] [-d] [-l] [-NoVolume]" in text
+
+
+def test_per_machine_msi_shortcut_keypath_is_hklm() -> None:
+    """Per-machine components must not use an HKCU key path."""
+    import xml.etree.ElementTree as ET
+
+    ns = {"wix": "http://wixtoolset.org/schemas/v4/wxs"}
+    root = ET.parse(ROOT / "packaging" / "windows" / "Product.wxs").getroot()
+    package = root.find("wix:Package", ns)
+    assert package is not None and package.get("Scope") == "perMachine"
+    values = root.findall(".//wix:RegistryValue", ns)
+    assert values and all(value.get("Root") == "HKLM" for value in values)
