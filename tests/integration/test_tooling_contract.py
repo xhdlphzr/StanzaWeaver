@@ -1,0 +1,67 @@
+# Copyright (c) 2026 xhdlphzr
+# SPDX-License-Identifier: MIT
+
+"""Regression checks for CI permissions, scripts and release docs."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_ci_pytest_job_has_read_only_permissions() -> None:
+    """CI jobs must not inherit write permissions for untrusted PR code."""
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    top = workflow.split("jobs:", 1)[0]
+    assert "permissions:\n  contents: read" in top
+    ci_job = workflow.split("  ci:", 1)[1].split("  build:", 1)[0]
+    assert "permissions:\n      contents: read" in ci_job
+    build_job = workflow.split("  build:", 1)[1]
+    assert "contents: write" in build_job
+    assert "id-token: write" in build_job
+    assert "attestations: write" in build_job
+
+
+def test_ci_actions_and_runners_are_pinned() -> None:
+    """Action uses are pinned to commit SHAs and runners avoid -latest."""
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    uses = [
+        line.split("uses:", 1)[1].strip()
+        for line in workflow.splitlines()
+        if "uses:" in line and "actions/" in line
+    ]
+    assert uses
+    for value in uses:
+        ref = value.split("@", 1)[1].split()[0]
+        assert len(ref) == 40 and all(c in "0123456789abcdef" for c in ref)
+    assert "-latest" not in workflow.split("strategy:", 1)[1].split("steps:", 1)[0]
+
+
+def test_shell_scripts_are_executable_and_docker_args_are_valid() -> None:
+    """Bash scripts start with a shebang and Docker never combines --rm/restart."""
+    for name in ("build.sh", "run.sh"):
+        path = ROOT / "scripts" / name
+        content = path.read_text(encoding="utf-8")
+        assert content.startswith("#!/usr/bin/env bash\n")
+        if sys.platform != "win32":
+            assert path.stat().st_mode & 0o111
+    run_sh = (ROOT / "scripts/run.sh").read_text(encoding="utf-8")
+    assert 'RUN_ARGS=(run --name "$NAME" -p "${PORT}:5000")' in run_sh
+    assert "RUN_ARGS+=(--restart unless-stopped)" in run_sh
+    run_ps1 = (ROOT / "scripts/run.ps1").read_text(encoding="utf-8")
+    assert '$runArgs = @("run", "--name", $Name, "-p", "${Port}:5000")' in run_ps1
+    assert '$runArgs += "--restart", "unless-stopped"' in run_ps1
+
+
+def test_docs_do_not_reference_removed_scripts_or_notary_zip() -> None:
+    """README and release docs match the actual scripts and notarization flow."""
+    for name in ("README.md", "docs/README.zh.md"):
+        content = (ROOT / name).read_text(encoding="utf-8")
+        assert "build.bat" not in content and "run.bat" not in content
+        assert "all support `-h`" not in content and "均支持 `-h`" not in content
+    for name in ("RELEASING.md", "docs/RELEASING.zh.md"):
+        content = (ROOT / name).read_text(encoding="utf-8")
+        assert "notarize.zip" not in content
+        assert "notarytool" in content

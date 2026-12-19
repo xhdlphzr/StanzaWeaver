@@ -212,12 +212,11 @@ MSI 与 DMG 包含开始菜单/程序坞集成；Linux zip 解压后包含应用
 
 以 Web 服务方式运行（无需本地 Python 环境）：
 
-用 `scripts/` 下的一键脚本（Windows 与 Linux/macOS 通用，均支持 `-h` 查看参数）：
+用 `scripts/` 下的一键脚本（bash 脚本支持 `-h`，PowerShell 脚本支持 `Get-Help`）：
 
 | 平台       | 构建                                                | 运行                                                  |
 | ---------- | --------------------------------------------------- | ----------------------------------------------------- |
 | PowerShell | `.\scripts\build.ps1 [-t tag] [-b base-image] [-n]` | `.\scripts\run.ps1 [-p port] [-d] [-l] [--no-volume]` |
-| cmd        | `scripts\build.bat [-t tag] [-b base-image] [-n]`   | `scripts\run.bat [-p port] [-d] [-l] [--no-volume]`   |
 | bash       | `./scripts/build.sh [-t tag] [-b base-image] [-n]`  | `./scripts/run.sh [-p port] [-d] [-l] [--no-volume]`  |
 
 示例：`.\scripts\build.ps1 -b docker.m.daocloud.io/library/python:3.15-slim` 构建，`.\scripts\run.ps1 -d -l` 后台运行并跟随日志。
@@ -251,10 +250,8 @@ StanzaWeaver/
 ├── assets/
 │   └── 1.png               # 功能演示截图
 ├── scripts/                # 跨平台一键构建/运行脚本
-│   ├── build.bat
 │   ├── build.ps1
 │   ├── build.sh
-│   ├── run.bat
 │   ├── run.ps1
 │   └── run.sh
 ├── static/

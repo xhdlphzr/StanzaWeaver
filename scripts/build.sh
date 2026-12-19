@@ -1,7 +1,7 @@
+#!/usr/bin/env bash
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
 
-#!/usr/bin/env bash
 #
 # build.sh - build the StanzaWeaver Docker image
 #

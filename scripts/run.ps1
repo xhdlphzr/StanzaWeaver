@@ -1,4 +1,4 @@
-﻿
+
 
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
@@ -55,10 +55,11 @@ if (-not $NoVolume) {
 # Remove any old container with the same name (avoids port/name conflicts)
 docker rm -f $Name 2>$null | Out-Null
 
-$runArgs = @("run", "--name", $Name, "-p", "${Port}:5000", "--restart", "unless-stopped")
+$runArgs = @("run", "--name", $Name, "-p", "${Port}:5000")
 if ($NoVolume) {
     $runArgs += "--rm"
 } else {
+    $runArgs += "--restart", "unless-stopped"
     $runArgs += "-v", "${Volume}:/home/stanzaweaver/.stanza_weaver"
 }
 $runArgs += "-e", "STANZAWEAVER_HOST=0.0.0.0"

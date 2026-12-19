@@ -23,7 +23,7 @@
 | `MACOS_NOTARY_PASSWORD` | 用于公证的 App 专用密码 |
 | `MACOS_NOTARY_TEAM_ID` | Apple Developer Team ID |
 
-工作流会签名 `.app` bundle、bundle 内的卸载器以及 DMG。如果三个公证 secrets 都已配置，工作流会将应用目录的 zip 提交给 `notarytool`。
+工作流会签名 `.app` bundle、bundle 内的卸载器以及 DMG。如果三个公证 secrets 都已配置，工作流会将 DMG 直接提交给 `notarytool`，并将公证票据 stapler 到 DMG。
 
 ## macOS bundle 说明
 
@@ -41,7 +41,8 @@ macOS：
 
 ```bash
 codesign --verify --strict --verbose=2 dist/StanzaWeaver/StanzaWeaver
-xcrun stapler validate dist/StanzaWeaver-notarize.zip
+codesign --verify --strict --verbose=2 dist/StanzaWeaver-macOS-<version>.dmg
+xcrun stapler validate dist/StanzaWeaver-macOS-<version>.dmg
 ```
 
 
