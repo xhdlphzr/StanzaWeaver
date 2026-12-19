@@ -770,6 +770,8 @@
       let isSequenceGenerating = false;
       let isPaused = false;
       let pauseTransitioning = false;
+      let REQUEST_TOPIC = "";
+      let REQUEST_TEMPLATE_NAME = "";
       let lastTitle = "";
       let llmDisabled = true;
       let llmConnected = false;
@@ -1682,6 +1684,8 @@
           lastFormatted = "";
           currentStep = "";
           renderedSeqs.clear();
+          REQUEST_TOPIC = topic;
+          REQUEST_TEMPLATE_NAME = t("sequence.history_label");
           socket.emit("generate_sequence", {
             topic: topic,
             template_keys: templateKeys,
@@ -1713,6 +1717,12 @@
         lastFormatted = "";
         currentStep = "";
         renderedSeqs.clear();
+        REQUEST_TOPIC = topic;
+        var selectedTemplate = document.getElementById("template-select");
+        REQUEST_TEMPLATE_NAME =
+          (selectedTemplate.selectedOptions[0] &&
+            selectedTemplate.selectedOptions[0].textContent) ||
+          templateKey;
 
         socket.emit("generate", { topic: topic, template_key: templateKey });
       }
@@ -2369,10 +2379,8 @@
 
         if (data.checker_pass) {
           const poemText = data.formatted_poem || poem.join("\n");
-          const topic = document.getElementById("topic").value;
-          const tmplName =
-            document.getElementById("template-select").selectedOptions[0]
-              .textContent;
+          const topic = REQUEST_TOPIC;
+          const tmplName = REQUEST_TEMPLATE_NAME;
           fetch("/api/history", {
             method: "POST",
             headers: Object.assign(
@@ -2475,7 +2483,7 @@
         document.getElementById("tool-status").classList.add("hidden");
         document.getElementById("feedback-section").classList.add("hidden");
         if (data.ok) {
-          const topic = document.getElementById("topic").value;
+          const topic = REQUEST_TOPIC;
           const parts = (data.poems || []).map(function (p) {
             return "\u300a" + (p.title || "") + "\u300b\n" + (p.formatted_poem || "");
           });

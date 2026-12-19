@@ -265,3 +265,17 @@ def test_reopening_settings_resets_password_fields_to_hidden() -> None:
     assert 'querySelectorAll("#config-modal .password-field input")' in opening
     assert 'input.type = "password";' in opening
     assert "syncPasswordToggle(button, input, true);" in opening
+
+
+def test_history_uses_topic_and_template_captured_at_generation_start() -> None:
+    """Editing inputs mid-run must not change the saved history metadata."""
+    assert "let REQUEST_TOPIC = \"\";" in HTML
+    assert "let REQUEST_TEMPLATE_NAME = \"\";" in HTML
+    start = _section("function startGenerate()", "function applyMode()")
+    assert "REQUEST_TOPIC = topic;" in start
+    assert "REQUEST_TEMPLATE_NAME =" in start
+    done = _section("function handleDone(data)", "var APP_VERSION")
+    assert "const topic = REQUEST_TOPIC;" in done
+    assert 'document.getElementById("topic").value' not in done
+    sequence_done = _section("function handleSequenceDone(data)", "function handleError")
+    assert "const topic = REQUEST_TOPIC;" in sequence_done
