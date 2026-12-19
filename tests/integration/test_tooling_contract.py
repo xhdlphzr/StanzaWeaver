@@ -145,3 +145,10 @@ def test_release_workflow_uses_supported_macos_arm64_runner() -> None:
     assert "macos-15" in os_line
     assert "ubuntu-24.04" in os_line
     assert "macos-14" not in os_line
+
+
+def test_linux_zip_split_size_avoids_infozip_merge_bug() -> None:
+    """Info-ZIP 3.0 corrupts merges for power-of-two split sizes; use 1000m."""
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "zip -s 1000m -r" in workflow
+    assert "zip -s 1g -r" not in workflow

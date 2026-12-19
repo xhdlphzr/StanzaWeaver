@@ -274,7 +274,8 @@ jobs:
         run: |
           VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           cd dist
-          zip -s 1g -r "StanzaWeaver-Linux-${VERSION}.zip" StanzaWeaver/
+          # Info-ZIP 3.0 corrupts `zip -s 0` merges for power-of-two split sizes; 1000m works.
+          zip -s 1000m -r "StanzaWeaver-Linux-${VERSION}.zip" StanzaWeaver/
 
       # ---------- Checksums and provenance attestation ----------
       - name: Generate SHA256 checksums (Windows)
