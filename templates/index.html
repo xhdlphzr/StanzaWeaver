@@ -2534,6 +2534,10 @@
 
       function openUpdateModal() {
         document.getElementById("update-modal").classList.remove("hidden");
+        if (UPDATE_POLLING) {
+          setUpdateButtonEnabled(false);
+          return;
+        }
         document.getElementById("update-current").textContent = t(
           "update.current",
           { version: APP_VERSION || "..." },

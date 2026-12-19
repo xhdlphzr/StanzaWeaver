@@ -238,3 +238,11 @@ def test_update_modal_backdrop_uses_cancel_aware_close() -> None:
         "function escapeHtml(str)",
     )
     assert 'if (e.target.id === "update-modal") {\n            closeUpdateModal();' in generic
+
+
+def test_reopening_update_modal_during_install_preserves_progress() -> None:
+    """Opening while polling does not overwrite status or re-enable install."""
+    opening = _section("function openUpdateModal()", "function closeUpdateModal()")
+    assert "if (UPDATE_POLLING) {" in opening
+    assert "setUpdateButtonEnabled(false);" in opening
+    assert "if (UPDATE_POLLING) {\n          setUpdateButtonEnabled(false);\n          return;\n        }" in opening
