@@ -315,7 +315,7 @@ def _clamp_int(value: Any, default: int, minimum: int, maximum: int) -> int:
     """
     try:
         number = int(value)
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         number = default
     return max(minimum, min(number, maximum))
 
@@ -454,7 +454,7 @@ def draft_from_payload(payload: dict[str, Any]) -> TemplateDraft:
     draft.rhyme_distinct = bool(payload.get("rhyme_distinct", False))
     try:
         draft.lines = int(payload.get("lines", 4))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         draft.lines = 4
     raw_syllables = payload.get("syllables_per_line")
     if isinstance(raw_syllables, list) and raw_syllables:
@@ -561,7 +561,7 @@ def execute_set_syllables(
     for item in raw:
         try:
             syllables.append(int(item))
-        except TypeError, ValueError:
+        except TypeError, ValueError, OverflowError:
             return {"error": "syllables must all be integers"}
     if any(value < 1 for value in syllables):
         return {"error": "Syllables per line must be positive integers"}
@@ -585,7 +585,7 @@ def execute_set_kind_count(
     """
     try:
         count = int(arguments.get("count", 1))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return {"error": "count must be an integer"}
     if count < 1 or count > MAX_CONSTRAINT_KINDS:
         return {

@@ -1185,3 +1185,51 @@ def test_set_from_template_keeps_existing_name() -> None:
     result = execute_set_from_template(draft, {"template_key": "zh_wujue"})
     assert result["status"] == "ok"
     assert draft.name == "Existing"
+
+
+def test_template_tools_treat_null_as_empty_not_string() -> None:
+    """Explicit JSON null does not become the literal strings 'None'/'NONE'."""
+    from src.tools import template_tools as tools
+
+    draft = tools.TemplateDraft()
+    assert "error" in tools.execute_set_template_info(draft, {"name": None})
+    assert tools.execute_set_rhyme(draft, {"scheme": None})["status"] == "ok"
+    assert draft.rhyme_scheme == ""
+    assert tools.execute_set_code(draft, {"code": None})["has_custom_code"] is False
+    assert draft.code == ""
+    result = tools.execute_set_rule_description(draft, {"description": None})
+    assert result["has_rule_note"] is False
+
+    parsed = tools.draft_from_payload(
+        {
+            "name": None,
+            "language": None,
+            "code": None,
+            "rhyme_scheme": None,
+            "rule_note": None,
+        }
+    )
+    assert parsed.name == ""
+    assert parsed.code == ""
+    assert parsed.rhyme_scheme == ""
+    assert parsed.rule_note == ""
+    assert parsed.language == "zh"
+
+
+def test_template_tools_handle_nonfinite_numbers() -> None:
+    """Non-finite numeric tool inputs fall back to defaults instead of crashing."""
+    from src.templates import convert as convert_module
+    from src.tools import template_tools as tools
+
+    draft = tools.TemplateDraft()
+    result = tools.execute_set_template_info(draft, {"lines": float("inf")})
+    assert result["status"] == "ok"
+    assert tools.execute_set_syllables(
+        draft, {"syllables": [float("inf"), 1, 1, 1]}
+    ).get("error")
+    assert tools.execute_set_kind_count(
+        draft, {"count": float("inf")}
+    ).get("error")
+    assert tools.draft_from_payload({"lines": float("inf")}).lines == 4
+    assert convert_module.convert_syllable_count(float("inf")) == 7
+    assert convert_module.convert_syllable_count((float("inf"), 4)) == 7

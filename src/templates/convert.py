@@ -136,11 +136,11 @@ def convert_syllable_count(value: Any) -> int:
     if isinstance(value, (tuple, list)) and len(value) == 2:
         try:
             return max(1, round((int(value[0]) + int(value[1])) / 2))
-        except TypeError, ValueError:
+        except TypeError, ValueError, OverflowError:
             return 7
     try:
         return max(1, int(value))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return 7
 
 

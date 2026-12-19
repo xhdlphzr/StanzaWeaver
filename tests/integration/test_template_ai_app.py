@@ -1166,10 +1166,8 @@ def test_route_create_rejects_oversized_syllables_and_alternatives(
     assert "alternative" in too_many.get_json()["message"].lower()
 
 
-def test_route_create_handles_nonfinite_and_nul_code(
-    client: FlaskClient,
-) -> None:
-    """Non-finite numbers are 400 JSON; NUL custom code is a clean 500 JSON error."""
+def test_route_create_handles_nonfinite_numbers(client: FlaskClient) -> None:
+    """Non-finite numeric fields return a JSON 400 instead of HTML 500."""
     bad_number = client.post(
         "/api/templates/custom",
         json={
@@ -1184,6 +1182,9 @@ def test_route_create_handles_nonfinite_and_nul_code(
     assert bad_number.status_code == 400
     assert bad_number.is_json
 
+
+def test_route_create_handles_nul_code(client: FlaskClient) -> None:
+    """NUL custom code returns a clean 500 JSON error instead of crashing."""
     nul_code = client.post(
         "/api/templates/custom",
         json={

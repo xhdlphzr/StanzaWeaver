@@ -2557,7 +2557,7 @@ def api_create_custom_template() -> Any:
     language = str(data.get("language", "zh"))
     try:
         lines = int(data.get("lines", 4))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         lines = 4
     lines = max(1, min(lines, 30))
     syllables_per_line = data.get("syllables_per_line", [5] * lines)
@@ -2581,7 +2581,7 @@ def api_create_custom_template() -> Any:
         return jsonify({"status": "error", "message": "Unsupported language"}), 400
     try:
         syllables_per_line = [max(1, int(s)) for s in syllables_per_line][:lines]
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return jsonify(
             {"status": "error", "message": "Invalid syllables-per-line format"}
         ), 400
