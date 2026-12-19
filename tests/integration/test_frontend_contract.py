@@ -219,3 +219,13 @@ def test_unsigned_prompt_keeps_confirmation_state_across_modal_render() -> None:
     assert "renderUpdateInfo(UPDATE_INFO, true)" in HTML
     updates = _section("function checkUpdates(silent)", "function initUpdateUI()")
     assert "if (UPDATE_NEEDS_CONFIRM) return;" in updates
+
+
+def test_cancel_before_reinstall_is_serialized() -> None:
+    """A new install waits for an in-flight cancellation of the old payload."""
+    assert "var UPDATE_CANCEL_PROMISE = null;" in HTML
+    start = _section("function startUpdate()", "function checkUpdateResult()")
+    assert "if (UPDATE_CANCEL_PROMISE) {" in start
+    assert "UPDATE_CANCEL_PROMISE.then(function () {" in start
+    close = _section("function closeUpdateModal()", "var UPDATE_POLLING")
+    assert "UPDATE_CANCEL_PROMISE = fetch(" in close

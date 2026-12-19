@@ -2544,16 +2544,24 @@
       function closeUpdateModal() {
         if (UPDATE_NEEDS_CONFIRM && !UPDATE_POLLING) {
           resetUpdateAction();
-          fetch("/api/update/install/cancel", {
+          UPDATE_CANCEL_PROMISE = fetch("/api/update/install/cancel", {
             method: "POST",
             headers: csrfHeaders(),
-          }).catch(function () {});
+          })
+            .then(function (r) {
+              return r.json();
+            })
+            .catch(function () {})
+            .then(function () {
+              UPDATE_CANCEL_PROMISE = null;
+            });
         }
         document.getElementById("update-modal").classList.add("hidden");
       }
 
       var UPDATE_POLLING = false;
       var UPDATE_NEEDS_CONFIRM = false;
+      var UPDATE_CANCEL_PROMISE = null;
 
       function setUpdateButtonEnabled(enabled) {
         var btn = document.getElementById("btn-update-open");
@@ -2638,6 +2646,13 @@
 
       function startUpdate() {
         if (UPDATE_POLLING) return;
+        if (UPDATE_CANCEL_PROMISE) {
+          setUpdateButtonEnabled(false);
+          UPDATE_CANCEL_PROMISE.then(function () {
+            startUpdate();
+          });
+          return;
+        }
         if (!UPDATE_NEEDS_CONFIRM && (!UPDATE_INFO || !UPDATE_INFO.can_update)) {
           setUpdateStatus(t("update.unavailable"), true);
           return;
