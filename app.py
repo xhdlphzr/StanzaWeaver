@@ -2725,6 +2725,11 @@ def handle_edit_template(data: Any = None) -> None:
             if _active_jobs.get(job_key) is job_token:
                 _active_jobs.pop(job_key, None)
 
+    def _job_is_current() -> bool:
+        """Return whether this thread still owns the template-AI job."""
+        with _session_lock:
+            return _active_jobs.get(job_key) is job_token
+
     def run() -> None:
         """Run the template editor AI in a background thread and push events."""
         try:
@@ -2737,9 +2742,13 @@ def handle_edit_template(data: Any = None) -> None:
                     event: Event dictionary.
 
                 """
-                socketio.emit("template_ai", event, to=session_id)
+                if _job_is_current():
+                    socketio.emit("template_ai", event, to=session_id)
 
             result = agent.edit(prompt, draft_payload, emit=on_event)
+            if not _job_is_current():
+                _cleanup_job()
+                return
             draft_result = result.draft.to_payload()
             if not result.submitted:
                 _cleanup_job()
