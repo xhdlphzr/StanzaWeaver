@@ -199,3 +199,11 @@ def test_pause_transition_prevents_duplicate_resume_and_pause_submits() -> None:
     assert "pauseTransitioning" in HTML
     assert "if (!isGenerating || pauseTransitioning || isSequenceGenerating) return;" in HTML
     assert "pause.disabled = pauseTransitioning;" in HTML
+
+
+def test_refine_snapshots_use_template_centering_and_manual_status() -> None:
+    """Applying a round honors template alignment and renders manual rounds local."""
+    assert "function templateCentered(" in HTML
+    assert "templateCentered(getSelectedTemplate())" in HTML
+    assert 'round.status === "manual"\n            ? "success"' in HTML
+    assert '? t("steps.manual_edit_label")\n            : round.content' in HTML

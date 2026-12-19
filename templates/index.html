@@ -1909,9 +1909,12 @@
           });
         }
         card.classList.remove("running", "success", "error");
-        const status = ["running", "success", "error"].indexOf(round.status) >= 0
-          ? round.status
-          : "running";
+        const status =
+          round.status === "manual"
+            ? "success"
+            : ["running", "success", "error"].indexOf(round.status) >= 0
+              ? round.status
+              : "running";
         card.classList.add(status);
         const roundTitle = card.querySelector(".step-round-title");
         roundTitle.textContent =
@@ -1919,7 +1922,10 @@
             ? t("steps.manual_edit_label")
             : t("steps.refine_round_label", { n: roundNumber });
         const pre = card.querySelector(".step-round-body > pre");
-        const content = round.content || t("steps.refine_round_waiting");
+        const content =
+          round.status === "manual"
+            ? t("steps.manual_edit_label")
+            : round.content || t("steps.refine_round_waiting");
         if (pre.textContent !== content) pre.textContent = content;
         card._round = round;
         updateRoundCaret(card);
@@ -1939,6 +1945,13 @@
         return diff.join("\n");
       }
 
+      function templateCentered(key) {
+        var entry = (TEMPLATES || []).find(function (item) {
+          return item.key === key;
+        });
+        return !entry || entry.centered !== false;
+      }
+
       function applyRoundSnapshot(round) {
         if (!round || !Array.isArray(round.poem) || !round.poem.length) return;
         lastTitle = round.title || "";
@@ -1948,7 +1961,7 @@
           lastTitle,
           "",
           round.poem,
-          true,
+          templateCentered(getSelectedTemplate()),
           true,
         );
         socket.emit("manual_edit", {
