@@ -11,7 +11,7 @@ build but may show operating-system warnings.
 | `WINDOWS_CERTIFICATE_BASE64` | Base64-encoded `.pfx` code-signing certificate |
 | `WINDOWS_CERTIFICATE_PASSWORD` | Password for the `.pfx` file |
 
-The workflow signs `StanzaWeaver.exe`, `StanzaWeaver-Uninstaller.exe` and the MSI
+The workflow signs `StanzaWeaver.exe` and the MSI
 before the release assets are compressed and uploaded.
 
 ## macOS codesign / notarization
@@ -26,7 +26,7 @@ before the release assets are compressed and uploaded.
 | `MACOS_NOTARY_PASSWORD` | App-specific password for notarization |
 | `MACOS_NOTARY_TEAM_ID` | Apple Developer team ID |
 
-The workflow signs the `.app` bundle, the uninstaller inside it, and the DMG. If the three notarization secrets are present, it submits the DMG directly to `notarytool` and staples the ticket to it.
+The workflow signs the `.app` bundle and the DMG. If the three notarization secrets are present, it submits the DMG directly to `notarytool` and staples the ticket to it.
 
 ## macOS bundle note
 

@@ -179,9 +179,9 @@ flowchart TD
 
 如果某个发布没有提供所需的安装包/压缩包或校验清单，更新弹窗会提示当前发布未提供自更新资源。
 
-解压后的应用目录里包含 `StanzaWeaver-Uninstaller`，双击后会弹出确认框；确认后删除应用文件，但保留 `~/.stanza_weaver` 用户数据。
+Linux zip 中包含 `StanzaWeaver-Uninstaller`，确认后会删除应用文件和桌面启动器，并保留 `~/.stanza_weaver` 用户数据。Windows 请通过“设置 → 应用”由 Windows Installer 卸载；macOS 请在访达中将 `StanzaWeaver.app` 移到废纸篓。
 
-MSI 与 DMG 包含开始菜单/程序坞集成；Linux zip 解压后包含应用目录和卸载器。
+MSI 与 DMG 包含开始菜单/程序坞集成；Linux zip 解压后包含应用目录和 Linux 卸载器。
 
 ## 功能演示
 
