@@ -9,6 +9,7 @@ All flows use stub LLMs and temp writes: no real network, no repo pollution.
 
 import inspect
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -1128,6 +1129,177 @@ def test_route_create_alternatives_with_non_list_entries(
     assert resp.status_code == 400
     assert resp.is_json
     assert "constraint" in resp.get_json()["message"].lower()
+
+
+def test_route_create_rejects_oversized_syllables_and_alternatives(
+    client: FlaskClient,
+) -> None:
+    """Huge per-line counts and excessive alternative kinds are rejected with 400."""
+    huge = client.post(
+        "/api/templates/custom",
+        json={
+            "name": "超大音节",
+            "language": "zh",
+            "lines": 1,
+            "syllables_per_line": [123456789],
+            "constraints": [],
+        },
+        headers=_csrf_headers(),
+    )
+    assert huge.status_code == 400
+    assert "Syllables per line" in huge.get_json()["message"]
+
+    alternatives = [[[_cell("平")]] for _ in range(9)]
+    too_many = client.post(
+        "/api/templates/custom",
+        json={
+            "name": "超多约束",
+            "language": "zh",
+            "lines": 1,
+            "syllables_per_line": [1],
+            "constraints": [],
+            "alternatives": alternatives,
+        },
+        headers=_csrf_headers(),
+    )
+    assert too_many.status_code == 400
+    assert "alternative" in too_many.get_json()["message"].lower()
+
+
+def test_route_create_handles_nonfinite_and_nul_code(
+    client: FlaskClient,
+) -> None:
+    """Non-finite numbers are 400 JSON; NUL custom code is a clean 500 JSON error."""
+    bad_number = client.post(
+        "/api/templates/custom",
+        json={
+            "name": "非有限数",
+            "language": "zh",
+            "lines": 1e999,
+            "syllables_per_line": [1e999],
+            "constraints": [],
+        },
+        headers=_csrf_headers(),
+    )
+    assert bad_number.status_code == 400
+    assert bad_number.is_json
+
+    nul_code = client.post(
+        "/api/templates/custom",
+        json={
+            "name": "空字节",
+            "language": "zh",
+            "lines": 1,
+            "syllables_per_line": [1],
+            "constraints": [],
+            "code": "x = '\x00'",
+        },
+        headers=_csrf_headers(),
+    )
+    assert nul_code.status_code == 500
+    assert nul_code.is_json
+    assert "Invalid template code" in nul_code.get_json()["message"]
+
+
+def test_edit_template_creation_exception_cleans_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A template creation exception emits an error and releases the AI job slot."""
+    from src.agents import editor_ai
+
+    draft = TemplateDraft(name="AI模板", language="zh", lines=1)
+    draft.syllables_per_line = [1]
+    draft.alternatives = [[["平"]]]
+
+    class _FakeEditor:
+        def __init__(self, _config: Any) -> None:
+            pass
+
+        def edit(
+            self,
+            prompt: str,
+            payload: dict[str, Any] | None = None,
+            emit: Any = None,
+            max_rounds: int = 12,
+        ) -> Any:
+            return editor_ai.EditorResult(draft, True, "done")
+
+    monkeypatch.setattr(
+        "src.config.get_config",
+        lambda: SimpleNamespace(editor={"base_url": "u", "api_key": "k", "model": "m"}),
+    )
+    monkeypatch.setattr(editor_ai, "TemplateEditorAI", _FakeEditor)
+    monkeypatch.setattr(
+        app_module,
+        "_create_custom_template_from_draft",
+        lambda _draft: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    sio = _sio_client()
+    try:
+        sio.emit("edit_template", {"prompt": "建模板", "draft": {}})
+        done = _wait_event(sio, "template_ai_done")
+        assert done["args"][0]["status"] == "error"
+        assert "boom" in done["args"][0]["message"]
+        deadline = time.time() + 2
+        while app_module._active_jobs and time.time() < deadline:
+            time.sleep(0.01)
+        assert not app_module._active_jobs
+    finally:
+        if sio.is_connected():
+            sio.disconnect()
+
+
+def test_edit_template_disconnected_does_not_create_template(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disconnecting while the editor AI runs suppresses template creation."""
+    from src.agents import editor_ai
+
+    started = threading.Event()
+    release = threading.Event()
+    created: list[Any] = []
+    draft = TemplateDraft(name="AI模板", language="zh", lines=1)
+    draft.syllables_per_line = [1]
+    draft.alternatives = [[["平"]]]
+
+    class _FakeEditor:
+        def __init__(self, _config: Any) -> None:
+            pass
+
+        def edit(
+            self,
+            prompt: str,
+            payload: dict[str, Any] | None = None,
+            emit: Any = None,
+            max_rounds: int = 12,
+        ) -> Any:
+            started.set()
+            release.wait(4)
+            return editor_ai.EditorResult(draft, True, "done")
+
+    monkeypatch.setattr(
+        "src.config.get_config",
+        lambda: SimpleNamespace(editor={"base_url": "u", "api_key": "k", "model": "m"}),
+    )
+    monkeypatch.setattr(editor_ai, "TemplateEditorAI", _FakeEditor)
+    monkeypatch.setattr(
+        app_module,
+        "_create_custom_template_from_draft",
+        lambda d: created.append(d) or (200, {"key": "custom_ai"}),
+    )
+    sio = _sio_client()
+    try:
+        sio.emit("edit_template", {"prompt": "建模板", "draft": {}})
+        assert started.wait(2)
+        sio.disconnect()
+        release.set()
+        deadline = time.time() + 2
+        while app_module._active_jobs and time.time() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.05)
+        assert created == []
+    finally:
+        release.set()
 
 
 # --------------------------------------------------------------------------- #

@@ -240,6 +240,8 @@ _llm_status: dict[str, str] = {
     "checker": "unknown",
     "editor": "unknown",
 }
+MAX_CUSTOM_TEMPLATE_SYLLABLES = 100
+MAX_CUSTOM_TEMPLATE_ALTERNATIVES = 8
 _llm_ping_event = threading.Event()
 
 #: Self-update installation state exposed to the frontend status poll.
@@ -2376,6 +2378,26 @@ def _create_custom_template(
 
     from src.templates.rhyme import normalize_rhyme_scheme
     from src.templates.structural import normalize_structural_rules
+
+    if any(
+        count < 1 or count > MAX_CUSTOM_TEMPLATE_SYLLABLES
+        for count in syllables_per_line
+    ):
+        return 400, {
+            "status": "error",
+            "message": (
+                "Syllables per line must be between 1 and "
+                f"{MAX_CUSTOM_TEMPLATE_SYLLABLES}"
+            ),
+        }
+    if alternatives and len(alternatives) > MAX_CUSTOM_TEMPLATE_ALTERNATIVES:
+        return 400, {
+            "status": "error",
+            "message": (
+                "Invalid constraints: at most "
+                f"{MAX_CUSTOM_TEMPLATE_ALTERNATIVES} alternative kinds are allowed"
+            ),
+        }
 
     constraint_error = _validate_constraint_tables(
         alternatives,
