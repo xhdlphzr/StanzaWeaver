@@ -26,9 +26,23 @@ def version() -> str:
 
 
 def msi_version() -> str:
-    """Return a Windows Installer-compatible three-part version."""
+    """Return a monotonically ordered three-part MSI ProductVersion.
+
+    Windows Installer allows only three numeric fields, so the build field
+    encodes ``micro * 1000 + prerelease rank``: alpha 1xx, beta 2xx,
+    rc 3xx, dev 0xx, and final 999. This keeps rc2 < rc3 < final and
+    6.6.0 < 6.6.1 while preventing older RCs from downgrading newer ones.
+    """
     parsed = Version(version())
-    return f"{parsed.major}.{parsed.minor}.{parsed.micro}"
+    if parsed.pre is not None:
+        tag, number = parsed.pre
+        rank = {"a": 100, "b": 200, "rc": 300}.get(tag, 400) + min(int(number or 0), 99)
+    elif parsed.dev is not None:
+        rank = min(int(parsed.dev), 99)
+    else:
+        rank = 999
+    build = min(parsed.micro * 1000 + rank, 65535)
+    return f"{parsed.major}.{parsed.minor}.{build}"
 
 
 def _wix() -> str:

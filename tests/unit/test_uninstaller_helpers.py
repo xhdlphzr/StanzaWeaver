@@ -53,7 +53,10 @@ def test_uninstaller_path_helpers(monkeypatch: Any, tmp_path: Path) -> None:
     """Uninstaller shortcut/desktop/winreg helpers cover platform variants."""
     monkeypatch.setattr(ul.sys, "platform", "win32")
     monkeypatch.setenv("APPDATA", str(tmp_path))
-    assert ul._shortcut_paths()
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+    assert len(ul._shortcut_paths()) == 4
+    monkeypatch.delenv("PROGRAMDATA", raising=False)
+    assert len(ul._shortcut_paths()) == 2
     fake = _FakeWinreg()
     monkeypatch.setattr(
         ul.importlib, "import_module", lambda name: fake if name == "winreg" else None
@@ -72,7 +75,7 @@ def test_uninstaller_delete_helpers(monkeypatch: Any, tmp_path: Path) -> None:
     """Delete/wait/root helper branches are exercised with temp files."""
     root = tmp_path / "StanzaWeaver"
     root.mkdir()
-    (root / "a").write_text("a")
+    (root / "StanzaWeaver.exe").write_text("a")
     seen: list[tuple[int, int]] = []
     assert ul._delete_contents(root, lambda d, t: seen.append((d, t))) == []
     assert seen
@@ -158,7 +161,7 @@ def test_uninstaller_delete_edges(monkeypatch: Any, tmp_path: Path) -> None:
 
     root = tmp_path / "root"
     root.mkdir()
-    sub = root / "sub"
+    sub = root / "_internal"
     sub.mkdir()
     (sub / "f").write_text("x")
     monkeypatch.setattr(
@@ -271,7 +274,7 @@ def test_uninstaller_final_branches(monkeypatch: Any, tmp_path: Path) -> None:
     assert ul._retry_remove_file(missing) is None
     d = tmp_path / "d"
     d.mkdir()
-    (d / "f").write_text("x")
+    (d / "StanzaWeaver.exe").write_text("x")
     monkeypatch.setattr(ul, "_retry_remove_file", lambda _p: None)
     ul._delete_contents(d, lambda *a: None)
 
@@ -406,7 +409,7 @@ def test_uninstaller_very_last(monkeypatch: Any, tmp_path: Path) -> None:
 
     root = tmp_path / "root"
     root.mkdir()
-    f = root / "f"
+    f = root / "StanzaWeaver.exe"
     f.write_text("x")
     monkeypatch.setattr(
         Path,
@@ -423,3 +426,116 @@ def test_uninstaller_very_last(monkeypatch: Any, tmp_path: Path) -> None:
     monkeypatch.setattr(ul.shutil, "copy2", lambda *a: None)
     monkeypatch.setattr(ul.subprocess, "Popen", lambda *a, **k: None)
     ul._copy_and_relaunch(root)
+
+
+def test_uninstaller_preserves_unrelated_files_and_mac_bundle(
+    tmp_path: Path,
+) -> None:
+    """Only app-owned entries are removed; unrelated files and their folder stay."""
+    root = tmp_path / "Tools"
+    root.mkdir()
+    owned = root / "StanzaWeaver.exe"
+    owned.write_text("owned", encoding="utf-8")
+    unrelated = root / "user.txt"
+    unrelated.write_text("keep", encoding="utf-8")
+    assert ul._delete_contents(root, lambda *a: None) == []
+    assert not owned.exists()
+    assert unrelated.read_text(encoding="utf-8") == "keep"
+    assert ul._remove_root(root) == []
+    assert root.exists() and unrelated.exists()
+
+    bundle = tmp_path / "StanzaWeaver.app"
+    nested = bundle / "Contents" / "MacOS"
+    nested.mkdir(parents=True)
+    (nested / "StanzaWeaver").write_text("binary", encoding="utf-8")
+    assert ul._delete_contents(bundle, lambda *a: None) == []
+    assert not bundle.exists() or not any(bundle.iterdir())
+
+
+def test_uninstaller_stop_running_app_branches(
+    monkeypatch: Any,
+) -> None:
+    """Windows app termination is best-effort and skipped elsewhere."""
+    calls: list[list[str]] = []
+    monkeypatch.setattr(ul.sys, "platform", "linux")
+    ul._stop_running_app()
+    assert calls == []
+
+    monkeypatch.setattr(ul.sys, "platform", "win32")
+    monkeypatch.setattr(ul.shutil, "which", lambda _name: None)
+    ul._stop_running_app()
+    monkeypatch.setattr(ul.shutil, "which", lambda _name: r"C:\Windows\taskkill.exe")
+    monkeypatch.setattr(
+        ul.subprocess,
+        "run",
+        lambda cmd, **kwargs: calls.append(cmd),
+    )
+    ul._stop_running_app()
+    assert calls and calls[0][-1] == "/F"
+    assert calls[0][1:3] == ["/IM", "StanzaWeaver.exe"]
+
+
+def test_uninstaller_delegates_msi_uninstall(
+    monkeypatch: Any,
+) -> None:
+    """MSI-installed copies delegate removal to msiexec."""
+    calls: list[list[str]] = []
+    monkeypatch.setattr(ul.sys, "platform", "linux")
+    assert ul._delegate_msi_uninstall() is False
+
+    monkeypatch.setattr(ul.sys, "platform", "win32")
+    monkeypatch.setattr(
+        ul.subprocess,
+        "run",
+        lambda cmd, **kwargs: (
+            calls.append(cmd) or SimpleNamespace(stdout="{1234-GUID}\n", returncode=0)
+        ),
+    )
+    assert ul._delegate_msi_uninstall() is True
+    assert calls[0][0] == "powershell.exe"
+    assert calls[1][:3] == ["msiexec.exe", "/x", "{1234-GUID}"]
+
+    monkeypatch.setattr(
+        ul.subprocess,
+        "run",
+        lambda cmd, **kwargs: SimpleNamespace(stdout="", returncode=0),
+    )
+    assert ul._delegate_msi_uninstall() is False
+
+
+def test_uninstaller_copy_waits_only_for_original_process(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """The copied uninstaller waits for its parent uninstaller, not Explorer."""
+    captured: list[list[str]] = []
+    monkeypatch.setattr(ul.sys, "platform", "win32")
+    monkeypatch.setattr(ul.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(ul.tempfile, "mkdtemp", lambda **kwargs: str(tmp_path))
+    monkeypatch.setattr(ul.shutil, "copy2", lambda *a: None)
+    monkeypatch.setattr(ul.os, "getpid", lambda: 123)
+    monkeypatch.setattr(ul.os, "getppid", lambda: 456)
+    monkeypatch.setattr(
+        ul.subprocess, "Popen", lambda cmd, **kwargs: captured.append(cmd)
+    )
+    ul._copy_and_relaunch(tmp_path)
+    assert captured[0][-2:] == ["--wait-pids", "123"]
+
+
+def test_uninstaller_remove_root_handles_iterdir_failure(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """An unreadable directory still goes through the bounded rmdir retry."""
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.setattr(
+        Path,
+        "iterdir",
+        lambda self: (_ for _ in ()).throw(OSError("denied")),
+    )
+    monkeypatch.setattr(
+        Path,
+        "rmdir",
+        lambda self: (_ for _ in ()).throw(OSError("busy")),
+    )
+    monkeypatch.setattr(ul.time, "sleep", lambda _s: None)
+    assert ul._remove_root(root)
