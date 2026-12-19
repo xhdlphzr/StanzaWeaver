@@ -538,6 +538,17 @@ def test_execute_set_constraints() -> None:
     assert draft.alternatives[0][0] == ["平", ""]
     assert draft.alternatives[0][1] == ["", ""]
 
+    too_many_rows = tools.execute_set_constraints(
+        draft, {"constraints": [["平"], ["平"], ["平"]]}
+    )
+    assert "error" in too_many_rows
+    assert "rows" in too_many_rows["error"]
+    too_many_cells = tools.execute_set_constraints(
+        draft, {"constraints": [["平", "平", "平"], []]}
+    )
+    assert "error" in too_many_cells
+    assert "cells" in too_many_cells["error"]
+
 
 def test_execute_set_rhyme_and_code() -> None:
     """Set the rhyme scheme and custom code."""

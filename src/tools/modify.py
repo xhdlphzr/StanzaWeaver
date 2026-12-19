@@ -17,6 +17,13 @@ from ..prosody.meter_validator import MeterValidator
 MODIFY_TYPES: tuple[str, ...] = ("line", "title", "punctuation")
 
 
+def _parse_line_index(raw: Any) -> int:
+    """Parse an integer line index, rejecting fractional floats."""
+    if isinstance(raw, float) and not raw.is_integer():
+        raise ValueError("line must be an integer")
+    return int(raw)
+
+
 def execute_modify(
     poem: list[str],
     template: dict[str, Any],
@@ -73,7 +80,7 @@ def _modify_line(
     if "line" not in arguments:
         return {"error": "The line type requires the line argument (0-based)"}
     try:
-        line_idx = int(arguments["line"])
+        line_idx = _parse_line_index(arguments["line"])
     except TypeError, ValueError:
         return {"error": "The line argument must be an integer"}
     content = arguments.get("content", "")
