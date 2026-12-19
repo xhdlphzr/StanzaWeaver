@@ -318,7 +318,7 @@ def test_edit_template_cleanup_after_job_removed(
     )
     monkeypatch.setattr(app_module, "request", SimpleNamespace(sid=sid))
     app_module.handle_edit_template({"prompt": "make", "draft": {}})
-    assert any(c[1] and c[1][0] == "template_ai_done" for c in calls)
+    assert not any(c[1] and c[1][0] == "template_ai_done" for c in calls)
 
 
 def test_custom_template_file_only_collision_returns_conflict(

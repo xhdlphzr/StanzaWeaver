@@ -240,6 +240,8 @@ _llm_status: dict[str, str] = {
     "checker": "unknown",
     "editor": "unknown",
 }
+MAX_CUSTOM_TEMPLATE_SYLLABLES = 100
+MAX_CUSTOM_TEMPLATE_ALTERNATIVES = 8
 _llm_ping_event = threading.Event()
 
 #: Self-update installation state exposed to the frontend status poll.
@@ -2377,6 +2379,26 @@ def _create_custom_template(
     from src.templates.rhyme import normalize_rhyme_scheme
     from src.templates.structural import normalize_structural_rules
 
+    if any(
+        count < 1 or count > MAX_CUSTOM_TEMPLATE_SYLLABLES
+        for count in syllables_per_line
+    ):
+        return 400, {
+            "status": "error",
+            "message": (
+                "Syllables per line must be between 1 and "
+                f"{MAX_CUSTOM_TEMPLATE_SYLLABLES}"
+            ),
+        }
+    if alternatives and len(alternatives) > MAX_CUSTOM_TEMPLATE_ALTERNATIVES:
+        return 400, {
+            "status": "error",
+            "message": (
+                "Invalid constraints: at most "
+                f"{MAX_CUSTOM_TEMPLATE_ALTERNATIVES} alternative kinds are allowed"
+            ),
+        }
+
     constraint_error = _validate_constraint_tables(
         alternatives,
         lines=lines,
@@ -2417,7 +2439,7 @@ def _create_custom_template(
 
     try:
         compile(code_body, f"{file_key}.py", "exec")
-    except SyntaxError as e:
+    except (SyntaxError, ValueError) as e:
         return 500, {
             "status": "error",
             "message": f"Invalid template code: {e}",
@@ -2535,7 +2557,7 @@ def api_create_custom_template() -> Any:
     language = str(data.get("language", "zh"))
     try:
         lines = int(data.get("lines", 4))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         lines = 4
     lines = max(1, min(lines, 30))
     syllables_per_line = data.get("syllables_per_line", [5] * lines)
@@ -2559,7 +2581,7 @@ def api_create_custom_template() -> Any:
         return jsonify({"status": "error", "message": "Unsupported language"}), 400
     try:
         syllables_per_line = [max(1, int(s)) for s in syllables_per_line][:lines]
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return jsonify(
             {"status": "error", "message": "Invalid syllables-per-line format"}
         ), 400
@@ -2703,6 +2725,11 @@ def handle_edit_template(data: Any = None) -> None:
             if _active_jobs.get(job_key) is job_token:
                 _active_jobs.pop(job_key, None)
 
+    def _job_is_current() -> bool:
+        """Return whether this thread still owns the template-AI job."""
+        with _session_lock:
+            return _active_jobs.get(job_key) is job_token
+
     def run() -> None:
         """Run the template editor AI in a background thread and push events."""
         try:
@@ -2715,9 +2742,28 @@ def handle_edit_template(data: Any = None) -> None:
                     event: Event dictionary.
 
                 """
-                socketio.emit("template_ai", event, to=session_id)
+                if _job_is_current():
+                    socketio.emit("template_ai", event, to=session_id)
 
             result = agent.edit(prompt, draft_payload, emit=on_event)
+            if not _job_is_current():
+                _cleanup_job()
+                return
+            draft_result = result.draft.to_payload()
+            if not result.submitted:
+                _cleanup_job()
+                socketio.emit(
+                    "template_ai_done",
+                    {
+                        "status": "ok",
+                        "draft": draft_result,
+                        "created_key": None,
+                        "message": result.message,
+                    },
+                    to=session_id,
+                )
+                return
+            status, body = _create_custom_template_from_draft(result.draft)
         except Exception as e:  # noqa: BLE001 - template-AI thread: emit error
             _cleanup_job()
             logger.error("edit_template failed session=%s: %s", session_id, e)
@@ -2728,22 +2774,6 @@ def handle_edit_template(data: Any = None) -> None:
             )
             return
 
-        draft_result = result.draft.to_payload()
-        if not result.submitted:
-            _cleanup_job()
-            socketio.emit(
-                "template_ai_done",
-                {
-                    "status": "ok",
-                    "draft": draft_result,
-                    "created_key": None,
-                    "message": result.message,
-                },
-                to=session_id,
-            )
-            return
-
-        status, body = _create_custom_template_from_draft(result.draft)
         _cleanup_job()
         if status == 200:
             logger.info("Template AI created template: %s", body.get("key"))
