@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from flask.testing import FlaskClient
@@ -305,3 +305,27 @@ def test_resume_callbacks_and_failures(monkeypatch: pytest.MonkeyPatch) -> None:
             assert emitted.called
     app_module._active_states.pop("resume-fail", None)
     app_module._active_jobs.pop("resume-fail", None)
+
+
+def test_manual_edit_holds_session_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Manual edits check/update shared job state under the session lock."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    entered: list[bool] = []
+
+    class _TrackingLock:
+        def __enter__(self) -> Self:
+            entered.append(True)
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    monkeypatch.setattr(app_module, "_session_lock", _TrackingLock())
+    with (
+        patch.object(app_module, "request", SimpleNamespace(sid="missing")),
+        patch.object(app_module, "emit"),
+    ):
+        app_module.handle_manual_edit({"lines": ["x"]})
+    assert entered == [True]

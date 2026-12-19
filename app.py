@@ -12,7 +12,6 @@
 - Vocabulary import on first run (background thread).
 """
 
-import copy
 import importlib.util
 import inspect
 import json
@@ -35,6 +34,7 @@ from src import self_updater
 from src.logging_setup import get_logger, setup_logging
 from src.templates import (
     custom_template_schemes,
+    has_template,
     list_dicts,
     set_order,
     template_helpers,
@@ -1314,15 +1314,12 @@ def api_save_config() -> Any:
         lang = data["language"]
         if lang in ("zh", "en"):
             updates["language"] = lang
-    previous_data = copy.deepcopy(config.data)
     try:
-        for key, value in updates.items():
-            setattr(config, key, value)
-        config.save()
+        with config.transaction():
+            for key, value in updates.items():
+                setattr(config, key, value)
+            config.save()
     except OSError as e:
-        with suppress(Exception):
-            config._data = previous_data
-            config._loaded = True
         return jsonify(
             {"status": "error", "message": f"Failed to save configuration: {e}"}
         ), 500
@@ -1594,42 +1591,43 @@ def handle_manual_edit(data: Any = None) -> None:
     if not isinstance(data, dict):
         emit("error", {"message": "Invalid request payload"})
         return
-    session_id = request.sid  # type: ignore[attr-defined]
-    if session_id in _active_jobs:
-        emit("error", {"message": "A generation is still running"})
-        return
-    state = _active_states.get(session_id, {}).get("pipeline_state")
-    if state is None:
-        emit("error", {"message": "No active generation to edit"})
-        return
-    raw_lines = data.get("lines")
-    if not isinstance(raw_lines, list) or not raw_lines:
-        emit("error", {"message": "Poem lines must not be empty"})
-        return
-    lines = [str(line) for line in raw_lines]
-    title = str(data.get("title", state.title))
-    passed, errors = _validate_manual_edit(state, lines, title)
-    if not passed:
-        emit("manual_edit_error", {"errors": errors})
-        return
-    state.draft = lines
-    state.title = title
-    state.checker_pass = False
-    state.final_poem = []
-    state.formatted_poem = "\n".join([title, *lines] if title else lines)
-    state.round_details.append(
-        {
-            "round": max(
-                [int(item.get("round", 0)) for item in state.round_details] or [0]
-            )
-            + 1,
-            "status": "manual",
-            "content": "Manual edit",
-            "poem": list(lines),
-            "title": title,
-        }
-    )
-    emit("manual_edit_saved", _state_payload(state, "manual_edit"))
+    with _session_lock:
+        session_id = request.sid  # type: ignore[attr-defined]
+        if session_id in _active_jobs:
+            emit("error", {"message": "A generation is still running"})
+            return
+        state = _active_states.get(session_id, {}).get("pipeline_state")
+        if state is None:
+            emit("error", {"message": "No active generation to edit"})
+            return
+        raw_lines = data.get("lines")
+        if not isinstance(raw_lines, list) or not raw_lines:
+            emit("error", {"message": "Poem lines must not be empty"})
+            return
+        lines = [str(line) for line in raw_lines]
+        title = str(data.get("title", state.title))
+        passed, errors = _validate_manual_edit(state, lines, title)
+        if not passed:
+            emit("manual_edit_error", {"errors": errors})
+            return
+        state.draft = lines
+        state.title = title
+        state.checker_pass = False
+        state.final_poem = []
+        state.formatted_poem = "\n".join([title, *lines] if title else lines)
+        state.round_details.append(
+            {
+                "round": max(
+                    [int(item.get("round", 0)) for item in state.round_details] or [0]
+                )
+                + 1,
+                "status": "manual",
+                "content": "Manual edit",
+                "poem": list(lines),
+                "title": title,
+            }
+        )
+        emit("manual_edit_saved", _state_payload(state, "manual_edit"))
 
 
 @socketio.on("resume_generation")
@@ -2318,10 +2316,7 @@ def _create_custom_template(
         }
 
     with _templates_lock:
-        from src.templates import _registry
-
-        key_fold = file_key.casefold()
-        if any(str(existing).casefold() == key_fold for existing in _registry):
+        if has_template(file_key, casefold=True):
             return 409, {
                 "status": "error",
                 "message": f"Template '{file_key}' already exists",

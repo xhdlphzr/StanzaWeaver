@@ -584,6 +584,7 @@ def test_config_save_failure_rolls_back_memory(
     assert cfg.writer["api_key"] == ""
     assert cfg.language == "en"
     assert cfg.github_token == ""
+    assert cfg._snapshot == cfg.data
 
 
 def test_config_success_applies_everything(
