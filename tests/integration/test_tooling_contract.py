@@ -65,3 +65,12 @@ def test_docs_do_not_reference_removed_scripts_or_notary_zip() -> None:
         content = (ROOT / name).read_text(encoding="utf-8")
         assert "notarize.zip" not in content
         assert "notarytool" in content
+
+
+def test_pyinstaller_passes_version_metadata() -> None:
+    """Windows EXE and macOS BUNDLE receive generated version metadata."""
+    spec = (ROOT / "StanzaWeaver.spec").read_text(encoding="utf-8")
+    assert "version=str(_win_version_file) if sys.platform == 'win32' else None" in spec
+    assert "version=_version" in spec.split("BUNDLE(", 1)[1]
+    assert "StringStruct('FileVersion', '{_version}')" in spec
+    assert "StringStruct('ProductVersion', '{_version}')" in spec

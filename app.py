@@ -21,6 +21,7 @@ import shutil
 import sys
 import threading
 import time
+import webbrowser
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -3016,20 +3017,21 @@ def main() -> None:
         start_server()
         return
 
+    host = os.environ.get("STANZAWEAVER_HOST", "127.0.0.1").strip()
+    if host in ("", "0.0.0.0", "::"):
+        host = "127.0.0.1"
+    try:
+        port = int(os.environ.get("STANZAWEAVER_PORT", "5000"))
+    except ValueError:
+        port = 5000
+    url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    url = f"http://{url_host}:{port}"
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
     try:
-        host = os.environ.get("STANZAWEAVER_HOST", "127.0.0.1").strip()
-        if host in ("", "0.0.0.0", "::"):
-            host = "127.0.0.1"
-        try:
-            port = int(os.environ.get("STANZAWEAVER_PORT", "5000"))
-        except ValueError:
-            port = 5000
-        url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         window = webview.create_window(
             "StanzaWeaver",
-            f"http://{url_host}:{port}",
+            url,
             width=900,
             height=700,
             min_size=(700, 500),
@@ -3038,7 +3040,12 @@ def main() -> None:
         webview.start()
         _exit_desktop()
     except Exception as e:  # noqa: BLE001 - GUI-init fallback: use HTTP
-        logger.warning("GUI initialization failed; falling back to HTTP mode: %s", e)
+        logger.warning(
+            "GUI initialization failed; opening the web UI in the default browser: %s",
+            e,
+        )
+        with suppress(Exception):
+            webbrowser.open(url)
         t.join()
 
 

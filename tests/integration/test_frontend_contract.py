@@ -140,3 +140,23 @@ def test_socket_io_authenticates_with_csrf_token() -> None:
             .read_text(encoding="utf-8")
         )
         assert data["socket_connect_error"]
+
+
+def test_frontend_runtime_assets_are_vendored_locally() -> None:
+    """Offline desktop startup must not depend on third-party CDNs."""
+    for remote in (
+        "cdn.socket.io",
+        "cdnjs.cloudflare.com",
+        "fonts.googleapis.com",
+        "fonts.gstatic.com",
+    ):
+        assert remote not in HTML
+    vendor = ROOT / "static" / "vendor"
+    for name in (
+        "socket.io.min.js",
+        "codemirror.min.js",
+        "codemirror.min.css",
+        "python.min.js",
+    ):
+        assert (vendor / name).is_file()
+        assert f"/static/vendor/{name}" in HTML
