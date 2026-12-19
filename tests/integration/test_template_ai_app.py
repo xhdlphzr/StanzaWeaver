@@ -8,6 +8,7 @@ All flows use stub LLMs and temp writes: no real network, no repo pollution.
 """
 
 import inspect
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -1251,3 +1252,134 @@ def test_edit_template_agent_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     done = _wait_event(sio, "template_ai_done")
     assert done["args"][0]["status"] == "error"
     assert "processing failed" in done["args"][0]["message"]
+
+
+def test_create_custom_template_rejects_wrong_language_structural_values() -> None:
+    """Structural rules must match the template language's attribute scheme."""
+    rules = {
+        "kind": "jinti",
+        "attribute": "stress",
+        "level_value": "heavy",
+        "oblique_value": "light",
+        "positions": [1, 3],
+        "rhyme_lines": [1, 3],
+    }
+    status, payload = app_module._create_custom_template(
+        name="Wrong Rules",
+        language="zh",
+        lines=2,
+        syllables_per_line=[2, 2],
+        alternatives=[[[_cell("平"), _cell()], [_cell("仄"), _cell()]]],
+        custom_code="",
+        structural_rules=rules,
+    )
+    assert status == 400
+    assert "attribute" in payload["message"]
+
+
+def test_create_custom_template_rejects_runtime_broken_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A template whose validate_full raises is rejected and not left registered."""
+    from src.templates import _registry, has_template, unregister
+
+    templates_dir = tmp_path / "templates"
+    templates_dir.mkdir()
+    monkeypatch.setattr(app_module, "_custom_templates_dir", lambda: templates_dir)
+    monkeypatch.setattr(app_module, "_legacy_custom_templates_dir", lambda: None)
+    monkeypatch.setattr(app_module.socketio, "emit", lambda *a, **k: None)
+    try:
+        status, payload = app_module._create_custom_template(
+            name="Bad Runtime",
+            language="zh",
+            lines=1,
+            syllables_per_line=[2],
+            alternatives=[[[_cell("平"), _cell()]]],
+            custom_code="errors.append(undefined_name)",
+        )
+        assert status == 500
+        assert "undefined_name" in payload["message"]
+        assert not has_template("custom_Bad_Runtime")
+        assert "src.templates.custom_Bad_Runtime" not in sys.modules
+        _registry.pop("custom_Bad_Runtime", None)
+        unregister("custom_Bad_Runtime")
+    finally:
+        _registry.pop("custom_Bad_Runtime", None)
+
+
+def test_create_custom_template_runs_runtime_smoke_successfully(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A valid real custom template passes the registration smoke validation."""
+    from src.templates import _registry, has_template, unregister
+
+    templates_dir = tmp_path / "templates"
+    templates_dir.mkdir()
+    monkeypatch.setattr(app_module, "_custom_templates_dir", lambda: templates_dir)
+    monkeypatch.setattr(app_module, "_legacy_custom_templates_dir", lambda: None)
+    monkeypatch.setattr(app_module.socketio, "emit", lambda *a, **k: None)
+    key = "custom_Good_Runtime"
+    try:
+        status, payload = app_module._create_custom_template(
+            name="Good Runtime",
+            language="zh",
+            lines=1,
+            syllables_per_line=[2],
+            alternatives=[[[_cell("平"), _cell()]]],
+            custom_code="errors.append('custom')",
+        )
+        assert status == 200
+        assert payload["key"] == key
+        assert has_template(key)
+        sys.modules.pop(f"src.templates.{key}", None)
+        unregister(key)
+        _registry.pop(key, None)
+        (templates_dir / f"{key}.py").unlink(missing_ok=True)
+    finally:
+        sys.modules.pop(f"src.templates.{key}", None)
+        _registry.pop(key, None)
+        unregister(key)
+
+
+def test_ai_rewrite_removes_obsolete_custom_code_drop_reason(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Successful AI code rewrite clears the deterministic drop report."""
+    from src.templates import PoetryTemplate, _registry, register
+
+    class _Source(PoetryTemplate):
+        name = "AI Drop Source"
+        language = "zh"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+        custom_code = "errors.extend(rules._check_jinti_full([], [], 'Rhyme', errors))"
+
+    register("custom_ai_drop_source", _Source())
+    try:
+        monkeypatch.setattr("src.config.get_config", lambda: _editor_config())
+        monkeypatch.setattr(
+            app_module, "_template_source_code", lambda _key, _tpl: "SOURCE"
+        )
+        _patch_ai_rewriter(
+            monkeypatch,
+            {"status": "ok", "code": "errors.append('ai')", "notes": "note"},
+        )
+        resp = client.post(
+            "/api/templates/convert",
+            json={
+                "base_template_key": "custom_ai_drop_source",
+                "language": "en",
+                "mapping": {"平": "heavy", "仄": "light"},
+                "ai_rewrite_code": True,
+            },
+            headers=_csrf_headers(),
+        )
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["ai_rewrite_applied"] is True
+        assert data["code"] == "errors.append('ai')"
+        assert not any(
+            "Custom code not carried" in str(rule) for rule in data["dropped_rules"]
+        )
+    finally:
+        _registry.pop("custom_ai_drop_source", None)

@@ -575,3 +575,30 @@ def test_special_rules_are_strings() -> None:
     for template in _registry.values():
         assert isinstance(template.special_rules, tuple)
         assert all(isinstance(rule, str) for rule in template.special_rules)
+
+
+def test_structural_rules_validate_language_scheme() -> None:
+    """Language-aware normalization rejects attribute/value mismatches."""
+    raw = {
+        "kind": "jinti",
+        "attribute": "tone",
+        "level_value": "平",
+        "oblique_value": "仄",
+        "positions": [1, 3],
+        "rhyme_lines": [1, 3],
+    }
+    rules, error = st.normalize_structural_rules(raw, language="zh")
+    assert error is None and rules is not None
+
+    cases = [
+        ({"attribute": "stress"}, "attribute"),
+        ({"level_value": "heavy"}, "values"),
+        ({"oblique_value": "平"}, "differ"),
+    ]
+    for changes, expected in cases:
+        _, message = st.normalize_structural_rules({**raw, **changes}, language="zh")
+        assert message is not None and expected in message
+    _, message = st.normalize_structural_rules(raw, language="fr")
+    assert message is not None and "not supported" in message
+    _, message = st.normalize_structural_rules(raw, language="xx")
+    assert message is not None and "Unsupported language" in message

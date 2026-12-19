@@ -126,11 +126,14 @@ def _normalize_group_pairs(
 
 def normalize_structural_rules(
     raw: Any,
+    *,
+    language: str | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Validate and normalize structural-rule data (for the template API and AI drafts).
 
     Args:
         raw: Raw structural rules (may be None).
+        language: Optional template language used to enforce its attribute scheme.
 
     Returns:
         (Normalized rules or None, error message); error is None when valid.
@@ -148,6 +151,29 @@ def normalize_structural_rules(
     oblique_value = str(raw.get("oblique_value", "")).strip()
     if not attribute or not level_value or not oblique_value:
         return None, "Structural rules are missing attribute/level_value/oblique_value"
+    if language is not None:
+        from . import custom_template_schemes
+
+        scheme = custom_template_schemes().get(language)
+        if scheme is None:
+            return None, f"Unsupported language {language!r} for structural rules"
+        expected_attribute, allowed_values = scheme
+        if not expected_attribute:
+            return None, (
+                f"Structural rules are not supported for language {language!r}"
+            )
+        if attribute != expected_attribute:
+            return None, (
+                f"Structural rules attribute must be {expected_attribute!r} "
+                f"for language {language!r}"
+            )
+        if level_value not in allowed_values or oblique_value not in allowed_values:
+            return None, (
+                f"Structural rule values must be in {list(allowed_values)!r} "
+                f"for language {language!r}"
+            )
+        if level_value == oblique_value:
+            return None, ("Structural rules level_value and oblique_value must differ")
     if kind == "ci":
         raw_groups = raw.get("rhyme_groups")
         if not isinstance(raw_groups, list) or not raw_groups:

@@ -1038,6 +1038,46 @@ def test_rewriter_retries_empty_and_syntax_error(
     assert result["code"] == "errors.append('ok')"
 
 
+def test_rewriter_validates_code_in_validate_full_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return/raise are valid inside validate_full; future imports are not."""
+    stub = make_stub(
+        chat=[
+            tool_call("submit_code", {"code": "return errors"}),
+        ]
+    )
+    monkeypatch.setattr(editor_ai, "LLMClient", stub)
+    rewriter = editor_ai.TemplateCodeRewriter(
+        {"base_url": "u", "api_key": "k", "model": "m"}
+    )
+    result = rewriter.rewrite(
+        "zh", "en", {}, "src", {"lines": 1, "syllables_per_line": [1]}, max_rounds=1
+    )
+    assert result["status"] == "ok"
+    assert result["code"] == "return errors"
+
+    monkeypatch.setattr(
+        editor_ai,
+        "LLMClient",
+        make_stub(
+            chat=[
+                tool_call(
+                    "submit_code",
+                    {"code": "from __future__ import annotations\nreturn errors"},
+                )
+            ]
+        ),
+    )
+    rewriter = editor_ai.TemplateCodeRewriter(
+        {"base_url": "u", "api_key": "k", "model": "m"}
+    )
+    result = rewriter.rewrite(
+        "zh", "en", {}, "src", {"lines": 1, "syllables_per_line": [1]}, max_rounds=1
+    )
+    assert result["status"] == "error"
+
+
 def test_rewriter_no_tool_calls_then_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

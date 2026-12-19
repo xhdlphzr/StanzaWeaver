@@ -930,6 +930,76 @@ def test_delete_template_unlink_failure(
         _registry.pop(key, None)
 
 
+def test_delete_template_read_failure_keeps_file(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failed source read returns 500 before removing any file or registration."""
+    from src.templates import _registry
+
+    key = "custom_delete_read_fail"
+    _register_delete_dummy(key)
+    templates_dir = tmp_path / "templates"
+    templates_dir.mkdir()
+    file_path = templates_dir / f"{key}.py"
+    file_path.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(app_module, "_custom_templates_dir", lambda: templates_dir)
+    monkeypatch.setattr(app_module, "_legacy_custom_templates_dir", lambda: None)
+    monkeypatch.setattr(
+        Path,
+        "read_bytes",
+        lambda self, *a, **k: (_ for _ in ()).throw(OSError("read denied")),
+    )
+    try:
+        resp = client.post(
+            "/api/templates/delete", json={"key": key}, headers=_csrf_headers()
+        )
+        assert resp.status_code == 500
+        assert key in _registry
+        assert file_path.exists()
+    finally:
+        _registry.pop(key, None)
+
+
+def test_delete_template_second_unlink_failure_restores_first(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failure deleting the legacy copy restores the already-deleted primary."""
+    from src.templates import _registry
+
+    key = "custom_delete_restore"
+    _register_delete_dummy(key)
+    primary = tmp_path / "primary"
+    legacy = tmp_path / "legacy"
+    primary.mkdir()
+    legacy.mkdir()
+    primary_file = primary / f"{key}.py"
+    legacy_file = legacy / f"{key}.py"
+    primary_file.write_text("PRIMARY", encoding="utf-8")
+    legacy_file.write_text("LEGACY", encoding="utf-8")
+    monkeypatch.setattr(app_module, "_custom_templates_dir", lambda: primary)
+    monkeypatch.setattr(app_module, "_legacy_custom_templates_dir", lambda: legacy)
+    real_unlink = Path.unlink
+
+    def _fail_legacy(self: Path, *args: Any, **kwargs: Any) -> None:
+        if self == legacy_file:
+            raise OSError("legacy locked")
+        real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", _fail_legacy)
+    try:
+        resp = client.post(
+            "/api/templates/delete",
+            json={"key": key},
+            headers=_csrf_headers(),
+        )
+        assert resp.status_code == 500
+        assert key in _registry
+        assert primary_file.read_text(encoding="utf-8") == "PRIMARY"
+        assert legacy_file.read_text(encoding="utf-8") == "LEGACY"
+    finally:
+        _registry.pop(key, None)
+
+
 def test_delete_template_order_save_failure_still_ok(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -17,6 +17,7 @@ caller all go through :func:`convert_template` for the same result, avoiding
 duplicated conversion logic.
 """
 
+import ast
 import importlib
 import re
 from typing import Any
@@ -63,7 +64,21 @@ def _missing_rule_helpers(code: str, target_language: str) -> list[str]:
         Sorted missing attribute names; empty when all references resolve.
 
     """
-    names = set(_RULES_REF_RE.findall(code))
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        names = set(_RULES_REF_RE.findall(code))
+    else:
+        names = set()
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "rules"
+            ):
+                names.add(node.attr)
+            elif isinstance(node, ast.Name) and node.id.startswith("_check_"):
+                names.add(node.id)
     if not names:
         return []
     module = importlib.import_module(f"{__package__}.{target_language}")
