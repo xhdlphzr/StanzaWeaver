@@ -474,7 +474,7 @@ def test_setup_logging_permission_chmod_failure_is_tolerated(
     def _deny(*_args: Any, **_kwargs: Any) -> None:
         raise OSError("chmod denied")
 
-    monkeypatch.setattr(logging_setup_module.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr("os.chmod", _deny)
     logging_setup_module.setup_logging(logs_dir=logs_dir)
     assert logging_setup_module._configured is True
@@ -488,7 +488,7 @@ def test_set_mode_posix_uses_chmod(
     """The POSIX path uses chmod directly and reports failures."""
     target = tmp_path / "log.txt"
     target.write_text("x", encoding="utf-8")
-    monkeypatch.setattr(logging_setup_module.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     assert logging_setup_module._set_mode(target, 0o600) is True
     monkeypatch.setattr(
         "os.chmod",
