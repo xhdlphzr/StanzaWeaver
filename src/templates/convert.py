@@ -520,7 +520,11 @@ def convert_template(
         for table in source_tables
         for row in table
         for cell in row
-        for value in (cell.get("attributes") or {}).values()
+        for value in (
+            cell.get("attributes", {}).values()
+            if isinstance(cell.get("attributes"), dict)
+            else {}
+        )
     )
     alternatives: list[list[list[dict[str, Any]]]] = []
     for table in source_tables:
