@@ -320,6 +320,11 @@ def _clamp_int(value: Any, default: int, minimum: int, maximum: int) -> int:
     return max(minimum, min(number, maximum))
 
 
+def _as_text(value: Any, default: str = "") -> str:
+    """Convert a tool value to text, treating explicit null as the default."""
+    return default if value is None else str(value)
+
+
 @dataclass
 class TemplateDraft:
     """Mutable draft of the template-editing AI (configured in memory step by step)."""
@@ -447,10 +452,10 @@ def draft_from_payload(payload: dict[str, Any]) -> TemplateDraft:
 
     """
     draft = TemplateDraft()
-    draft.name = str(payload.get("name", "")).strip()
-    draft.language = str(payload.get("language", "zh"))
-    draft.code = str(payload.get("code", ""))
-    draft.rhyme_scheme = str(payload.get("rhyme_scheme", "")).strip()
+    draft.name = _as_text(payload.get("name")).strip()
+    draft.language = _as_text(payload.get("language"), "zh")
+    draft.code = _as_text(payload.get("code"))
+    draft.rhyme_scheme = _as_text(payload.get("rhyme_scheme")).strip()
     draft.rhyme_distinct = bool(payload.get("rhyme_distinct", False))
     try:
         draft.lines = int(payload.get("lines", 4))
@@ -459,7 +464,7 @@ def draft_from_payload(payload: dict[str, Any]) -> TemplateDraft:
     raw_syllables = payload.get("syllables_per_line")
     if isinstance(raw_syllables, list) and raw_syllables:
         draft.syllables_per_line = list(raw_syllables)
-    draft.rule_note = str(payload.get("rule_note", "") or "")
+    draft.rule_note = _as_text(payload.get("rule_note"))
     raw_rules = payload.get("structural_rules")
     if isinstance(raw_rules, dict):
         draft.structural_rules = raw_rules
@@ -521,12 +526,12 @@ def execute_set_template_info(
     """
     name = draft.name
     if "name" in arguments:
-        name = str(arguments.get("name", "")).strip()
+        name = _as_text(arguments.get("name")).strip()
         if not name:
             return {"error": "Template name cannot be empty"}
     language = draft.language
     if "language" in arguments:
-        language = str(arguments.get("language", "")).strip()
+        language = _as_text(arguments.get("language")).strip()
         if language not in SUPPORTED_LANGUAGES:
             return {"error": f"Unsupported language {language!r}"}
     lines = draft.lines
@@ -694,7 +699,7 @@ def execute_set_from_template(
         ok or error result dictionary.
 
     """
-    key = str(arguments.get("template_key", "")).strip()
+    key = _as_text(arguments.get("template_key")).strip()
     if not key:
         return {"error": "template_key cannot be empty"}
     spec, error = convert_template(key, draft.language, arguments.get("mapping"))
@@ -742,7 +747,7 @@ def execute_set_rhyme(
     """
     from ..templates.rhyme import normalize_rhyme_scheme
 
-    scheme = str(arguments.get("scheme", ""))
+    scheme = _as_text(arguments.get("scheme"))
     cleaned, error = normalize_rhyme_scheme(scheme, draft.lines)
     if error:
         return {"error": error}
@@ -765,7 +770,7 @@ def execute_set_rule_description(
         ok result dictionary.
 
     """
-    draft.rule_note = str(arguments.get("description", "") or "").strip()[:4000]
+    draft.rule_note = _as_text(arguments.get("description")).strip()[:4000]
     return {"status": "ok", "has_rule_note": bool(draft.rule_note)}
 
 
@@ -780,7 +785,7 @@ def execute_set_code(draft: TemplateDraft, arguments: dict[str, Any]) -> dict[st
         ok result dictionary.
 
     """
-    draft.code = str(arguments.get("code", "")).replace("\r\n", "\n")
+    draft.code = _as_text(arguments.get("code")).replace("\r\n", "\n")
     return {"status": "ok", "has_custom_code": bool(draft.code.strip())}
 
 
