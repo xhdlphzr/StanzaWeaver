@@ -111,6 +111,18 @@ def test_corrupt_config_backup_failure_is_tolerated(
     assert cfg.writer["model"] == config_module.DEFAULT_WRITER["model"]
 
 
+def test_non_utf8_config_is_backed_up_and_falls_back(tmp_path: Path) -> None:
+    """Invalid UTF-8 config bytes trigger corrupt-file recovery, not a crash."""
+    path = tmp_path / "config.json"
+    path.write_bytes(b"\xff\xfe\x00not-utf8")
+    cfg = config_module.Config(path)
+    assert cfg.writer["model"] == config_module.DEFAULT_WRITER["model"]
+    assert cfg.github_token == ""
+    backup = tmp_path / "config.json.corrupt"
+    assert backup.exists()
+    assert backup.read_bytes() == b"\xff\xfe\x00not-utf8"
+
+
 def test_corrupt_config_is_backed_up_before_save_overwrites(
     tmp_path: Path,
 ) -> None:

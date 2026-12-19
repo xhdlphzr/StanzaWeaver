@@ -107,6 +107,8 @@ class Config:
             raw_text = self._path.read_text(encoding="utf-8")
         except OSError:
             return None, False
+        except UnicodeDecodeError:
+            return None, True
         try:
             raw: Any = json.loads(raw_text)
         except json.JSONDecodeError, ValueError:

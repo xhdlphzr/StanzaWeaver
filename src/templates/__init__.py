@@ -14,6 +14,7 @@ A template (``PoetryTemplate``) defines all metrical rules of a poetic form:
 
 import copy
 import re
+import threading
 from abc import ABC
 from collections.abc import Sequence
 from typing import Any, ClassVar
@@ -321,6 +322,7 @@ class PoetryTemplate(ABC):
 
 
 _registry: dict[str, PoetryTemplate] = {}
+_REGISTRY_LOCK = threading.RLock()
 
 
 def register(key: str, template: PoetryTemplate) -> None:
@@ -331,7 +333,25 @@ def register(key: str, template: PoetryTemplate) -> None:
         template: Template instance.
 
     """
-    _registry[key] = template
+    with _REGISTRY_LOCK:
+        _registry[key] = template
+
+
+def has_template(key: str, *, casefold: bool = False) -> bool:
+    """Return whether a template key is currently registered.
+
+    Args:
+        key: Template key to look up.
+        casefold: Compare keys case-insensitively when True.
+
+    Returns:
+        True when the key exists in the locked registry.
+    """
+    with _REGISTRY_LOCK:
+        if casefold:
+            folded = key.casefold()
+            return any(str(existing).casefold() == folded for existing in _registry)
+        return key in _registry
 
 
 def format_count(cnt: SyllableCount) -> str:
@@ -362,7 +382,8 @@ def get(key: str) -> PoetryTemplate:
         KeyError: The key is not registered.
 
     """
-    return _registry[key]
+    with _REGISTRY_LOCK:
+        return _registry[key]
 
 
 def list_all() -> list[PoetryTemplate]:
@@ -372,7 +393,8 @@ def list_all() -> list[PoetryTemplate]:
         List of template instances.
 
     """
-    return list(_registry.values())
+    with _REGISTRY_LOCK:
+        return list(_registry.values())
 
 
 _LANGUAGE_LABELS: dict[str, str] = {
@@ -441,15 +463,18 @@ def list_dicts() -> list[dict[str, Any]]:
         the order is the registry's current order (user-customizable).
 
     """
-    return [
-        {
-            "key": k,
-            **t.to_dict(),
-            "display_name": f"{t.name}（{_LANGUAGE_LABELS.get(t.language, t.language)}）",
-            "deletable": k.startswith("custom_"),
-        }
-        for k, t in _registry.items()
-    ]
+    with _REGISTRY_LOCK:
+        return [
+            {
+                "key": k,
+                **t.to_dict(),
+                "display_name": (
+                    f"{t.name}（{_LANGUAGE_LABELS.get(t.language, t.language)}）"
+                ),
+                "deletable": k.startswith("custom_"),
+            }
+            for k, t in _registry.items()
+        ]
 
 
 def set_order(keys: Sequence[str]) -> list[str]:
@@ -464,20 +489,21 @@ def set_order(keys: Sequence[str]) -> list[str]:
         The complete reordered key list.
 
     """
-    items = dict(_registry)
-    ordered: list[str] = []
-    seen: set[str] = set()
-    for key in keys:
-        if isinstance(key, str) and key in items and key not in seen:
-            ordered.append(key)
-            seen.add(key)
-    for key in items:
-        if key not in seen:
-            ordered.append(key)
-    _registry.clear()
-    for key in ordered:
-        _registry[key] = items[key]
-    return list(_registry)
+    with _REGISTRY_LOCK:
+        items = dict(_registry)
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for key in keys:
+            if isinstance(key, str) and key in items and key not in seen:
+                ordered.append(key)
+                seen.add(key)
+        for key in items:
+            if key not in seen:
+                ordered.append(key)
+        _registry.clear()
+        for key in ordered:
+            _registry[key] = items[key]
+        return list(_registry)
 
 
 def unregister(key: str) -> bool:
@@ -490,7 +516,8 @@ def unregister(key: str) -> bool:
         True if it existed and was removed, else False.
 
     """
-    if key in _registry:
-        del _registry[key]
-        return True
-    return False
+    with _REGISTRY_LOCK:
+        if key in _registry:
+            del _registry[key]
+            return True
+        return False

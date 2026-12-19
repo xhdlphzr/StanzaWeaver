@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from src.templates import (
     PoetryTemplate,
     _registry,
+    has_template,
     list_dicts,
     register,
     set_order,
@@ -74,6 +75,20 @@ def test_unregister() -> None:
         register("a", _Tpl())
         assert unregister("a") is True
         assert unregister("a") is False
+    finally:
+        _restore(snapshot)
+
+
+def test_has_template_checks_registry_membership() -> None:
+    """Membership checks are exposed through the locked registry helper."""
+    snapshot = _snapshot()
+    try:
+        _registry.clear()
+        register("a", _Tpl())
+        assert has_template("a") is True
+        assert has_template("missing") is False
+        assert has_template("A", casefold=True) is True
+        assert has_template("missing", casefold=True) is False
     finally:
         _restore(snapshot)
 
