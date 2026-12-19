@@ -109,7 +109,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-14, ubuntu-24.04]
+        # macos-15 is GitHub's supported arm64 hosted image; macos-14 is retired.
+        os: [windows-2022, macos-15, ubuntu-24.04]
     env:
       WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
       WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}

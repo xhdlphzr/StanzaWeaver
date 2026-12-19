@@ -134,3 +134,14 @@ def test_uninstaller_is_linux_only_in_release_workflow() -> None:
     for name in ("README.md", "docs/README.zh.md"):
         docs = (ROOT / name).read_text(encoding="utf-8")
         assert "StanzaWeaver-Uninstaller.exe" not in docs
+
+
+def test_release_workflow_uses_supported_macos_arm64_runner() -> None:
+    """macOS-14 hosted images are retired; build on the macOS-15 arm64 runner."""
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    matrix = workflow.split("matrix:", 1)[1].split("env:", 1)[0]
+    os_line = next(line for line in matrix.splitlines() if "os:" in line)
+    assert "windows-2022" in os_line
+    assert "macos-15" in os_line
+    assert "ubuntu-24.04" in os_line
+    assert "macos-14" not in os_line
