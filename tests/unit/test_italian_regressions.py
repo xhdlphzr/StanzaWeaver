@@ -36,3 +36,11 @@ def test_italian_standalone_punctuation_is_ignored() -> None:
     """Standalone dash tokens do not create placeholder syllables in lines."""
     analyzer = ItalianAnalyzer()
     assert analyzer.count_syllables("casa - bella") == 4
+
+
+def test_italian_rhyme_tail_drops_leading_glide_in_triphthongs() -> None:
+    """miei/sei and tuoi/noi rhyme because triphthong glides are not in the tail."""
+    from src.templates.rhyme import rhyme_keys
+
+    assert rhyme_keys("it", "miei") == rhyme_keys("it", "sei")
+    assert rhyme_keys("it", "tuoi") == rhyme_keys("it", "noi")

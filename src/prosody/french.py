@@ -75,6 +75,10 @@ _FR_DIGRAPHS: set[str] = {
 
 # Word-final silent consonants (ignored in French rhyme, e.g. s/t/x/p).
 _MUTE_FINALS: set[str] = set("stxp")
+#: Common words whose orthographic final consonant is actually pronounced.
+_PRONOUNCED_FINAL_WORDS: frozenset[str] = frozenset(
+    {"bus", "fils", "mars", "os", "ours", "sens"}
+)
 
 #: Words where "ien" is pronounced as two syllables (cli-ent), not one nasal.
 _IEN_SPLIT_WORDS: frozenset[str] = frozenset(
@@ -498,8 +502,11 @@ class FrenchAnalyzer(SyllableAnalyzer):
         if last.nucleus == "?":
             return ""
         coda = last.coda
-        while coda and coda[-1] in _MUTE_FINALS:
-            coda = coda[:-1]
+        if self._clean_word(word) not in _PRONOUNCED_FINAL_WORDS:
+            while coda and coda[-1] in _MUTE_FINALS:
+                coda = coda[:-1]
+        if coda in ("c", "qu"):
+            coda = "k"
         return self._normalize_nucleus(last.nucleus) + coda
 
     def count_syllables_in_word(self, word: str) -> int:
