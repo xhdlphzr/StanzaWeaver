@@ -10,10 +10,9 @@
     Scope="perMachine"
     Compressed="yes"
   >
-    <!-- All pre-releases in one major.minor.micro series share the same MSI
-         ProductVersion (Windows Installer allows only three numeric parts).
-         AllowSameVersionUpgrades lets rcN -> rcN+1 and rcN -> final install,
-         while AllowDowngrades stays off so an older build is still rejected. -->
+    <!-- build_msi.py encodes micro and pre-release rank into the third MSI
+         field (rc2 < rc3 < final, 6.6.0 < 6.6.1). AllowSameVersionUpgrades
+         permits explicit reinstall/repair, while downgrades stay rejected. -->
     <MajorUpgrade
       AllowSameVersionUpgrades="yes"
       DowngradeErrorMessage="A newer version of StanzaWeaver is already installed." />

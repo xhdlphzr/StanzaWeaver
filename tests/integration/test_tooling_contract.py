@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -74,3 +77,32 @@ def test_pyinstaller_passes_version_metadata() -> None:
     assert "version=_version" in spec.split("BUNDLE(", 1)[1]
     assert "StringStruct('FileVersion', '{_version}')" in spec
     assert "StringStruct('ProductVersion', '{_version}')" in spec
+
+
+def test_msi_product_version_is_monotonic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MSI three-field versions order rcN < final < next patch/minor."""
+    spec = importlib.util.spec_from_file_location(
+        "build_msi_test_module", ROOT / "scripts" / "build_msi.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    cases = {
+        "6.6.0.dev1": "6.6.1",
+        "6.6.0a1": "6.6.101",
+        "6.6.0b2": "6.6.202",
+        "6.6.0rc1": "6.6.301",
+        "6.6.0rc2": "6.6.302",
+        "6.6.0rc3": "6.6.303",
+        "6.6.0": "6.6.999",
+        "6.6.1rc1": "6.6.1301",
+        "6.6.1": "6.6.1999",
+        "6.7.0rc1": "6.7.301",
+    }
+    for raw, expected in cases.items():
+        monkeypatch.setattr(module, "version", lambda raw=raw: raw)
+        assert module.msi_version() == expected
+    monkeypatch.setattr(module, "version", lambda: "6.6.0.post1")
+    assert module.msi_version() == "6.6.999"
