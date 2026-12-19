@@ -184,3 +184,9 @@ def test_macos_app_and_dmg_are_both_notarized_and_stapled() -> None:
     assert 'xcrun notarytool submit "$RUNNER_TEMP/StanzaWeaver-app.zip"' in workflow
     assert 'xcrun stapler staple "dist/StanzaWeaver.app"' in workflow
     assert "stapler staple dist/StanzaWeaver-macOS-*.dmg" in workflow
+
+
+def test_docker_image_installs_runtime_dependencies_only() -> None:
+    """The runtime image must not install the dev dependency group."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "RUN uv sync --frozen --no-dev" in dockerfile
