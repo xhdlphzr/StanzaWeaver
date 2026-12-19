@@ -218,7 +218,7 @@ MSI 与 DMG 包含开始菜单/程序坞集成；Linux zip 解压后包含应用
 
 | 平台       | 构建                                                | 运行                                                  |
 | ---------- | --------------------------------------------------- | ----------------------------------------------------- |
-| PowerShell | `.\scripts\build.ps1 [-t tag] [-b base-image] [-n]` | `.\scripts\run.ps1 [-p port] [-d] [-l] [--no-volume]` |
+| PowerShell | `.\scripts\build.ps1 [-t tag] [-b base-image] [-n]` | `.\scripts\run.ps1 [-p port] [-d] [-l] [-NoVolume]` |
 | bash       | `./scripts/build.sh [-t tag] [-b base-image] [-n]`  | `./scripts/run.sh [-p port] [-d] [-l] [--no-volume]`  |
 
 示例：`.\scripts\build.ps1 -b docker.m.daocloud.io/library/python:3.15-slim` 构建，`.\scripts\run.ps1 -d -l` 后台运行并跟随日志。

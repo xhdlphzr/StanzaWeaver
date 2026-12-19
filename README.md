@@ -218,7 +218,7 @@ Use the one‑click scripts in `scripts/` (bash scripts support `-h`; PowerShell
 
 | Platform   | Build                                               | Run                                                   |
 | :--------- | :-------------------------------------------------- | :---------------------------------------------------- |
-| PowerShell | `.\scripts\build.ps1 [-t tag] [-b base-image] [-n]` | `.\scripts\run.ps1 [-p port] [-d] [-l] [--no-volume]` |
+| PowerShell | `.\scripts\build.ps1 [-t tag] [-b base-image] [-n]` | `.\scripts\run.ps1 [-p port] [-d] [-l] [-NoVolume]` |
 | bash       | `./scripts/build.sh [-t tag] [-b base-image] [-n]`  | `./scripts/run.sh [-p port] [-d] [-l] [--no-volume]`  |
 
 Example: `.\scripts\build.ps1 -b docker.m.daocloud.io/library/python:3.15-slim` to build, and `.\scripts\run.ps1 -d -l` to run in background and follow logs.

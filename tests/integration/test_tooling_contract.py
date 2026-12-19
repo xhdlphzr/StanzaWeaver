@@ -121,7 +121,10 @@ def test_uninstaller_is_linux_only_in_release_workflow() -> None:
         "StanzaWeaver.app/Contents/MacOS/StanzaWeaver-Uninstaller" not in install_step
     )
     assert 'if [ "${RUNNER_OS}" = "Linux" ]' in install_step
-    assert "mv dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller" in install_step
+    assert (
+        "mv dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller"
+        in install_step
+    )
     assert (
         "StanzaWeaver-Uninstaller.exe"
         not in workflow.split("- name: Sign Windows binaries", 1)[1].split(
@@ -153,3 +156,10 @@ def test_linux_zip_split_size_avoids_infozip_merge_bug() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "zip -s 1000m -r" in workflow
     assert "zip -s 1g -r" not in workflow
+
+
+def test_powershell_run_docs_use_correct_switch_name() -> None:
+    """PowerShell switches are -NoVolume, not the bash --no-volume spelling."""
+    for name in ("README.md", "docs/README.zh.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert ".\\scripts\\run.ps1 [-p port] [-d] [-l] [-NoVolume]" in text
