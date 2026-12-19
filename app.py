@@ -1693,9 +1693,7 @@ def handle_manual_edit(data: Any = None) -> None:
 
         template_obj = get_template(state.template_key)
         poem_lines = [title, *lines]
-        formatted = str(
-            template_obj.format_poem(poem_lines, state.punctuation or None)
-        )
+        formatted = str(template_obj.format_poem(poem_lines, state.punctuation or None))
         state.formatted_poem = formatted if title else formatted.lstrip("\n")
         state.round_details.append(
             {
