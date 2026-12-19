@@ -512,7 +512,13 @@ class TemplateCodeRewriter:
                     )
                     continue
                 try:
-                    compile(code, "<ai-template-code>", "exec")
+                    indented = "\n".join(f"    {line}" for line in code.splitlines())
+                    compile(
+                        "def _validate_full(poem, syllables, errors, rules):\n"
+                        + indented,
+                        "<ai-template-code>",
+                        "exec",
+                    )
                 except SyntaxError as e:
                     messages.append(LLMClient.assistant_to_message(response))
                     messages.append(

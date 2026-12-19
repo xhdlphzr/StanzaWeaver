@@ -1039,6 +1039,7 @@ def api_delete_template() -> Any:
             return jsonify(
                 {"status": "error", "message": "Built-in templates cannot be deleted"}
             ), 400
+        targets: list[tuple[Path, bytes]] = []
         for directory in (_custom_templates_dir(), _legacy_custom_templates_dir()):
             if directory is None:
                 continue
@@ -1046,7 +1047,7 @@ def api_delete_template() -> Any:
             if not path.exists():
                 continue
             try:
-                path.unlink()
+                targets.append((path, path.read_bytes()))
             except OSError as e:
                 return jsonify(
                     {
@@ -1054,6 +1055,21 @@ def api_delete_template() -> Any:
                         "message": f"Failed to delete template file: {e}",
                     }
                 ), 500
+        removed: list[tuple[Path, bytes]] = []
+        try:
+            for path, original in targets:
+                path.unlink()
+                removed.append((path, original))
+        except OSError as e:
+            for path, original in reversed(removed):
+                with suppress(OSError):
+                    path.write_bytes(original)
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": f"Failed to delete template file: {e}",
+                }
+            ), 500
         unregister(key)
         sys.modules.pop(f"src.templates.{key}", None)
         try:
@@ -1230,6 +1246,11 @@ def api_convert_template() -> Any:
                         if "ai_code" not in carried:
                             carried.append("ai_code")
                         spec["carried_rules"] = carried
+                        spec["dropped_rules"] = [
+                            rule
+                            for rule in spec.get("dropped_rules", [])
+                            if not str(rule).startswith("Custom code not carried")
+                        ]
                     else:
                         ai_error = str(
                             rewritten.get("message", "Template code rewrite failed")
@@ -2212,6 +2233,22 @@ def _build_custom_template_code(
     return code_body
 
 
+def _smoke_validate_custom_template(key: str, syllables_per_line: list[int]) -> None:
+    """Exercise a just-registered template's validate_full on a dummy poem."""
+    from src.models.syllable import Syllable
+    from src.templates import get as get_template
+
+    template = get_template(key)
+    poem = ["x"] * len(syllables_per_line)
+    syllables = [
+        [Syllable(nucleus="?") for _ in range(count)] for count in syllables_per_line
+    ]
+    try:
+        template.validate_full(poem, syllables)
+    except Exception as e:  # smoke test reports broken user code
+        raise RuntimeError(f"Template validation failed: {e}") from e
+
+
 def _create_custom_template(
     name: str,
     language: str,
@@ -2282,7 +2319,9 @@ def _create_custom_template(
     rhyme_scheme, rhyme_error = normalize_rhyme_scheme(rhyme_scheme, lines)
     if rhyme_error:
         return 400, {"status": "error", "message": rhyme_error}
-    structural, structural_error = normalize_structural_rules(structural_rules)
+    structural, structural_error = normalize_structural_rules(
+        structural_rules, language=language
+    )
     if structural_error:
         return 400, {"status": "error", "message": structural_error}
 
@@ -2351,6 +2390,8 @@ def _create_custom_template(
             if not callable(reg_func):
                 raise TypeError("Template registration function is missing")
             reg_func()
+            if has_template(file_key):
+                _smoke_validate_custom_template(file_key, syllables_per_line)
         except Exception as e:  # noqa: BLE001 - template registration error -> 500
             unregister(file_key)
             sys.modules.pop(f"src.templates.{file_key}", None)

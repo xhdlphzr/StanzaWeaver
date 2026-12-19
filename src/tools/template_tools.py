@@ -357,7 +357,9 @@ class TemplateDraft:
 
         from ..templates.structural import normalize_structural_rules
 
-        rules, rules_error = normalize_structural_rules(self.structural_rules)
+        rules, rules_error = normalize_structural_rules(
+            self.structural_rules, language=self.language
+        )
         self.structural_rules = None if rules_error else rules
         self.rule_note = str(self.rule_note or "")[:4000]
 

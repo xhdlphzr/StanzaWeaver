@@ -588,3 +588,63 @@ def test_convert_multi_kinds_carried_codes() -> None:
         assert "custom_code" in spec["carried_rules"]
     finally:
         _registry.pop("test_convert_multi", None)
+
+
+def test_convert_detects_bare_missing_helper_and_ignores_comments() -> None:
+    """AST helper detection catches bare calls without flagging comments/strings."""
+
+    class _BareHelper(PoetryTemplate):
+        """Template using a bare source-language helper call."""
+
+        name = "Bare Helper"
+        language = "zh"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+        custom_code = "errors.extend(_check_jinti_full(syllables, [1], 'Rhyme'))"
+
+    class _CommentOnly(PoetryTemplate):
+        """Template referencing rules.* only inside comments and strings."""
+
+        name = "Comment Only"
+        language = "zh"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+        custom_code = "# rules._check_jinti_full\nmsg = 'rules._check_jinti_full'"
+
+    register("test_bare_helper", _BareHelper())
+    register("test_comment_helper", _CommentOnly())
+    try:
+        dropped, error = conv.convert_template("test_bare_helper", "en", {})
+        assert error is None
+        assert dropped["code"] == ""
+        assert any(
+            "Custom code not carried" in item for item in dropped["dropped_rules"]
+        )
+
+        kept, error = conv.convert_template("test_comment_helper", "en", {})
+        assert error is None
+        assert "rules._check_jinti_full" in kept["code"]
+        assert "custom_code" in kept["carried_rules"]
+    finally:
+        _registry.pop("test_bare_helper", None)
+        _registry.pop("test_comment_helper", None)
+
+
+def test_convert_syntax_error_code_uses_regex_helper_fallback() -> None:
+    """Malformed custom code still checks rules.* references for missing helpers."""
+
+    class _BadSyntax(PoetryTemplate):
+        name = "Bad Syntax"
+        language = "zh"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+        custom_code = "if True\n  rules._check_jinti_full([], [], 'Rhyme', errors)"
+
+    register("test_bad_syntax_code", _BadSyntax())
+    try:
+        spec, error = conv.convert_template("test_bad_syntax_code", "en", {})
+        assert error is None
+        assert spec["code"] == ""
+        assert any("Custom code not carried" in item for item in spec["dropped_rules"])
+    finally:
+        _registry.pop("test_bad_syntax_code", None)
