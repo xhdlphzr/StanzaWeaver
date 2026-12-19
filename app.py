@@ -840,6 +840,36 @@ def api_update_install_confirm() -> Any:
     return jsonify(_update_install_snapshot()), 202
 
 
+@app.route("/api/update/install/cancel", methods=["POST"])
+def api_update_install_cancel() -> Any:
+    """Discard a staged update that is awaiting authenticity confirmation."""
+    global _pending_update_prepared
+
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    with _update_install_lock:
+        prepared = _pending_update_prepared
+        if _update_install_state["status"] != "needs_confirmation" or prepared is None:
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "No update is awaiting confirmation",
+                }
+            ), 409
+        _pending_update_prepared = None
+        _update_install_state.update(
+            {
+                "status": "idle",
+                "progress": 0,
+                "message": "",
+                "version": "",
+            }
+        )
+    with suppress(Exception):
+        shutil.rmtree(Path(prepared["work_dir"]), ignore_errors=True)
+    return jsonify(_update_install_snapshot())
+
+
 @app.route("/api/llm-status")
 def api_llm_status() -> Any:
     """Query LLM endpoint connectivity status.

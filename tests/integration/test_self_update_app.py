@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -379,3 +380,40 @@ def test_update_result_endpoint_reports_and_ignores_missing(
     resp = client.get("/api/update/result")
     assert resp.status_code == 200
     assert resp.get_json() == {"status": "none"}
+
+
+def test_update_install_cancel_clears_pending_staged_update(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Cancelling a needs_confirmation update clears state and staged files."""
+    _enable_update(monkeypatch)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: _update_result()
+    )
+    work_dir = tmp_path / "update-work"
+    work_dir.mkdir()
+    (work_dir / "staged.msi").write_bytes(b"x")
+    prepared = {"platform": "Windows", "paths": [], "work_dir": work_dir}
+    monkeypatch.setattr(
+        self_updater_module, "prepare_update", lambda *_a, **_k: prepared
+    )
+    monkeypatch.setattr(
+        self_updater_module,
+        "verify_prepared",
+        lambda _p: {"verified": False, "method": "none", "reason": "unsigned"},
+    )
+    assert client.post("/api/update/install", headers=_csrf()).status_code == 202
+    _wait_status("needs_confirmation")
+
+    assert client.post("/api/update/install/cancel").status_code == 403
+    resp = client.post("/api/update/install/cancel", headers=_csrf())
+    assert resp.status_code == 200
+    assert resp.get_json()["status"] == "idle"
+    assert resp.get_json()["progress"] == 0
+    assert app_module._pending_update_prepared is None
+    assert not work_dir.exists()
+
+    # A second cancel has nothing left to cancel.
+    again = client.post("/api/update/install/cancel", headers=_csrf())
+    assert again.status_code == 409
+    assert "awaiting confirmation" in again.get_json()["message"]
