@@ -36,8 +36,25 @@ _DIPHTHONGS: set[str] = {
     "eu",
     "ou",
 }
+_TRIPHTHONGS: set[str] = {"iei", "uoi"}
 _ACCENTED_VOWELS: set[str] = set("àèéìòóù")
-_APOSTROPHE_RE = re.compile(r"^[a-zA-ZàèéìòóùÀÈÉÌÒÓÙ]*['’]")
+_APOSTROPHE_RE = re.compile(r"['’]")
+_UNSTRESSED_CONSONANT_MONOSYLLABLES: frozenset[str] = frozenset(
+    {
+        "al",
+        "col",
+        "con",
+        "dal",
+        "del",
+        "il",
+        "in",
+        "nel",
+        "non",
+        "per",
+        "sul",
+        "un",
+    }
+)
 _WORD_SPLIT_RE = re.compile(r"[^a-zA-ZàèéìòóùÀÈÉÌÒÓÙ0-9'’\-]+")
 #: Rising diphthongs: the stress falls on the second vowel, so the leading
 #: glide is not part of the rhyme tail (fiore -> "ore", like amore).
@@ -81,6 +98,17 @@ class ItalianAnalyzer(SyllableAnalyzer):
 
     language = "it"
 
+    @staticmethod
+    def _match_nucleus(word: str, i: int) -> tuple[str, int]:
+        """Match a single vowel, diphthong or triphthong at index i."""
+        for length in (3, 2):
+            if i + length <= len(word):
+                chunk = word[i : i + length]
+                groups = _TRIPHTHONGS if length == 3 else _DIPHTHONGS
+                if chunk in groups and not any(ch in _ACCENTED_VOWELS for ch in chunk):
+                    return chunk, length
+        return word[i], 1
+
     def count_syllables_in_word(self, word: str) -> int:
         """Return the syllable count of a word (digraphs merged, stress splits).
 
@@ -104,13 +132,8 @@ class ItalianAnalyzer(SyllableAnalyzer):
         while i < n:
             if word[i] in _VOWELS:
                 count += 1
-                if (
-                    i + 1 < n
-                    and word[i : i + 2] in _DIPHTHONGS
-                    and word[i] not in _ACCENTED_VOWELS
-                    and word[i + 1] not in _ACCENTED_VOWELS
-                ):
-                    i += 1
+                _nucleus, step = self._match_nucleus(word, i)
+                i += step - 1
             i += 1
         return count if count > 0 else 1
 
@@ -138,17 +161,8 @@ class ItalianAnalyzer(SyllableAnalyzer):
         onset = ""
         while i < n:
             if w[i] in _VOWELS:
-                if (
-                    i + 1 < n
-                    and w[i : i + 2] in _DIPHTHONGS
-                    and w[i] not in _ACCENTED_VOWELS
-                    and w[i + 1] not in _ACCENTED_VOWELS
-                ):
-                    nucleus = w[i : i + 2]
-                    i += 2
-                else:
-                    nucleus = w[i]
-                    i += 1
+                nucleus, step = self._match_nucleus(w, i)
+                i += step
                 coda = ""
                 while i < n and w[i] not in _VOWELS:
                     coda += w[i]
@@ -204,6 +218,8 @@ class ItalianAnalyzer(SyllableAnalyzer):
 
         if accent_idx >= 0:
             stress_idx = accent_idx
+        elif n == 1 and word in _UNSTRESSED_CONSONANT_MONOSYLLABLES:
+            stress_idx = -1
         elif word[-1] not in _VOWELS:
             if n >= 2 and len(word) >= 2 and word[-2] not in _VOWELS:
                 stress_idx = n - 2
@@ -236,7 +252,7 @@ class ItalianAnalyzer(SyllableAnalyzer):
         all_syls: list[Syllable] = []
         for wi, w in enumerate(words):
             syls = self._syllabify_word(w)
-            if not syls:
+            if len(syls) == 1 and syls[0].nucleus == "?":
                 continue
             if wi > 0:
                 prev_clean = _APOSTROPHE_RE.sub("", words[wi - 1])
