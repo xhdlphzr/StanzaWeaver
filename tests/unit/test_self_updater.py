@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
@@ -210,6 +211,11 @@ def test_prepare_update_windows_downloads_checksummed_installer(
     updates_dir = tmp_path / "updates"
     stale = updates_dir / "update-old"
     stale.mkdir(parents=True)
+    old = time.time() - 2 * 24 * 60 * 60
+    os.utime(stale, (old, old))
+    active = updates_dir / "update-active"
+    active.mkdir()
+    (active / "staged.msi").write_bytes(b"still in use")
     unrelated = updates_dir / "keep.txt"
     unrelated.write_text("keep", encoding="utf-8")
     info = _update_info("Windows", [_asset(name, data)])
@@ -227,6 +233,7 @@ def test_prepare_update_windows_downloads_checksummed_installer(
     assert progress[-1] == (len(data), len(data), name)
     assert opener.requests == [checksum_url, BASE + name]
     assert not stale.exists()
+    assert (active / "staged.msi").read_bytes() == b"still in use"
     assert unrelated.exists()
 
 
