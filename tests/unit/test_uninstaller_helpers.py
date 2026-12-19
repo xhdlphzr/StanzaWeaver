@@ -49,13 +49,22 @@ def test_pkexec_relaunch_and_ensure_admin(
     assert ul._relaunch_elevated() is False
 
     monkeypatch.setattr(ul.shutil, "which", lambda _name: "/usr/bin/pkexec")
+    monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setenv("XAUTHORITY", "/tmp/xauthority")
     monkeypatch.setattr(
         ul.subprocess,
         "Popen",
         lambda command, **kwargs: calls.append((command, kwargs)),
     )
     assert ul._relaunch_elevated() is True
-    assert calls[0][0] == ["/usr/bin/pkexec", "/app/uninstaller", "--x"]
+    assert calls[0][0] == [
+        "/usr/bin/pkexec",
+        "/usr/bin/env",
+        "DISPLAY=:99",
+        "XAUTHORITY=/tmp/xauthority",
+        "/app/uninstaller",
+        "--x",
+    ]
 
     monkeypatch.setattr(ul, "is_admin", lambda: True)
     ul.ensure_admin()
