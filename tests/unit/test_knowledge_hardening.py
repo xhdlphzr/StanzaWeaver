@@ -746,9 +746,7 @@ def test_dataset_download_hash_verification(monkeypatch: pytest.MonkeyPatch) -> 
 
     payload = b"verified dataset"
     digest = hashlib.sha256(payload).hexdigest()
-    with mock.patch(
-        "urllib.request.urlopen", lambda *_a, **_k: _Resp(payload)
-    ):
+    with mock.patch("urllib.request.urlopen", lambda *_a, **_k: _Resp(payload)):
         assert (
             importer._download_bytes(
                 "https://example.test/data", expected_sha256=digest
