@@ -2439,7 +2439,7 @@ def _create_custom_template(
 
     try:
         compile(code_body, f"{file_key}.py", "exec")
-    except SyntaxError as e:
+    except (SyntaxError, ValueError) as e:
         return 500, {
             "status": "error",
             "message": f"Invalid template code: {e}",
@@ -2740,6 +2740,21 @@ def handle_edit_template(data: Any = None) -> None:
                 socketio.emit("template_ai", event, to=session_id)
 
             result = agent.edit(prompt, draft_payload, emit=on_event)
+            draft_result = result.draft.to_payload()
+            if not result.submitted:
+                _cleanup_job()
+                socketio.emit(
+                    "template_ai_done",
+                    {
+                        "status": "ok",
+                        "draft": draft_result,
+                        "created_key": None,
+                        "message": result.message,
+                    },
+                    to=session_id,
+                )
+                return
+            status, body = _create_custom_template_from_draft(result.draft)
         except Exception as e:  # noqa: BLE001 - template-AI thread: emit error
             _cleanup_job()
             logger.error("edit_template failed session=%s: %s", session_id, e)
@@ -2750,22 +2765,6 @@ def handle_edit_template(data: Any = None) -> None:
             )
             return
 
-        draft_result = result.draft.to_payload()
-        if not result.submitted:
-            _cleanup_job()
-            socketio.emit(
-                "template_ai_done",
-                {
-                    "status": "ok",
-                    "draft": draft_result,
-                    "created_key": None,
-                    "message": result.message,
-                },
-                to=session_id,
-            )
-            return
-
-        status, body = _create_custom_template_from_draft(result.draft)
         _cleanup_job()
         if status == 200:
             logger.info("Template AI created template: %s", body.get("key"))
