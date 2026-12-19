@@ -233,6 +233,7 @@ toast:
   accept_success: Poem finalized! Thank you for using StanzaWeaver.
   config_saved: Configuration saved
   empty_name: Please enter a template name
+  context_capacity_invalid: Context capacity must be an integer between 20 and 5000
   error_default: An error occurred
 
 status:

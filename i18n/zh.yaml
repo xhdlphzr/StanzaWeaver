@@ -233,6 +233,7 @@ toast:
   accept_success: 诗歌定稿完成！感谢使用 StanzaWeaver。
   config_saved: 配置已保存
   empty_name: 请输入模板名称
+  context_capacity_invalid: 上下文容量必须是 20 到 5000 之间的整数
   error_default: 发生错误
 
 status:

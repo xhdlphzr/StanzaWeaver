@@ -2889,6 +2889,18 @@
       }
 
       function saveConfig() {
+        const capacityText = String(
+          document.getElementById("cfg-context-capacity").value,
+        ).trim();
+        const contextCapacity = Number(capacityText);
+        if (
+          !/^\d+$/.test(capacityText) ||
+          contextCapacity < 20 ||
+          contextCapacity > 5000
+        ) {
+          showToast(t("toast.context_capacity_invalid"), "error");
+          return;
+        }
         const data = {
           writer: {
             base_url: document.getElementById("cfg-writer-url").value,
@@ -2908,11 +2920,7 @@
           github_token: document.getElementById("cfg-github-token").value,
           update_channel: document.getElementById("cfg-update-channel").value,
           language: document.getElementById("cfg-language").value,
-          context_capacity:
-            parseInt(
-              document.getElementById("cfg-context-capacity").value,
-              10,
-            ) || 200,
+          context_capacity: contextCapacity,
         };
         var prevLang = CURRENT_LANG;
         fetch("/api/config", {

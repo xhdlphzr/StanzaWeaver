@@ -279,3 +279,22 @@ def test_history_uses_topic_and_template_captured_at_generation_start() -> None:
     assert 'document.getElementById("topic").value' not in done
     sequence_done = _section("function handleSequenceDone(data)", "function handleError")
     assert "const topic = REQUEST_TOPIC;" in sequence_done
+
+
+def test_context_capacity_is_validated_before_saving() -> None:
+    """Settings rejects non-integers/out-of-range capacity instead of defaulting."""
+    save = _section("function saveConfig()", "function copyPoem()")
+    assert "/^\\d+$/.test(capacityText)" in save
+    assert "contextCapacity < 20" in save
+    assert "contextCapacity > 5000" in save
+    assert "context_capacity: contextCapacity," in save
+    assert "parseInt(" not in save.split("context_capacity:", 1)[1]
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            Path(__file__)
+            .resolve()
+            .parents[2]
+            .joinpath("i18n", f"{lang}.yaml")
+            .read_text(encoding="utf-8")
+        )
+        assert data["toast"]["context_capacity_invalid"]
