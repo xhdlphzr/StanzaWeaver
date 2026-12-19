@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
@@ -28,6 +29,10 @@ RELEASE_DOWNLOAD_PREFIX = "https://github.com/xhdlphzr/StanzaWeaver/releases/dow
 
 #: Streaming download chunk size (bytes).
 DOWNLOAD_CHUNK_SIZE = 1024 * 1024
+
+#: Only abandoned update work directories older than this are cleaned up, so
+#: another running instance's staged payload or detached helper is untouched.
+STALE_UPDATE_DIR_AGE_SECONDS = 24 * 60 * 60
 
 ProgressCallback = Callable[[int, int, str], None] | None
 OpenUrl = Callable[..., Any]
@@ -290,8 +295,15 @@ def prepare_update(
     parent.mkdir(parents=True, exist_ok=True)
     with suppress(OSError):
         parent.chmod(0o700)
+    now = time.time()
     for existing in parent.iterdir():
-        if existing.is_dir() and existing.name.startswith("update-"):
+        if not (existing.is_dir() and existing.name.startswith("update-")):
+            continue
+        try:
+            stale = now - existing.stat().st_mtime > STALE_UPDATE_DIR_AGE_SECONDS
+        except OSError:
+            stale = False
+        if stale:
             shutil.rmtree(existing, ignore_errors=True)
     work_dir = Path(tempfile.mkdtemp(prefix="update-", dir=str(parent)))
     try:

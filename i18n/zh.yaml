@@ -46,6 +46,7 @@ sequence:
   uniform_label: 统一格律
   per_label: 逐首格律
   poem_ordinal: "第{n}首"
+  title_format: "《{title}》"
 
 editor:
   open: 编辑诗稿
@@ -112,6 +113,9 @@ config_modal:
   update_channel_hint: "正式版只提示正式发布；预发布版还会提示 alpha/beta/rc/pre 等预发布版本"
   context_capacity: 检索上下文容量
   context_capacity_hint: "语义检索并重排时拉取的候选词上下文容量（20–5000，默认 200）"
+  base_url: 基础 URL
+  api_key: API Key
+  model: 模型
   lang_zh: 汉语
   lang_en: 英语
   writer: 编写AI
@@ -163,6 +167,8 @@ template_modal:
   convert_carried_ai_code: AI 转写的模板代码
   convert_carried_label: "将携带："
   convert_dropped_label: "不会携带的语言专属特殊规则："
+  convert_list_separator: "、"
+  convert_dropped_separator: "；"
   convert_carried_constraints: 音节约束（按映射转换）
   convert_carried_multiple_kinds: 多重约束（任一满足即可）
   convert_carried_rhyme: 押韵韵式
@@ -233,6 +239,7 @@ toast:
   accept_success: 诗歌定稿完成！感谢使用 StanzaWeaver。
   config_saved: 配置已保存
   empty_name: 请输入模板名称
+  context_capacity_invalid: 上下文容量必须是 20 到 5000 之间的整数
   error_default: 发生错误
 
 status:

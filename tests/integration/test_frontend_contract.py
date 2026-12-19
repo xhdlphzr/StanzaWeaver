@@ -79,7 +79,9 @@ def test_update_modal_uses_one_self_update_button() -> None:
     assert "update.release_page" not in modal
     assert "update.download" not in modal
 
-    update_js = _section("function renderUpdateInfo(data)", "function checkUpdates(")
+    update_js = _section(
+        "function renderUpdateInfo(data, keepConfirmation)", "function checkUpdates("
+    )
     assert "window.open" not in update_js
     assert "release_page" not in update_js
     assert '"/api/update/install"' in update_js
@@ -210,3 +212,154 @@ def test_refine_snapshots_use_template_centering_and_manual_status() -> None:
     assert "templateCentered(getSelectedTemplate())" in HTML
     assert 'round.status === "manual"\n            ? "success"' in HTML
     assert '? t("steps.manual_edit_label")\n            : round.content' in HTML
+
+
+def test_unsigned_prompt_keeps_confirmation_state_across_modal_render() -> None:
+    """Reopening the update modal cannot clear an active unsigned confirmation."""
+    assert "function renderUpdateInfo(data, keepConfirmation)" in HTML
+    assert "if (!keepConfirmation) UPDATE_NEEDS_CONFIRM = false;" in HTML
+    assert "renderUpdateInfo(UPDATE_INFO, true)" in HTML
+    updates = _section("function checkUpdates(silent)", "function initUpdateUI()")
+    assert "if (UPDATE_NEEDS_CONFIRM) return;" in updates
+
+
+def test_cancel_before_reinstall_is_serialized() -> None:
+    """A new install waits for an in-flight cancellation of the old payload."""
+    assert "var UPDATE_CANCEL_PROMISE = null;" in HTML
+    start = _section("function startUpdate()", "function checkUpdateResult()")
+    assert "if (UPDATE_CANCEL_PROMISE) {" in start
+    assert "UPDATE_CANCEL_PROMISE.then(function () {" in start
+    close = _section("function closeUpdateModal()", "var UPDATE_POLLING")
+    assert "UPDATE_CANCEL_PROMISE = fetch(" in close
+
+
+def test_update_modal_backdrop_uses_cancel_aware_close() -> None:
+    """The generic backdrop handler routes update-modal closes via cancel logic."""
+    generic = _section(
+        'document.addEventListener("click", function (e) {',
+        "function escapeHtml(str)",
+    )
+    assert (
+        'if (e.target.id === "update-modal") {\n            closeUpdateModal();'
+        in generic
+    )
+
+
+def test_reopening_update_modal_during_install_preserves_progress() -> None:
+    """Opening while polling does not overwrite status or re-enable install."""
+    opening = _section("function openUpdateModal()", "function closeUpdateModal()")
+    assert "if (UPDATE_POLLING) {" in opening
+    assert "setUpdateButtonEnabled(false);" in opening
+    assert (
+        "if (UPDATE_POLLING) {\n          setUpdateButtonEnabled(false);\n          return;\n        }"
+        in opening
+    )
+
+
+def test_early_llm_status_and_socket_errors_wait_for_translations() -> None:
+    """Pre-i18n status and socket errors are replayed once translations load."""
+    assert "var I18N_READY = false;" in HTML
+    assert "var PENDING_CONNECT_ERROR = false;" in HTML
+    assert "var PENDING_LLM_STATUS = null;" in HTML
+    assert "if (!I18N_READY) {\n          PENDING_CONNECT_ERROR = true;" in HTML
+    assert "if (PENDING_LLM_STATUS) {" in HTML
+    status = _section("function updateLLMStatus(data)", "function manualPing()")
+    assert "if (!I18N_READY) {\n          PENDING_LLM_STATUS = data;" in status
+
+
+def test_reopening_settings_resets_password_fields_to_hidden() -> None:
+    """Previously toggled API keys return to password inputs on each open."""
+    opening = _section("function openConfig()", "function closeConfig()")
+    assert 'querySelectorAll("#config-modal .password-field input")' in opening
+    assert 'input.type = "password";' in opening
+    assert "syncPasswordToggle(button, input, true);" in opening
+
+
+def test_history_uses_topic_and_template_captured_at_generation_start() -> None:
+    """Editing inputs mid-run must not change the saved history metadata."""
+    assert 'let REQUEST_TOPIC = "";' in HTML
+    assert 'let REQUEST_TEMPLATE_NAME = "";' in HTML
+    start = _section("function startGenerate()", "function applyMode()")
+    assert "REQUEST_TOPIC = topic;" in start
+    assert "REQUEST_TEMPLATE_NAME =" in start
+    done = _section("function handleDone(data)", "var APP_VERSION")
+    assert "const topic = REQUEST_TOPIC;" in done
+    assert 'document.getElementById("topic").value' not in done
+    sequence_done = _section(
+        "function handleSequenceDone(data)", "function handleError"
+    )
+    assert "const topic = REQUEST_TOPIC;" in sequence_done
+
+
+def test_context_capacity_is_validated_before_saving() -> None:
+    """Settings rejects non-integers/out-of-range capacity instead of defaulting."""
+    save = _section("function saveConfig()", "function copyPoem()")
+    assert "/^\\d+$/.test(capacityText)" in save
+    assert "contextCapacity < 20" in save
+    assert "contextCapacity > 5000" in save
+    assert "context_capacity: contextCapacity," in save
+    assert "parseInt(" not in save.split("context_capacity:", 1)[1]
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            Path(__file__)
+            .resolve()
+            .parents[2]
+            .joinpath("i18n", f"{lang}.yaml")
+            .read_text(encoding="utf-8")
+        )
+        assert data["toast"]["context_capacity_invalid"]
+
+
+def test_reopening_or_switching_template_editor_keeps_custom_code() -> None:
+    """Reopening the editor or loading metadata must not clear typed code."""
+    refresh = _section("function refreshTplEditor()", "function createTemplate()")
+    assert 'cmEditor.setValue("")' not in refresh
+    assert 'cmEditor.setOption("placeholder", templateCodeHint(lang));' in refresh
+    create = _section("function createTemplate()", "</script>")
+    assert (
+        'if (resp.status === "ok") {\n              if (cmEditor) cmEditor.setValue("");'
+        in create
+    )
+
+
+def test_conversion_report_only_claims_constraints_when_present() -> None:
+    """The source conversion preview detects actual constraint values."""
+    report = _section(
+        "function renderSourceConvertReport(item)",
+        "function handleBaseTemplateChange()",
+    )
+    assert "var entries = collectSourceValues(item);" in report
+    assert 'if (entries.length) carried.push("constraints");' in report
+    assert 'var carried = ["constraints"];' not in report
+
+
+def test_frontend_low_priority_robustness_and_localization() -> None:
+    """Guards double submits, bounds sequence count, and localizes labels."""
+    create = _section("function createTemplate()", "</script>")
+    assert "if (TEMPLATE_CREATE_PENDING) return;" in create
+    assert "TEMPLATE_CREATE_PENDING = true;" in create
+    assert ".finally(function () {" in create
+    ping = _section("function manualPing()", "function startGenerate()")
+    assert ".catch(function () {" in ping
+    count = _section(
+        "function clampSequenceCount()", "function rebuildSequenceMeters()"
+    )
+    assert "Math.min(20, Math.max(1, count))" in count
+    for key in ("base_url", "api_key", "model"):
+        assert f'data-i18n="config_modal.{key}"' in HTML
+    assert 'data-i18n="config_modal.base_url"' in HTML
+    assert 't("template_modal.convert_list_separator")' in HTML
+    assert 't("template_modal.convert_dropped_separator")' in HTML
+    assert "formatPoemBookTitle(" in HTML
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            Path(__file__)
+            .resolve()
+            .parents[2]
+            .joinpath("i18n", f"{lang}.yaml")
+            .read_text(encoding="utf-8")
+        )
+        assert data["sequence"]["title_format"]
+        assert data["template_modal"]["convert_list_separator"]
+        for key in ("base_url", "api_key", "model"):
+            assert data["config_modal"][key]

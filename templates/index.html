@@ -11,6 +11,9 @@
     <link rel="stylesheet" href="/static/style.css" />
     <script>
       var I18N = {};
+      var I18N_READY = false;
+      var PENDING_CONNECT_ERROR = false;
+      var PENDING_LLM_STATUS = null;
       var CURRENT_LANG = "en";
       function t(key, args) {
         var parts = key.split(".");
@@ -155,6 +158,7 @@
                 class="sequence-count"
                 type="number"
                 min="1"
+                max="20"
                 value="3"
               />
               <label data-i18n="sequence.meter_mode_label">格律</label>
@@ -329,21 +333,48 @@
           ></div>
         </div>
         <div class="config-group">
-          <label>Base URL <input type="text" id="cfg-writer-url" /></label>
-          <label>API Key <input type="password" id="cfg-writer-key" /></label>
-          <label>Model <input type="text" id="cfg-writer-model" /></label>
+          <label
+            ><span data-i18n="config_modal.base_url">Base URL</span>
+            <input type="text" id="cfg-writer-url" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.api_key">API Key</span>
+            <input type="password" id="cfg-writer-key" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.model">Model</span>
+            <input type="text" id="cfg-writer-model" /></label
+          >
         </div>
         <div class="config-group">
           <h3 data-i18n="config_modal.checker">检查AI</h3>
-          <label>Base URL <input type="text" id="cfg-checker-url" /></label>
-          <label>API Key <input type="password" id="cfg-checker-key" /></label>
-          <label>Model <input type="text" id="cfg-checker-model" /></label>
+          <label
+            ><span data-i18n="config_modal.base_url">Base URL</span>
+            <input type="text" id="cfg-checker-url" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.api_key">API Key</span>
+            <input type="password" id="cfg-checker-key" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.model">Model</span>
+            <input type="text" id="cfg-checker-model" /></label
+          >
         </div>
         <div class="config-group">
           <h3 data-i18n="config_modal.editor">模板AI</h3>
-          <label>Base URL <input type="text" id="cfg-editor-url" /></label>
-          <label>API Key <input type="password" id="cfg-editor-key" /></label>
-          <label>Model <input type="text" id="cfg-editor-model" /></label>
+          <label
+            ><span data-i18n="config_modal.base_url">Base URL</span>
+            <input type="text" id="cfg-editor-url" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.api_key">API Key</span>
+            <input type="password" id="cfg-editor-key" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.model">Model</span>
+            <input type="text" id="cfg-editor-model" /></label
+          >
         </div>
         <div class="modal-actions">
           <button
@@ -747,6 +778,10 @@
       const CSRF_TOKEN = "{{ csrf_token }}";
       const socket = io({ auth: { csrf_token: CSRF_TOKEN } });
       socket.on("connect_error", function () {
+        if (!I18N_READY) {
+          PENDING_CONNECT_ERROR = true;
+          return;
+        }
         if (typeof showToast === "function") {
           showToast(
             typeof t === "function"
@@ -763,6 +798,8 @@
       let isSequenceGenerating = false;
       let isPaused = false;
       let pauseTransitioning = false;
+      let REQUEST_TOPIC = "";
+      let REQUEST_TEMPLATE_NAME = "";
       let lastTitle = "";
       let llmDisabled = true;
       let llmConnected = false;
@@ -821,11 +858,21 @@
           })
           .then(function (data) {
             I18N = data;
+            I18N_READY = true;
             STEP_NAMES[1] = t("steps.step1_description");
             STEP_NAMES[2] = t("steps.step2_draft");
             STEP_NAMES[3] = t("steps.step3_refine");
             STEP_NAMES[4] = t("steps.step4_check");
             applyI18N();
+            if (PENDING_LLM_STATUS) {
+              var pendingStatus = PENDING_LLM_STATUS;
+              PENDING_LLM_STATUS = null;
+              updateLLMStatus(pendingStatus);
+            }
+            if (PENDING_CONNECT_ERROR) {
+              PENDING_CONNECT_ERROR = false;
+              showToast(t("socket_connect_error"), "error");
+            }
             loadTemplates();
             initUpdateUI();
           });
@@ -1571,6 +1618,10 @@
       }
 
       function updateLLMStatus(data) {
+        if (!I18N_READY) {
+          PENDING_LLM_STATUS = data;
+          return;
+        }
         var dot = document.getElementById("llm-status-dot");
         var text = document.getElementById("llm-status-text");
         var checking =
@@ -1604,6 +1655,9 @@
           })
           .then(function (data) {
             updateLLMStatus(data);
+          })
+          .catch(function () {
+            showToast(t("status.connection_failed"), "error");
           });
       }
 
@@ -1661,6 +1715,8 @@
           lastFormatted = "";
           currentStep = "";
           renderedSeqs.clear();
+          REQUEST_TOPIC = topic;
+          REQUEST_TEMPLATE_NAME = t("sequence.history_label");
           socket.emit("generate_sequence", {
             topic: topic,
             template_keys: templateKeys,
@@ -1692,6 +1748,12 @@
         lastFormatted = "";
         currentStep = "";
         renderedSeqs.clear();
+        REQUEST_TOPIC = topic;
+        var selectedTemplate = document.getElementById("template-select");
+        REQUEST_TEMPLATE_NAME =
+          (selectedTemplate.selectedOptions[0] &&
+            selectedTemplate.selectedOptions[0].textContent) ||
+          templateKey;
 
         socket.emit("generate", { topic: topic, template_key: templateKey });
       }
@@ -1725,8 +1787,8 @@
         const el = document.getElementById("sequence-count");
         let count = parseInt(el.value, 10);
         if (isNaN(count)) count = 3;
-        count = Math.max(1, count);
-        el.value = count;
+        count = Math.min(20, Math.max(1, count));
+        el.value = String(count);
         return count;
       }
 
@@ -2348,10 +2410,8 @@
 
         if (data.checker_pass) {
           const poemText = data.formatted_poem || poem.join("\n");
-          const topic = document.getElementById("topic").value;
-          const tmplName =
-            document.getElementById("template-select").selectedOptions[0]
-              .textContent;
+          const topic = REQUEST_TOPIC;
+          const tmplName = REQUEST_TEMPLATE_NAME;
           fetch("/api/history", {
             method: "POST",
             headers: Object.assign(
@@ -2367,12 +2427,16 @@
         }
       }
 
+      function formatPoemBookTitle(title) {
+        return t("sequence.title_format", { title: title || "" });
+      }
+
       function renderSequencePoems(data) {
         const display = document.getElementById("poem-display");
         display.innerHTML = "";
         delete display.dataset.poemRenderKey;
         display.appendChild(
-          buildPoemTitle("\u300a" + (data.title || "") + "\u300b", true),
+          buildPoemTitle(formatPoemBookTitle(data.title || ""), true),
         );
         (data.poems || []).forEach(function (p) {
           const wrap = document.createElement("div");
@@ -2381,7 +2445,7 @@
           const parts = splitFormattedTitle(p.formatted_poem, poemTitle);
           if (poemTitle) {
             wrap.appendChild(
-              buildPoemTitle("\u300a" + poemTitle + "\u300b", p.centered),
+              buildPoemTitle(formatPoemBookTitle(poemTitle), p.centered),
             );
           }
           let body = parts.body;
@@ -2415,9 +2479,9 @@
           row.innerHTML =
             '<span class="sequence-poem-index">' +
             (i + 1) +
-            '</span><span class="sequence-poem-name">\u300a' +
-            escapeHtml(p.title || p.planned_title || "") +
-            '\u300b</span><span class="sequence-poem-tpl">' +
+            '</span><span class="sequence-poem-name">' +
+            escapeHtml(formatPoemBookTitle(p.title || p.planned_title || "")) +
+            '</span><span class="sequence-poem-tpl">' +
             escapeHtml(p.template_key || "") +
             '</span><span class="sequence-poem-flag">' +
             flag +
@@ -2454,12 +2518,12 @@
         document.getElementById("tool-status").classList.add("hidden");
         document.getElementById("feedback-section").classList.add("hidden");
         if (data.ok) {
-          const topic = document.getElementById("topic").value;
+          const topic = REQUEST_TOPIC;
           const parts = (data.poems || []).map(function (p) {
-            return "\u300a" + (p.title || "") + "\u300b\n" + (p.formatted_poem || "");
+            return formatPoemBookTitle(p.title || "") + "\n" + (p.formatted_poem || "");
           });
           const poemText =
-            "\u300a" + (data.title || "") + "\u300b\n\n" + parts.join("\n\n");
+            formatPoemBookTitle(data.title || "") + "\n\n" + parts.join("\n\n");
           fetch("/api/history", {
             method: "POST",
             headers: Object.assign(
@@ -2493,9 +2557,9 @@
         el.classList.toggle("error", !!isError);
       }
 
-      function renderUpdateInfo(data) {
+      function renderUpdateInfo(data, keepConfirmation) {
         UPDATE_INFO = data;
-        UPDATE_NEEDS_CONFIRM = false;
+        if (!keepConfirmation) UPDATE_NEEDS_CONFIRM = false;
         APP_VERSION = data.current_version || APP_VERSION;
         document.getElementById("update-current").textContent = t(
           "update.current",
@@ -2534,26 +2598,38 @@
 
       function openUpdateModal() {
         document.getElementById("update-modal").classList.remove("hidden");
+        if (UPDATE_POLLING) {
+          setUpdateButtonEnabled(false);
+          return;
+        }
         document.getElementById("update-current").textContent = t(
           "update.current",
           { version: APP_VERSION || "..." },
         );
-        if (UPDATE_INFO) renderUpdateInfo(UPDATE_INFO);
+        if (UPDATE_INFO) renderUpdateInfo(UPDATE_INFO, true);
       }
 
       function closeUpdateModal() {
         if (UPDATE_NEEDS_CONFIRM && !UPDATE_POLLING) {
           resetUpdateAction();
-          fetch("/api/update/install/cancel", {
+          UPDATE_CANCEL_PROMISE = fetch("/api/update/install/cancel", {
             method: "POST",
             headers: csrfHeaders(),
-          }).catch(function () {});
+          })
+            .then(function (r) {
+              return r.json();
+            })
+            .catch(function () {})
+            .then(function () {
+              UPDATE_CANCEL_PROMISE = null;
+            });
         }
         document.getElementById("update-modal").classList.add("hidden");
       }
 
       var UPDATE_POLLING = false;
       var UPDATE_NEEDS_CONFIRM = false;
+      var UPDATE_CANCEL_PROMISE = null;
 
       function setUpdateButtonEnabled(enabled) {
         var btn = document.getElementById("btn-update-open");
@@ -2584,7 +2660,6 @@
 
       function showUnsignedUpdatePrompt(data) {
         UPDATE_POLLING = false;
-        UPDATE_NEEDS_CONFIRM = true;
         var modal = document.getElementById("update-modal");
         if (modal.classList.contains("hidden")) {
           if (UPDATE_INFO) {
@@ -2598,6 +2673,7 @@
             setUpdateStatus(t("update.checking"), false);
           }
         }
+        UPDATE_NEEDS_CONFIRM = true;
         var btn = document.getElementById("btn-update-open");
         btn.classList.remove("hidden");
         btn.disabled = false;
@@ -2638,6 +2714,13 @@
 
       function startUpdate() {
         if (UPDATE_POLLING) return;
+        if (UPDATE_CANCEL_PROMISE) {
+          setUpdateButtonEnabled(false);
+          UPDATE_CANCEL_PROMISE.then(function () {
+            startUpdate();
+          });
+          return;
+        }
         if (!UPDATE_NEEDS_CONFIRM && (!UPDATE_INFO || !UPDATE_INFO.can_update)) {
           setUpdateStatus(t("update.unavailable"), true);
           return;
@@ -2756,6 +2839,7 @@
               }
               return;
             }
+            if (UPDATE_NEEDS_CONFIRM) return;
             renderUpdateInfo(data);
           })
           .catch(function () {
@@ -2783,6 +2867,13 @@
       }
 
       function openConfig() {
+        document
+          .querySelectorAll("#config-modal .password-field input")
+          .forEach(function (input) {
+            input.type = "password";
+            var button = input.parentNode.querySelector(".password-toggle");
+            if (button) syncPasswordToggle(button, input, true);
+          });
         fetch("/api/config", { headers: csrfHeaders() })
           .then((r) => r.json())
           .then((cfg) => {
@@ -2833,6 +2924,18 @@
       }
 
       function saveConfig() {
+        const capacityText = String(
+          document.getElementById("cfg-context-capacity").value,
+        ).trim();
+        const contextCapacity = Number(capacityText);
+        if (
+          !/^\d+$/.test(capacityText) ||
+          contextCapacity < 20 ||
+          contextCapacity > 5000
+        ) {
+          showToast(t("toast.context_capacity_invalid"), "error");
+          return;
+        }
         const data = {
           writer: {
             base_url: document.getElementById("cfg-writer-url").value,
@@ -2852,11 +2955,7 @@
           github_token: document.getElementById("cfg-github-token").value,
           update_channel: document.getElementById("cfg-update-channel").value,
           language: document.getElementById("cfg-language").value,
-          context_capacity:
-            parseInt(
-              document.getElementById("cfg-context-capacity").value,
-              10,
-            ) || 200,
+          context_capacity: contextCapacity,
         };
         var prevLang = CURRENT_LANG;
         fetch("/api/config", {
@@ -3225,7 +3324,11 @@
           e.target.classList.contains("modal") &&
           !e.target.classList.contains("hidden")
         ) {
-          e.target.classList.add("hidden");
+          if (e.target.id === "update-modal") {
+            closeUpdateModal();
+          } else {
+            e.target.classList.add("hidden");
+          }
         }
       });
 
@@ -3238,6 +3341,7 @@
       let cmEditor = null;
 
       var TPL_META = null;
+      var TEMPLATE_CREATE_PENDING = false;
       var TPL_META_DEFAULT = {
         zh: { attribute: "tone", values: ["平", "仄"], helpers: [] },
         en: { attribute: "stress", values: ["light", "heavy"], helpers: [] },
@@ -3784,7 +3888,7 @@
             carriedDiv.className = "convert-report-line convert-report-carried";
             carriedDiv.textContent =
               t("template_modal.convert_carried_label") +
-              carriedTexts.join("、");
+              carriedTexts.join(t("template_modal.convert_list_separator"));
             box.appendChild(carriedDiv);
             hasContent = true;
           }
@@ -3793,7 +3897,8 @@
           var droppedDiv = document.createElement("div");
           droppedDiv.className = "convert-report-line convert-report-dropped";
           droppedDiv.textContent =
-            t("template_modal.convert_dropped_label") + dropped.join("；");
+            t("template_modal.convert_dropped_label") +
+            dropped.join(t("template_modal.convert_dropped_separator"));
           box.appendChild(droppedDiv);
           hasContent = true;
         }
@@ -3805,9 +3910,12 @@
           renderConvertReport([], []);
           return;
         }
-        var carried = ["constraints"];
+        var entries = collectSourceValues(item);
+        var carried = [];
+        if (entries.length) carried.push("constraints");
         var tables = item.syllable_constraint_alternatives;
-        if (Array.isArray(tables) && tables.length > 1) carried.push("multiple_kinds");
+        if (entries.length && Array.isArray(tables) && tables.length > 1)
+          carried.push("multiple_kinds");
         if (item.rhyme_scheme) carried.push("rhyme");
         if (item.custom_code) carried.push("custom_code");
         if (item.structural_rules) {
@@ -4323,7 +4431,6 @@
           });
         } else {
           cmEditor.setOption("placeholder", templateCodeHint(lang));
-          cmEditor.setValue("");
         }
         renderSyllableTables();
         renderRhymeLines();
@@ -4333,6 +4440,7 @@
       }
 
       function createTemplate() {
+        if (TEMPLATE_CREATE_PENDING) return;
         const name = document.getElementById("tmpl-name").value.trim();
         if (!name) {
           showToast(t("toast.empty_name"), "warning");
@@ -4356,6 +4464,7 @@
           "tmpl-rhyme-distinct",
         ).checked;
 
+        TEMPLATE_CREATE_PENDING = true;
         fetch("/api/templates/custom", {
           method: "POST",
           headers: Object.assign(
@@ -4384,9 +4493,16 @@
           .then(function (resp) {
             showToast(resp.message, resp.status === "ok" ? "success" : "error");
             if (resp.status === "ok") {
+              if (cmEditor) cmEditor.setValue("");
               closeTemplateModal();
               loadTemplates();
             }
+          })
+          .catch(function () {
+            showToast(t("toast.error_default"), "error");
+          })
+          .finally(function () {
+            TEMPLATE_CREATE_PENDING = false;
           });
       }
     </script>

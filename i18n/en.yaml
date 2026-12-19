@@ -46,6 +46,7 @@ sequence:
   uniform_label: Meter for all
   per_label: Meter per poem
   poem_ordinal: "Poem {n}"
+  title_format: "{title}"
 
 editor:
   open: Edit poem
@@ -112,6 +113,9 @@ config_modal:
   update_channel_hint: "Stable only notifies final releases; Prerelease also includes alpha/beta/rc/pre builds"
   context_capacity: "Search context capacity"
   context_capacity_hint: "Candidate context capacity fetched for semantic word search and reranking (20–5000, default 200)"
+  base_url: Base URL
+  api_key: API Key
+  model: Model
   lang_zh: Chinese
   lang_en: English
   writer: Writer AI
@@ -163,6 +167,8 @@ template_modal:
   convert_carried_ai_code: AI-rewritten template code
   convert_carried_label: "Carried over: "
   convert_dropped_label: "Language-specific special rules NOT carried over: "
+  convert_list_separator: ", "
+  convert_dropped_separator: "; "
   convert_carried_constraints: syllable constraints (mapped)
   convert_carried_multiple_kinds: multiple constraint variants (any one suffices)
   convert_carried_rhyme: rhyme scheme
@@ -233,6 +239,7 @@ toast:
   accept_success: Poem finalized! Thank you for using StanzaWeaver.
   config_saved: Configuration saved
   empty_name: Please enter a template name
+  context_capacity_invalid: Context capacity must be an integer between 20 and 5000
   error_default: An error occurred
 
 status:

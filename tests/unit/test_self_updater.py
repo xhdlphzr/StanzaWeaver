@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
@@ -210,6 +211,11 @@ def test_prepare_update_windows_downloads_checksummed_installer(
     updates_dir = tmp_path / "updates"
     stale = updates_dir / "update-old"
     stale.mkdir(parents=True)
+    old = time.time() - 2 * 24 * 60 * 60
+    os.utime(stale, (old, old))
+    active = updates_dir / "update-active"
+    active.mkdir()
+    (active / "staged.msi").write_bytes(b"still in use")
     unrelated = updates_dir / "keep.txt"
     unrelated.write_text("keep", encoding="utf-8")
     info = _update_info("Windows", [_asset(name, data)])
@@ -227,6 +233,7 @@ def test_prepare_update_windows_downloads_checksummed_installer(
     assert progress[-1] == (len(data), len(data), name)
     assert opener.requests == [checksum_url, BASE + name]
     assert not stale.exists()
+    assert (active / "staged.msi").read_bytes() == b"still in use"
     assert unrelated.exists()
 
 
@@ -957,3 +964,37 @@ def test_verify_prepared_rejects_empty_or_unknown(tmp_path: Path) -> None:
         self_updater.verify_prepared({"platform": "Windows", "paths": []})
     with pytest.raises(self_updater.UpdateInstallError, match="not supported"):
         self_updater.verify_prepared({"platform": "FreeBSD", "paths": [tmp_path / "x"]})
+
+
+def test_prepare_update_ignores_unreadable_stale_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory that vanishes/raises during stats does not abort preparation."""
+    name = "StanzaWeaver-Windows-1.2.3.msi"
+    data = b"payload"
+    checksum_url = BASE + "SHA256SUMS-Windows"
+    opener = _opener(
+        {
+            checksum_url: f"{_digest(data)}  {name}\n".encode(),
+            BASE + name: data,
+        }
+    )
+    updates_dir = tmp_path / "updates"
+    updates_dir.mkdir()
+    bad = updates_dir / "update-unreadable"
+    bad.mkdir()
+    original = Path.stat
+
+    def _stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == bad:
+            raise OSError("gone")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", _stat)
+    prepared = self_updater.prepare_update(
+        _update_info("Windows", [_asset(name, data)]),
+        updates_dir=updates_dir,
+        opener=opener,
+    )
+    assert prepared["version"] == "1.2.3"
+    assert bad.exists()
