@@ -453,7 +453,9 @@ def test_setup_logging_falls_back_when_file_handler_fails(
     def _deny(*_args: Any, **_kwargs: Any) -> Any:
         raise OSError("cannot open log file")
 
-    monkeypatch.setattr("logging.handlers.RotatingFileHandler", _deny)
+    monkeypatch.setattr(
+        logging_setup_module, "_SecureRotatingFileHandler", _deny
+    )
     logger = logging_setup_module.setup_logging(logs_dir=logs_dir)
     assert logger.name == "stanzaweaver"
     assert logging_setup_module._configured is True
