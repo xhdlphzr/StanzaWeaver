@@ -246,3 +246,14 @@ def test_reopening_update_modal_during_install_preserves_progress() -> None:
     assert "if (UPDATE_POLLING) {" in opening
     assert "setUpdateButtonEnabled(false);" in opening
     assert "if (UPDATE_POLLING) {\n          setUpdateButtonEnabled(false);\n          return;\n        }" in opening
+
+
+def test_early_llm_status_and_socket_errors_wait_for_translations() -> None:
+    """Pre-i18n status and socket errors are replayed once translations load."""
+    assert "var I18N_READY = false;" in HTML
+    assert "var PENDING_CONNECT_ERROR = false;" in HTML
+    assert "var PENDING_LLM_STATUS = null;" in HTML
+    assert "if (!I18N_READY) {\n          PENDING_CONNECT_ERROR = true;" in HTML
+    assert "if (PENDING_LLM_STATUS) {" in HTML
+    status = _section("function updateLLMStatus(data)", "function manualPing()")
+    assert "if (!I18N_READY) {\n          PENDING_LLM_STATUS = data;" in status

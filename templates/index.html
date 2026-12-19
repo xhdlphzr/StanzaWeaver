@@ -11,6 +11,9 @@
     <link rel="stylesheet" href="/static/style.css" />
     <script>
       var I18N = {};
+      var I18N_READY = false;
+      var PENDING_CONNECT_ERROR = false;
+      var PENDING_LLM_STATUS = null;
       var CURRENT_LANG = "en";
       function t(key, args) {
         var parts = key.split(".");
@@ -747,6 +750,10 @@
       const CSRF_TOKEN = "{{ csrf_token }}";
       const socket = io({ auth: { csrf_token: CSRF_TOKEN } });
       socket.on("connect_error", function () {
+        if (!I18N_READY) {
+          PENDING_CONNECT_ERROR = true;
+          return;
+        }
         if (typeof showToast === "function") {
           showToast(
             typeof t === "function"
@@ -821,11 +828,21 @@
           })
           .then(function (data) {
             I18N = data;
+            I18N_READY = true;
             STEP_NAMES[1] = t("steps.step1_description");
             STEP_NAMES[2] = t("steps.step2_draft");
             STEP_NAMES[3] = t("steps.step3_refine");
             STEP_NAMES[4] = t("steps.step4_check");
             applyI18N();
+            if (PENDING_LLM_STATUS) {
+              var pendingStatus = PENDING_LLM_STATUS;
+              PENDING_LLM_STATUS = null;
+              updateLLMStatus(pendingStatus);
+            }
+            if (PENDING_CONNECT_ERROR) {
+              PENDING_CONNECT_ERROR = false;
+              showToast(t("socket_connect_error"), "error");
+            }
             loadTemplates();
             initUpdateUI();
           });
@@ -1571,6 +1588,10 @@
       }
 
       function updateLLMStatus(data) {
+        if (!I18N_READY) {
+          PENDING_LLM_STATUS = data;
+          return;
+        }
         var dot = document.getElementById("llm-status-dot");
         var text = document.getElementById("llm-status-text");
         var checking =
