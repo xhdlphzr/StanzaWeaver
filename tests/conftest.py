@@ -78,6 +78,14 @@ def _isolate_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     config_module.reset_config()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_dataset_hashes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep fake urlopen fixtures working while hash verification has its own tests."""
+    from src.knowledge import importer
+
+    monkeypatch.setattr(importer, "_active_sha256", {})
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _seed_offline_cmudict() -> None:
     """Session-scoped fixture: seed a few CMUdict entries offline."""

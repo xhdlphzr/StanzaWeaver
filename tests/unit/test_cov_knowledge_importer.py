@@ -51,7 +51,19 @@ def _urlopen_returning(data: bytes) -> mock.MagicMock:
 
     """
     resp = mock.MagicMock()
-    resp.read.return_value = data
+    position = 0
+
+    def _read(size: int = -1) -> bytes:
+        """Return successive chunks and then EOF (like a real response)."""
+        nonlocal position
+        if position >= len(data):
+            return b""
+        end = len(data) if size < 0 else position + size
+        chunk = data[position:end]
+        position += len(chunk)
+        return chunk
+
+    resp.read.side_effect = _read
     cm = mock.MagicMock()
     cm.__enter__.return_value = resp
     cm.__exit__.return_value = False

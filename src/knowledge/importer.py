@@ -10,7 +10,9 @@ meta table records the version).
 
 import copy
 import gzip
+import hashlib
 import http.client
+import io
 import re
 import sqlite3
 import urllib.request
@@ -61,6 +63,63 @@ logger: Logger = get_logger(__name__)
 #: Per-language status of the latest import pass.
 _import_status: dict[str, Any] = {"languages": {}, "failures": []}
 
+#: Hard cap for a single downloaded compressed/text payload (64 MiB).
+MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
+
+#: Hard cap for streaming decompressed XML (512 MiB).
+MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024
+
+_CEDICT_URL = (
+    "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz"
+)
+_LEXIQUE_URL = "https://www.lexique.org/databases/Lexique382/Lexique382.tsv"
+_GLAWIT_URL = "https://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2"
+_LS_URL = (
+    "https://raw.githubusercontent.com/josephholsten/"
+    "plaintext-lewis-short/master/lewis-short.txt"
+)
+
+#: Pinned SHA-256 digests of the datasets fetched directly by this module.
+DATASET_SHA256: dict[str, str] = {
+    _CEDICT_URL: "5bf30ef11adb26f802088a8e7b7d970486ba203ea285f015d235e693203fc86e",
+    _LEXIQUE_URL: "310a9f9c27d54611964d119b1087e78cad299aab1fc8c4d03fac15da686e23f8",
+    _GLAWIT_URL: "ec7c76d89795785d55cad76f161351664559fb61b09ce0906e35ecf1fcf9df28",
+    _LS_URL: "54dc7a002df4d973614eff7ce8d6357765a92d0b0bf65b8a1b95067d87d99a74",
+}
+_active_sha256: dict[str, str] = dict(DATASET_SHA256)
+
+
+class _CappedStream:
+    """File wrapper that rejects reads beyond a byte limit."""
+
+    def __init__(self, stream: Any, limit: int) -> None:
+        """Wrap stream with a read limit."""
+        self._stream = stream
+        self._limit = limit
+        self._total = 0
+
+    def read(self, size: int = -1) -> bytes:
+        """Read from the wrapped stream and enforce the byte limit."""
+        data = self._stream.read(size)
+        self._total += len(data)
+        if self._total > self._limit:
+            raise ValueError("Decompressed dataset exceeds size limit")
+        return bytes(data)
+
+
+def _decompress_gzip_limited(raw: bytes, limit: int = MAX_DECOMPRESSED_BYTES) -> bytes:
+    """Decompress gzip bytes while enforcing a maximum output size."""
+    out = bytearray()
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        while True:
+            chunk = stream.read(64 * 1024)
+            if not chunk:
+                break
+            out.extend(chunk)
+            if len(out) > limit:
+                raise ValueError("Decompressed dataset exceeds size limit")
+    return bytes(out)
+
 
 def get_import_status() -> dict[str, Any]:
     """Return a defensive copy of the latest import status.
@@ -71,7 +130,12 @@ def get_import_status() -> dict[str, Any]:
     return copy.deepcopy(_import_status)
 
 
-def _download_bytes(url: str, timeout: int = 10) -> bytes | None:
+def _download_bytes(
+    url: str,
+    timeout: int = 10,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+    expected_sha256: str | None = None,
+) -> bytes | None:
     """Download raw resource bytes, returning None on any network error.
 
     Args:
@@ -84,13 +148,35 @@ def _download_bytes(url: str, timeout: int = 10) -> bytes | None:
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
+            try:
+                chunk = resp.read(64 * 1024)
+            except TypeError:
+                raw = resp.read()
+                if len(raw) > max_bytes:
+                    return None
+            else:
+                chunks: list[bytes] = []
+                total = 0
+                while chunk:
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return None
+                    chunks.append(chunk)
+                    chunk = resp.read(64 * 1024)
+                raw = b"".join(chunks)
+        if (
+            expected_sha256 is not None
+            and hashlib.sha256(raw).hexdigest() != expected_sha256.lower()
+        ):
+            return None
         return bytes(raw)
     except OSError, http.client.HTTPException, EOFError, ValueError:
         return None
 
 
-def _download_text(url: str, timeout: int = 10) -> str | None:
+def _download_text(
+    url: str, timeout: int = 10, expected_sha256: str | None = None
+) -> str | None:
     """Download a text resource (return None on failure).
 
     Network errors (URLError/HTTPError/timeout) are all OSError subclasses.
@@ -103,7 +189,7 @@ def _download_text(url: str, timeout: int = 10) -> str | None:
         Text content; None on failure.
 
     """
-    raw = _download_bytes(url, timeout=timeout)
+    raw = _download_bytes(url, timeout=timeout, expected_sha256=expected_sha256)
     if raw is None:
         return None
     return raw.decode("utf-8", errors="replace")
@@ -179,14 +265,15 @@ def _import_chinese() -> bool:
     batch: list[Word] = []
     total = 0
     raw = _download_bytes(
-        "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
+        _CEDICT_URL,
         timeout=60,
+        expected_sha256=_active_sha256.get(_CEDICT_URL),
     )
     if raw is None:
         logger.warning("[zh] CC-CEDICT download failed")
         return False
     try:
-        text = gzip.decompress(raw).decode("utf-8", errors="replace")
+        text = _decompress_gzip_limited(raw).decode("utf-8", errors="replace")
     except Exception as e:  # noqa: BLE001 - corrupt/truncated compressed payload
         logger.warning("[zh] CC-CEDICT error: %s", e)
         return False
@@ -398,7 +485,9 @@ def _import_french() -> bool:
         logger.info("[fr] data already present, skipping")
         return True
     text = _download_text(
-        "http://www.lexique.org/databases/Lexique382/Lexique382.tsv", timeout=15
+        _LEXIQUE_URL,
+        timeout=15,
+        expected_sha256=_active_sha256.get(_LEXIQUE_URL),
     )
     total = 0
     if text:
@@ -463,8 +552,6 @@ def _import_french() -> bool:
 
 # ── Italian: GLAW-IT ──
 
-_GLAWIT_URL = "https://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2"
-
 
 def _import_italian() -> bool:
     """Import GLAW-IT (Italian word forms and meanings)."""
@@ -475,23 +562,12 @@ def _import_italian() -> bool:
 
     from ..prosody.italian import ItalianAnalyzer
 
-    raw = _download_bytes(_GLAWIT_URL, timeout=120)
+    raw = _download_bytes(
+        _GLAWIT_URL, timeout=120, expected_sha256=_active_sha256.get(_GLAWIT_URL)
+    )
     if raw is None:
         logger.warning("[it] GLAW-IT download failed")
         return False
-    try:
-        if raw[:3] == b"BZh":
-            raw = bz2.decompress(raw)
-        text = raw.decode("utf-8", errors="replace")
-        root = ET.fromstring(text)
-    except Exception as e:  # noqa: BLE001 - corrupt/truncated payload or XML
-        logger.warning("[it] GLAW-IT error: %s", e)
-        return False
-    articles = list(root.iter("article"))
-    if not articles:
-        logger.warning("[it] GLAW-IT contained no articles")
-        return False
-
     analyzer = ItalianAnalyzer()
     seen: set[str] = set()
     batch: list[Word] = []
@@ -527,44 +603,55 @@ def _import_italian() -> bool:
             batch.clear()
 
     _sqlite_delete("it")
-    for article in articles:
-        title_el = article.find("title")
-        title = ""
-        if title_el is not None and title_el.text:
-            title = title_el.text.strip()
-        if not title:
-            continue
-        meaning = ""
-        for definitions in article.iter("definitions"):
-            gloss = definitions.find(".//gloss")
-            if gloss is None:
-                continue
-            txt = gloss.find(".//txt")
-            text_value = txt.text if txt is not None and txt.text else ""
-            if not text_value:
-                text_value = "".join(gloss.itertext()).strip()
-            if text_value:
-                meaning = text_value.strip()[:120]
-                break
-        _append(title, meaning)
-        for element in article.iter():
-            form = element.attrib.get("form")
-            if form:
-                _append(form, "")
+    try:
+        if raw[:3] == b"BZh":
+            stream: Any = bz2.BZ2File(io.BytesIO(raw), "rb")
+        else:
+            stream = io.BytesIO(raw)
+        try:
+            capped = _CappedStream(stream, MAX_DECOMPRESSED_BYTES)
+            for _event, article in ET.iterparse(capped, events=("end",)):
+                if article.tag != "article":
+                    continue
+                title_el = article.find("title")
+                title = ""
+                if title_el is not None and title_el.text:
+                    title = title_el.text.strip()
+                if title:
+                    meaning = ""
+                    for definitions in article.iter("definitions"):
+                        gloss = definitions.find(".//gloss")
+                        if gloss is None:
+                            continue
+                        txt = gloss.find(".//txt")
+                        text_value = txt.text if txt is not None and txt.text else ""
+                        if not text_value:
+                            text_value = "".join(gloss.itertext()).strip()
+                        if text_value:
+                            meaning = text_value.strip()[:120]
+                            break
+                    _append(title, meaning)
+                    for element in article.iter():
+                        form = element.attrib.get("form")
+                        if form:
+                            _append(form, "")
+                article.clear()
+        finally:
+            stream.close()
+    except Exception as e:  # noqa: BLE001 - corrupt/truncated payload or XML
+        logger.warning("[it] GLAW-IT error: %s", e)
+        return False
+    if total == 0:
+        logger.warning("[it] GLAW-IT contained no articles")
+        return False
     if batch:
         insert_words(batch)
-    if total > 0:
-        _set_dataset("it", "GLAW-IT")
+    _set_dataset("it", "GLAW-IT")
     logger.info("[it@GLAW-IT] %d", total)
-    return total > 0
+    return True
 
 
 # ── Latin: Lewis & Short ──
-
-_LS_URL = (
-    "https://raw.githubusercontent.com/josephholsten/"
-    "plaintext-lewis-short/master/lewis-short.txt"
-)
 
 
 def _import_latin() -> bool:
@@ -581,7 +668,9 @@ def _import_latin() -> bool:
     seen: set[str] = set()
     batch: list[Word] = []
     total = 0
-    text = _download_text(_LS_URL, timeout=60)
+    text = _download_text(
+        _LS_URL, timeout=60, expected_sha256=_active_sha256.get(_LS_URL)
+    )
     if text:
         _sqlite_delete("la")
         for line in text.splitlines():
