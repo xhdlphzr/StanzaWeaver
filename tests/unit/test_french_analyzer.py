@@ -17,8 +17,9 @@ def test_count_syllables_parle() -> None:
 def test_rhyme_key_parle() -> None:
     """Verify rhyme_key for "parle"."""
     a = FrenchAnalyzer()
-    # Once the final mute e is dropped, the rhyme tail is the last vowel nucleus a.
-    assert a.rhyme_key("parle") == "a"
+    # Once the final mute e is dropped, the pronounced coda "rl" belongs to
+    # the final rhyme tail.
+    assert a.rhyme_key("parle") == "arl"
 
 
 def test_count_syllables_bonjour() -> None:

@@ -76,6 +76,40 @@ _FR_DIGRAPHS: set[str] = {
 # Word-final silent consonants (ignored in French rhyme, e.g. s/t/x/p).
 _MUTE_FINALS: set[str] = set("stxp")
 
+#: Words where "ien" is pronounced as two syllables (cli-ent), not one nasal.
+_IEN_SPLIT_WORDS: frozenset[str] = frozenset(
+    {"client", "clients", "cliente", "clientes"}
+)
+
+#: Licit two-consonant French onsets; other clusters split between coda/onset.
+_FR_ONSETS: frozenset[str] = frozenset(
+    {
+        "bl",
+        "br",
+        "cl",
+        "cr",
+        "dr",
+        "fl",
+        "fr",
+        "gl",
+        "gr",
+        "pl",
+        "pr",
+        "tr",
+        "vr",
+        "ch",
+        "ph",
+        "gn",
+        "qu",
+        "gu",
+        "th",
+        "sp",
+        "st",
+        "sc",
+        "sq",
+    }
+)
+
 #: Common non-verb words ending in -ent whose final "en" is pronounced
 #: (comment, moment, adverbs in -ment, adjectives/nouns such as argent).
 #: Any other word ending in -ent is treated as a silent third-person plural
@@ -85,6 +119,7 @@ _PRONOUNCED_ENT_WORDS: frozenset[str] = frozenset(
         "absent",
         "accent",
         "accident",
+        "adolescent",
         "adjacent",
         "affluent",
         "agent",
@@ -103,6 +138,7 @@ _PRONOUNCED_ENT_WORDS: frozenset[str] = frozenset(
         "comment",
         "compétent",
         "concurrent",
+        "conséquent",
         "content",
         "continent",
         "département",
@@ -133,6 +169,7 @@ _PRONOUNCED_ENT_WORDS: frozenset[str] = frozenset(
         "grandement",
         "heureusement",
         "immédiatement",
+        "incident",
         "ingrédient",
         "instrument",
         "intelligent",
@@ -159,6 +196,7 @@ _PRONOUNCED_ENT_WORDS: frozenset[str] = frozenset(
         "pourcent",
         "précédent",
         "précisément",
+        "président",
         "présent",
         "principalement",
         "probablement",
@@ -167,6 +205,7 @@ _PRONOUNCED_ENT_WORDS: frozenset[str] = frozenset(
         "réellement",
         "résident",
         "sentiment",
+        "sergent",
         "serment",
         "seulement",
         "simplement",
@@ -175,6 +214,7 @@ _PRONOUNCED_ENT_WORDS: frozenset[str] = frozenset(
         "tellement",
         "totalement",
         "tourment",
+        "torrent",
         "traitement",
         "transparent",
         "urgent",
@@ -289,18 +329,36 @@ class FrenchAnalyzer(SyllableAnalyzer):
             List of syllables.
 
         """
+        if not nuclei:
+            return []
         attrs: dict[str, str] = {"tone": "", "stress": "", "length": ""}
-        syls: list[Syllable] = []
-        prev_end = 0
-        for idx, (start, end, nuc) in enumerate(nuclei):
-            next_start = nuclei[idx + 1][0] if idx + 1 < len(nuclei) else len(w)
-            onset = w[prev_end:start]
-            coda = w[end:next_start]
-            syls.append(
-                Syllable(onset=onset, nucleus=nuc, coda=coda, attributes=dict(attrs))
+        onsets = [""] * len(nuclei)
+        codas = [""] * len(nuclei)
+        onsets[0] = w[: nuclei[0][0]]
+        for idx in range(len(nuclei) - 1):
+            gap = w[nuclei[idx][1] : nuclei[idx + 1][0]]
+            coda, onset = self._split_gap(gap)
+            codas[idx] = coda
+            onsets[idx + 1] = onset
+        codas[-1] = w[nuclei[-1][1] :]
+        return [
+            Syllable(
+                onset=onsets[idx],
+                nucleus=nuc,
+                coda=codas[idx],
+                attributes=dict(attrs),
             )
-            prev_end = end
-        return syls
+            for idx, (_start, _end, nuc) in enumerate(nuclei)
+        ]
+
+    @staticmethod
+    def _split_gap(gap: str) -> tuple[str, str]:
+        """Split intervocalic consonants into previous coda and next onset."""
+        if not gap:
+            return "", ""
+        if len(gap) >= 2 and gap[-2:] in _FR_ONSETS:
+            return gap[:-2], gap[-2:]
+        return gap[:-1], gap[-1]
 
     def _apply_final_e(
         self, syls: list[Syllable], w: str, nuclei: list[tuple[int, int, str]]
@@ -335,6 +393,7 @@ class FrenchAnalyzer(SyllableAnalyzer):
             return syls
         if len(syls) == 1:
             return syls
+        syls[-2].coda += syls[-1].onset
         return syls[:-1]
 
     @staticmethod
@@ -379,14 +438,19 @@ class FrenchAnalyzer(SyllableAnalyzer):
         nuclei: list[tuple[int, int, str]] = []
         i = 0
         n = len(w)
+        split_ien = w in _IEN_SPLIT_WORDS
         while i < n:
             if _is_vowel(w[i]) and not self._is_silent_u(w, i):
                 matched: str | None = None
                 for length in (3, 2):
-                    if i + length <= n and w[i : i + length] in _FR_DIGRAPHS:
-                        matched = w[i : i + length]
-                        i += length
-                        break
+                    if i + length <= n:
+                        candidate = w[i : i + length]
+                        if candidate in _FR_DIGRAPHS and not (
+                            split_ien and candidate in ("ien", "ie")
+                        ):
+                            matched = candidate
+                            i += length
+                            break
                 if matched is None:
                     matched = w[i]
                     i += 1
@@ -433,7 +497,10 @@ class FrenchAnalyzer(SyllableAnalyzer):
         last = syls[-1]
         if last.nucleus == "?":
             return ""
-        return self._normalize_nucleus(last.nucleus)
+        coda = last.coda
+        while coda and coda[-1] in _MUTE_FINALS:
+            coda = coda[:-1]
+        return self._normalize_nucleus(last.nucleus) + coda
 
     def count_syllables_in_word(self, word: str) -> int:
         """Return the syllable count of a word.
@@ -482,6 +549,8 @@ class FrenchAnalyzer(SyllableAnalyzer):
         for w in words:
             syls = self._syllabify_word(w)
             if not syls:
+                continue
+            if len(syls) == 1 and syls[0].nucleus == "?":
                 continue
             if all_syls and syls:
                 prev = all_syls[-1]
