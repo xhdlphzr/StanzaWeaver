@@ -5,6 +5,8 @@
 
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
 
@@ -95,10 +97,6 @@ def test_update_modal_uses_one_self_update_button() -> None:
 
 def test_update_translations_include_self_update_states() -> None:
     """Both UI languages provide all self-update status strings."""
-    from pathlib import Path
-
-    import yaml
-
     root = Path(__file__).resolve().parents[2]
     for lang in ("en", "zh"):
         data = yaml.safe_load(
@@ -117,3 +115,28 @@ def test_update_translations_include_self_update_states() -> None:
             "unsigned_warning",
         ):
             assert data["update"][key]
+
+
+def test_socket_io_authenticates_with_csrf_token() -> None:
+    """The browser Socket.IO handshake includes the page CSRF token."""
+    html = (
+        Path(__file__)
+        .resolve()
+        .parents[2]
+        .joinpath("templates", "index.html")
+        .read_text(encoding="utf-8")
+    )
+    token_at = html.index('const CSRF_TOKEN = "{{ csrf_token }}";')
+    socket_at = html.index("const socket = io({")
+    assert token_at < socket_at
+    assert "auth: { csrf_token: CSRF_TOKEN }" in html[socket_at:]
+    assert 'socket.on("connect_error"' in html
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            Path(__file__)
+            .resolve()
+            .parents[2]
+            .joinpath("i18n", f"{lang}.yaml")
+            .read_text(encoding="utf-8")
+        )
+        assert data["socket_connect_error"]
