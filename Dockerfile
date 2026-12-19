@@ -41,7 +41,7 @@ RUN groupadd -r stanzaweaver \
 # Install dependencies first (uses the layer cache; uv uses the base image's
 # system Python 3.15)
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen
+RUN uv sync --frozen --no-dev
 
 # Copy the source (excludes entries in .dockerignore)
 COPY --chown=stanzaweaver:stanzaweaver . .

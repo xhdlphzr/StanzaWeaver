@@ -16,9 +16,12 @@
   can be overridden with the STANZAWEAVER_LOG_DIR environment variable.
 """
 
+import getpass
 import logging
 import logging.handlers
 import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -59,6 +62,30 @@ def _set_mode(path: Path, mode: int) -> bool:
         True when the chmod succeeded, False otherwise.
 
     """
+    if sys.platform == "win32":
+        # os.chmod only toggles the read-only bit on Windows; restrict the ACL
+        # to the current user, SYSTEM and Administrators instead.
+        domain = os.environ.get("USERDOMAIN")
+        user = getpass.getuser()
+        account = f"{domain}\\{user}" if domain else user
+        grant = f"{account}:"
+        grant += "(OI)(CI)F" if path.is_dir() else "F"
+        command = [
+            "icacls",
+            str(path),
+            "/inheritance:r",
+            "/grant:r",
+            grant,
+            "*S-1-5-18:F",
+            "*S-1-5-32-544:F",
+        ]
+        try:
+            completed = subprocess.run(
+                command, capture_output=True, text=True, check=False
+            )
+        except OSError:
+            return False
+        return completed.returncode == 0
     try:
         os.chmod(path, mode)
     except OSError:

@@ -52,7 +52,7 @@
       />
       <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
       <RegistryValue
-        Root="HKCU"
+        Root="HKLM"
         Key="Software\StanzaWeaver"
         Name="ShortcutInstalled"
         Type="integer"

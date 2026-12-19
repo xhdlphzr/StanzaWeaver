@@ -26,7 +26,7 @@ before the release assets are compressed and uploaded.
 | `MACOS_NOTARY_PASSWORD` | App-specific password for notarization |
 | `MACOS_NOTARY_TEAM_ID` | Apple Developer team ID |
 
-The workflow signs the `.app` bundle and the DMG. If the three notarization secrets are present, it submits the DMG directly to `notarytool` and staples the ticket to it.
+The workflow signs the `.app` bundle and the DMG. If the three notarization secrets are present, it submits both the zipped `.app` bundle and the DMG to `notarytool` and staples each ticket to the corresponding artifact.
 
 ## macOS bundle note
 
@@ -48,7 +48,8 @@ signtool verify /pa /all dist\StanzaWeaver\StanzaWeaver.exe
 macOS:
 
 ```bash
-codesign --verify --strict --verbose=2 dist/StanzaWeaver/StanzaWeaver
+codesign --verify --deep --strict --verbose=2 dist/StanzaWeaver.app
+xcrun stapler validate dist/StanzaWeaver.app
 codesign --verify --strict --verbose=2 dist/StanzaWeaver-macOS-<version>.dmg
 xcrun stapler validate dist/StanzaWeaver-macOS-<version>.dmg
 ```

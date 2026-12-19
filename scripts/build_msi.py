@@ -35,13 +35,26 @@ def msi_version() -> str:
     """
     parsed = Version(version())
     if parsed.pre is not None:
+        if parsed.dev is not None:
+            raise ValueError(
+                "Pre-release with a dev suffix cannot be encoded in MSI version"
+            )
         tag, number = parsed.pre
-        rank = {"a": 100, "b": 200, "rc": 300}.get(tag, 400) + min(int(number or 0), 99)
+        num = int(number or 0)
+        if num > 99:
+            raise ValueError("Pre-release number must be <= 99 for MSI version")
+        rank = {"a": 100, "b": 200, "rc": 300}.get(tag, 400) + num
     elif parsed.dev is not None:
-        rank = min(int(parsed.dev), 99)
+        if parsed.dev > 99:
+            raise ValueError("Dev release number must be <= 99 for MSI version")
+        rank = int(parsed.dev)
+    elif parsed.post is not None:
+        raise ValueError("Post releases cannot be encoded uniquely in MSI version")
     else:
         rank = 999
-    build = min(parsed.micro * 1000 + rank, 65535)
+    build = parsed.micro * 1000 + rank
+    if build > 65535:
+        raise ValueError("Micro version is too large for the MSI build field")
     return f"{parsed.major}.{parsed.minor}.{build}"
 
 

@@ -385,6 +385,22 @@ def test_latin_small_import_and_empty_import_are_atomic(
     assert [row["text"] for row in rows] == ["arma"]
 
 
+def test_cmudict_archive_digest_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The NLTK CMUdict archive digest is checked; missing/tampered files fail."""
+    import hashlib
+
+    archive = tmp_path / "cmudict.zip"
+    data = b"cmudict-archive"
+    archive.write_bytes(data)
+    monkeypatch.setattr(importer, "CMUDICT_SHA256", hashlib.sha256(data).hexdigest())
+    assert importer._cmudict_archive_ok(archive) is True
+    archive.write_bytes(b"tampered")
+    assert importer._cmudict_archive_ok(archive) is False
+    assert importer._cmudict_archive_ok(tmp_path / "missing.zip") is False
+
+
 def test_sqlite_delete_also_clears_english_pronunciations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

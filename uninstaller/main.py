@@ -78,7 +78,12 @@ def _relaunch_elevated() -> bool:
     pkexec = shutil.which("pkexec")
     if pkexec is None:
         return False
-    subprocess.Popen([pkexec, *command])
+    # pkexec sanitizes the caller environment; pass X11 display/auth through.
+    env_args = [
+        f"DISPLAY={os.environ.get('DISPLAY', '')}",
+        f"XAUTHORITY={os.environ.get('XAUTHORITY', '')}",
+    ]
+    subprocess.Popen([pkexec, "/usr/bin/env", *env_args, *command])
     return True
 
 

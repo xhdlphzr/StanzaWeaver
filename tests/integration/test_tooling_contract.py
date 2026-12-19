@@ -105,7 +105,12 @@ def test_msi_product_version_is_monotonic(
         monkeypatch.setattr(module, "version", lambda raw=raw: raw)
         assert module.msi_version() == expected
     monkeypatch.setattr(module, "version", lambda: "6.6.0.post1")
-    assert module.msi_version() == "6.6.999"
+    with pytest.raises(ValueError, match="Post releases"):
+        module.msi_version()
+    for raw in ("6.6.65", "6.6.0rc100", "6.6.0.dev100", "6.6.0rc1.dev1"):
+        monkeypatch.setattr(module, "version", lambda raw=raw: raw)
+        with pytest.raises(ValueError):
+            module.msi_version()
 
 
 def test_uninstaller_is_linux_only_in_release_workflow() -> None:
@@ -121,6 +126,10 @@ def test_uninstaller_is_linux_only_in_release_workflow() -> None:
         "StanzaWeaver.app/Contents/MacOS/StanzaWeaver-Uninstaller" not in install_step
     )
     assert 'if [ "${RUNNER_OS}" = "Linux" ]' in install_step
+    assert (
+        "mv dist/StanzaWeaver-Uninstaller dist/StanzaWeaver/StanzaWeaver-Uninstaller"
+        in install_step
+    )
     assert (
         "StanzaWeaver-Uninstaller.exe"
         not in workflow.split("- name: Sign Windows binaries", 1)[1].split(
@@ -145,3 +154,66 @@ def test_release_workflow_uses_supported_macos_arm64_runner() -> None:
     assert "macos-15" in os_line
     assert "ubuntu-24.04" in os_line
     assert "macos-14" not in os_line
+
+
+def test_linux_zip_split_size_avoids_infozip_merge_bug() -> None:
+    """Info-ZIP 3.0 corrupts merges for power-of-two split sizes; use 1000m."""
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "zip -s 1000m -r" in workflow
+    assert "zip -s 1g -r" not in workflow
+
+
+def test_powershell_run_docs_use_correct_switch_name() -> None:
+    """PowerShell switches are -NoVolume, not the bash --no-volume spelling."""
+    for name in ("README.md", "docs/README.zh.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert ".\\scripts\\run.ps1 [-p port] [-d] [-l] [-NoVolume]" in text
+
+
+def test_per_machine_msi_shortcut_keypath_is_hklm() -> None:
+    """Per-machine components must not use an HKCU key path."""
+    import xml.etree.ElementTree as ET
+
+    ns = {"wix": "http://wixtoolset.org/schemas/v4/wxs"}
+    root = ET.parse(ROOT / "packaging" / "windows" / "Product.wxs").getroot()
+    package = root.find("wix:Package", ns)
+    assert package is not None and package.get("Scope") == "perMachine"
+    values = root.findall(".//wix:RegistryValue", ns)
+    assert values and all(value.get("Root") == "HKLM" for value in values)
+
+
+def test_macos_app_and_dmg_are_both_notarized_and_stapled() -> None:
+    """The mounted inner .app carries its own stapled notarization ticket."""
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert 'ditto -c -k --keepParent "dist/StanzaWeaver.app"' in workflow
+    assert 'xcrun notarytool submit "$RUNNER_TEMP/StanzaWeaver-app.zip"' in workflow
+    assert 'xcrun stapler staple "dist/StanzaWeaver.app"' in workflow
+    assert "stapler staple dist/StanzaWeaver-macOS-*.dmg" in workflow
+
+
+def test_docker_image_installs_runtime_dependencies_only() -> None:
+    """The runtime image must not install the dev dependency group."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "RUN uv sync --frozen --no-dev" in dockerfile
+
+
+def test_release_docs_verify_macos_bundle_path() -> None:
+    """Local macOS verification points to the real .app bundle, not a missing path."""
+    for name in ("RELEASING.md", "docs/RELEASING.zh.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "dist/StanzaWeaver/StanzaWeaver" not in text
+        assert (
+            "codesign --verify --deep --strict --verbose=2 dist/StanzaWeaver.app"
+            in text
+        )
+
+
+def test_docs_describe_onedir_packaging_and_no_linux_launcher() -> None:
+    """Docs no longer promise a single executable or a nonexistent desktop file."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    zh = (ROOT / "docs" / "README.zh.md").read_text(encoding="utf-8")
+    assert "single executable using PyInstaller" not in readme
+    assert "onedir application" in readme
+    assert "removes the application files and desktop launcher" not in readme
+    assert "单文件 exe" not in zh
+    assert "桌面启动器" not in zh
