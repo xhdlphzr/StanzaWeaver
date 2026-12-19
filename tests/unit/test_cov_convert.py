@@ -648,3 +648,62 @@ def test_convert_syntax_error_code_uses_regex_helper_fallback() -> None:
         assert any("Custom code not carried" in item for item in spec["dropped_rules"])
     finally:
         _registry.pop("test_bad_syntax_code", None)
+
+
+def test_convert_drops_helper_with_incompatible_signature() -> None:
+    """A same-named target helper with an incompatible signature is not carried."""
+
+    class _IncompatibleHelper(PoetryTemplate):
+        name = "Incompatible Helper"
+        language = "en"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+        custom_code = "rules._check_rhyme_group(poem, [0], 'A', errors)"
+
+    register("test_incompatible_helper", _IncompatibleHelper())
+    try:
+        spec, error = conv.convert_template("test_incompatible_helper", "it", {})
+    finally:
+        _registry.pop("test_incompatible_helper", None)
+    assert error is None
+    assert spec["code"] == ""
+    assert any("Custom code not carried" in item for item in spec["dropped_rules"])
+
+
+def test_convert_detects_helper_aliases_and_ignores_local_definitions() -> None:
+    """Module aliases are checked; locally defined _check helpers are preserved."""
+
+    class _AliasHelper(PoetryTemplate):
+        name = "Alias Helper"
+        language = "en"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+        custom_code = "r = rules\nerrors.extend(r._check_jinti_full([]))"
+
+    class _LocalHelper(PoetryTemplate):
+        name = "Local Helper"
+        language = "en"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+        custom_code = (
+            "def _check_local():\n"
+            "        return []\n"
+            "errors.extend(_check_local())"
+        )
+
+    register("test_alias_helper", _AliasHelper())
+    register("test_local_helper", _LocalHelper())
+    try:
+        dropped, error = conv.convert_template("test_alias_helper", "fr", {})
+        assert error is None
+        assert dropped["code"] == ""
+        assert any(
+            "Custom code not carried" in item for item in dropped["dropped_rules"]
+        )
+        kept, error = conv.convert_template("test_local_helper", "fr", {})
+        assert error is None
+        assert "_check_local" in kept["code"]
+        assert "custom_code" in kept["carried_rules"]
+    finally:
+        _registry.pop("test_alias_helper", None)
+        _registry.pop("test_local_helper", None)

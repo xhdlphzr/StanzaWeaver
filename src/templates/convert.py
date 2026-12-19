@@ -19,6 +19,7 @@ duplicated conversion logic.
 
 import ast
 import importlib
+import inspect
 import re
 from typing import Any
 
@@ -49,7 +50,78 @@ _MAX_SYLLABLES = 100
 _RULES_REF_RE = re.compile(r"\brules\.([A-Za-z_]\w*)")
 
 
-def _missing_rule_helpers(code: str, target_language: str) -> list[str]:
+def _signature_compatible(source: Any, target: Any) -> bool:
+    """Return whether source/target callables accept the same parameter shape."""
+    try:
+        source_params = list(inspect.signature(source).parameters.values())
+        target_params = list(inspect.signature(target).parameters.values())
+    except (TypeError, ValueError):
+        return True
+    source_shape = [(param.name, param.kind) for param in source_params]
+    target_shape = [(param.name, param.kind) for param in target_params]
+    return source_shape == target_shape
+
+
+def _helper_references(tree: ast.AST) -> set[str]:
+    """Return helper names called via rules, aliases, or bare local calls."""
+    module_aliases = {"rules"}
+    helper_aliases: dict[str, str] = {}
+    local_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            local_names.add(node.name)
+        elif isinstance(node, ast.arg):
+            local_names.add(node.arg)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                local_names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            local_names.add(node.id)
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
+                target = node.targets[0].id
+                value = node.value
+                if (
+                    isinstance(value, ast.Name)
+                    and value.id in module_aliases
+                    and target not in module_aliases
+                ):
+                    module_aliases.add(target)
+                    changed = True
+                elif (
+                    isinstance(value, ast.Attribute)
+                    and isinstance(value.value, ast.Name)
+                    and value.value.id in module_aliases
+                    and helper_aliases.get(target) != value.attr
+                ):
+                    helper_aliases[target] = value.attr
+                    changed = True
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in module_aliases
+        ):
+            names.add(node.attr)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in helper_aliases:
+                names.add(helper_aliases[node.id])
+            elif node.id.startswith("_check_") and node.id not in local_names:
+                names.add(node.id)
+    return names
+
+
+def _missing_rule_helpers(
+    code: str, target_language: str, source_language: str = ""
+) -> list[str]:
     """Return `rules.*` names used by custom code but absent in the target.
 
     Generated custom templates import the target language module as ``rules``.
@@ -59,9 +131,10 @@ def _missing_rule_helpers(code: str, target_language: str) -> list[str]:
     Args:
         code: Custom validate_full code.
         target_language: Target language code.
+        source_language: Source template language used for signature checks.
 
     Returns:
-        Sorted missing attribute names; empty when all references resolve.
+        Sorted missing or incompatible helper names; empty when compatible.
 
     """
     try:
@@ -69,20 +142,26 @@ def _missing_rule_helpers(code: str, target_language: str) -> list[str]:
     except SyntaxError:
         names = set(_RULES_REF_RE.findall(code))
     else:
-        names = set()
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Attribute)
-                and isinstance(node.value, ast.Name)
-                and node.value.id == "rules"
-            ):
-                names.add(node.attr)
-            elif isinstance(node, ast.Name) and node.id.startswith("_check_"):
-                names.add(node.id)
+        names = _helper_references(tree)
     if not names:
         return []
     module = importlib.import_module(f"{__package__}.{target_language}")
-    return sorted(name for name in names if not hasattr(module, name))
+    source_module = (
+        importlib.import_module(f"{__package__}.{source_language}")
+        if source_language
+        else None
+    )
+    missing: list[str] = []
+    for name in sorted(names):
+        target = getattr(module, name, None)
+        if not callable(target):
+            missing.append(name)
+            continue
+        if source_module is not None:
+            source = getattr(source_module, name, None)
+            if callable(source) and not _signature_compatible(source, target):
+                missing.append(name)
+    return missing
 
 
 def constraint_scheme(language: str) -> tuple[str, tuple[str, ...]]:
@@ -468,11 +547,14 @@ def convert_template(
     custom_code = str(source_dict.get("custom_code", "") or "")
     code_drop_reason = ""
     if custom_code:
-        missing_helpers = _missing_rule_helpers(custom_code, target_language)
+        missing_helpers = _missing_rule_helpers(
+            custom_code, target_language, source_language
+        )
         if missing_helpers:
             names = ", ".join(f"rules.{name}" for name in missing_helpers)
             code_drop_reason = (
-                f"Custom code not carried: target language module has no {names}"
+                "Custom code not carried: target language lacks compatible "
+                f"{names}"
             )
             custom_code = ""
     # Reuse the source template's rule description after conversion: prefer the
