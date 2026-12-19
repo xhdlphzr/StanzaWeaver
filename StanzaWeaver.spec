@@ -24,6 +24,30 @@ _version_file.write_text(
     json.dumps({'version': _version}, ensure_ascii=False) + '\n',
     encoding='utf-8',
 )
+from packaging.version import Version
+
+_version_tuple = tuple(int(part) for part in Version(_version).release[:3]) + (0,)
+_win_version_file = _root / 'build' / 'version_info.txt'
+_win_version_file.write_text(
+    "# UTF-8\n"
+    "VSVersionInfo(\n"
+    "  ffi=FixedFileInfo(\n"
+    f"    filevers={_version_tuple},\n"
+    f"    prodvers={_version_tuple},\n"
+    "    mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)\n"
+    "  ),\n"
+    "  kids=[StringFileInfo([StringTable('040904B0', [\n"
+    "    StringStruct('CompanyName', 'xhdlphzr'),\n"
+    "    StringStruct('FileDescription', 'StanzaWeaver'),\n"
+    f"    StringStruct('FileVersion', '{_version}'),\n"
+    "    StringStruct('InternalName', 'StanzaWeaver'),\n"
+    "    StringStruct('OriginalFilename', 'StanzaWeaver.exe'),\n"
+    "    StringStruct('ProductName', 'StanzaWeaver'),\n"
+    f"    StringStruct('ProductVersion', '{_version}')])]),\n"
+    "    VarFileInfo([VarStruct('Translation', [1033, 1200])])]\n"
+    ")\n",
+    encoding='utf-8',
+)
 
 a = Analysis(
     ['app.py'],
@@ -53,6 +77,7 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
+    version=str(_win_version_file) if sys.platform == 'win32' else None,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
@@ -75,4 +100,5 @@ if sys.platform == "darwin":
         name="StanzaWeaver.app",
         icon="assets/Franx.icns",
         bundle_identifier="com.stanzaweaver.app",
+        version=_version,
     )

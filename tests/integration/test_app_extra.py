@@ -1442,12 +1442,15 @@ def test_main_webview_gui_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("threading.Thread", _FakeThread)
     monkeypatch.setitem(sys.modules, "webview", _Gui())
     monkeypatch.setattr(app_module, "start_server", lambda: started.append("server"))
+    opened: list[str] = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
     app_module.main()
     # The HTTP server runs in a background thread (replaced by the fake here),
     # so the failure path only waits on that thread.
     assert started == []
     assert len(_FakeThread.instances) == 1
     assert _FakeThread.instances[0].joined
+    assert opened == ["http://127.0.0.1:5000"]
 
 
 def test_main_webview_gui_ok(monkeypatch: pytest.MonkeyPatch) -> None:
