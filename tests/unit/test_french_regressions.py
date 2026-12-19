@@ -41,7 +41,7 @@ def test_pronounced_ent_words_keep_final_syllable() -> None:
 
 
 def test_client_splits_ien_and_keeps_two_syllables() -> None:
-    """client is cli-ent (two syllables), unlike bien/viens."""
+    """Client is cli-ent (two syllables), unlike bien/viens."""
     analyzer = FrenchAnalyzer()
     assert analyzer.count_syllables_in_word("client") == 2
     assert analyzer.count_syllables_in_word("clients") == 2
