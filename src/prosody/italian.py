@@ -86,7 +86,7 @@ def rhyme_tail(syllables: list[Syllable]) -> str:
             break
     syl = syllables[stress_idx]
     nucleus = syl.nucleus
-    if nucleus in _ASCENDING_DIPHTHONGS:
+    if nucleus in _ASCENDING_DIPHTHONGS or nucleus in _TRIPHTHONGS:
         nucleus = nucleus[1:]
     tail = nucleus + syl.coda
     tail += "".join(s.nucleus + s.coda for s in syllables[stress_idx + 1 :])

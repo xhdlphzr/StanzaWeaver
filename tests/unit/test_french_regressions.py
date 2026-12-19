@@ -63,3 +63,11 @@ def test_rhyme_key_keeps_pronounced_codas_but_drops_mute_finals() -> None:
     assert analyzer.rhyme_key("mer") != analyzer.rhyme_key("mets")
     assert analyzer.rhyme_key("lit") == analyzer.rhyme_key("li")
     assert analyzer.rhyme_key("ami") == analyzer.rhyme_key("amis")
+
+
+def test_rhyme_key_pronounced_final_s_and_final_k_spellings() -> None:
+    """Pronounced final s stays distinct; final qu/c both normalize to /k/."""
+    analyzer = FrenchAnalyzer()
+    assert analyzer.rhyme_key("bus") != analyzer.rhyme_key("bu")
+    assert analyzer.rhyme_key("musique") == analyzer.rhyme_key("trafic")
+    assert analyzer.rhyme_key("époque") == analyzer.rhyme_key("bloc")
