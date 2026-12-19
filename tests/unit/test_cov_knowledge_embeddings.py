@@ -6,6 +6,8 @@
 import sys
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from src.knowledge import embeddings
 
 
@@ -96,3 +98,23 @@ def test_get_model_loads_once_and_caches() -> None:
     assert model1 is model2
     assert model1 is fake_st.return_value
     fake_st.assert_called_once_with(embeddings._MODEL_NAME)
+
+
+def test_get_model_retries_after_error_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transient model load failure is retried after the cooldown."""
+    from types import SimpleNamespace
+
+    fake_model = object()
+    fake_st = MagicMock(side_effect=[RuntimeError("offline"), fake_model])
+    fake_module = SimpleNamespace(SentenceTransformer=fake_st)
+    monkeypatch.setattr(embeddings, "_MODEL", None)
+    monkeypatch.setattr(embeddings, "_MODEL_ERROR", None)
+    monkeypatch.setattr(embeddings, "_MODEL_ERROR_AT", 0.0)
+    monkeypatch.setattr(embeddings, "_MODEL_RETRY_INTERVAL", 0.0)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    with pytest.raises(RuntimeError, match="offline"):
+        embeddings._get_model()
+    assert embeddings._get_model() is fake_model
+    assert fake_st.call_count == 2

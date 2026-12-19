@@ -14,6 +14,7 @@ from __future__ import annotations
 import bz2
 import gzip
 import http.client
+import io
 import json
 import sqlite3
 import sys
@@ -670,3 +671,93 @@ def test_search_words_corrupt_syllables_json_falls_back(
     rows = {row["text"]: row for row in vocabulary.search_words("en", limit=10)}
     assert [s["nucleus"] for s in rows["BADJSON"]["syllables"]] == ["?", "?"]
     assert [s["nucleus"] for s in rows["NONDICT"]["syllables"]] == ["?", "?"]
+    assert vocabulary.search_words("en", onset="x", limit=10) == []
+
+
+def test_search_words_closes_connection_when_query_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A constrained query error still closes the SQLite connection."""
+    closed: list[bool] = []
+
+    class _BrokenConn:
+        def execute(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("boom")
+
+        def close(self) -> None:
+            closed.append(True)
+
+    monkeypatch.setattr(vocabulary, "_get_conn", lambda: _BrokenConn())
+    with pytest.raises(RuntimeError, match="boom"):
+        vocabulary.search_words("en", onset="x", limit=5)
+    assert closed == [True]
+
+
+def test_download_size_cap_and_streaming_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Downloads enforce a byte cap for both chunked and simple responses."""
+
+    class _ChunkResp:
+        def __init__(self, chunks: list[bytes]) -> None:
+            self.chunks = chunks
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def read(self, size: int = -1) -> bytes:
+            return self.chunks.pop(0) if self.chunks else b""
+
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *_a, **_k: _ChunkResp([b"abc", b"def"]),
+    )
+    assert importer._download_bytes("https://example.test/x", max_bytes=6) == b"abcdef"
+    assert importer._download_bytes("https://example.test/x", max_bytes=5) is None
+
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *_a, **_k: _Resp(b"too-big"),
+    )
+    assert importer._download_bytes("https://example.test/x", max_bytes=3) is None
+
+
+def test_gzip_decompression_limit() -> None:
+    """A gzip bomb over the decompressed cap is rejected."""
+    payload = gzip.compress(b"x" * 100)
+    with pytest.raises(ValueError, match="exceeds size limit"):
+        importer._decompress_gzip_limited(payload, limit=10)
+
+
+def test_capped_stream_limit() -> None:
+    """The streaming XML reader rejects reads beyond its byte cap."""
+    stream = importer._CappedStream(io.BytesIO(b"abcdef"), limit=3)
+    assert stream.read(3) == b"abc"
+    with pytest.raises(ValueError, match="exceeds size limit"):
+        stream.read(3)
+
+
+def test_dataset_download_hash_verification(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pinned dataset hashes accept matching bytes and reject tampered bytes."""
+    import hashlib
+
+    payload = b"verified dataset"
+    digest = hashlib.sha256(payload).hexdigest()
+    with mock.patch("urllib.request.urlopen", lambda *_a, **_k: _Resp(payload)):
+        assert (
+            importer._download_bytes(
+                "https://example.test/data", expected_sha256=digest
+            )
+            == payload
+        )
+        assert (
+            importer._download_bytes(
+                "https://example.test/data", expected_sha256="0" * 64
+            )
+            is None
+        )
+    assert importer.DATASET_SHA256[importer._LEXIQUE_URL]
+    assert importer._LEXIQUE_URL.startswith("https://")

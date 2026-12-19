@@ -12,6 +12,8 @@ normalized vectors, so pure-Python dot products are enough (and avoid pulling in
 heavy numeric dependencies).
 """
 
+import threading
+import time
 from typing import Any
 
 from ..logging_setup import get_logger
@@ -20,6 +22,9 @@ _MODEL: Any = None
 #: Error text from a failed model load; prevents retrying a download/load on
 #: every search call while the process is running.
 _MODEL_ERROR: str | None = None
+_MODEL_ERROR_AT: float = 0.0
+_MODEL_RETRY_INTERVAL = 300.0
+_MODEL_LOCK = threading.Lock()
 _MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
 
 logger = get_logger(__name__)
@@ -36,17 +41,21 @@ def _get_model() -> Any:
             re-raised without trying again.
 
     """
-    global _MODEL, _MODEL_ERROR
-    if _MODEL_ERROR is not None:
-        raise RuntimeError(_MODEL_ERROR)
-    if _MODEL is None:
-        from sentence_transformers import SentenceTransformer
+    global _MODEL, _MODEL_ERROR, _MODEL_ERROR_AT
+    with _MODEL_LOCK:
+        if _MODEL_ERROR is not None:
+            if time.monotonic() - _MODEL_ERROR_AT < _MODEL_RETRY_INTERVAL:
+                raise RuntimeError(_MODEL_ERROR)
+            _MODEL_ERROR = None
+        if _MODEL is None:
+            from sentence_transformers import SentenceTransformer
 
-        try:
-            _MODEL = SentenceTransformer(_MODEL_NAME)
-        except Exception as exc:
-            _MODEL_ERROR = f"{type(exc).__name__}: {exc}"
-            raise
+            try:
+                _MODEL = SentenceTransformer(_MODEL_NAME)
+            except Exception as exc:
+                _MODEL_ERROR = f"{type(exc).__name__}: {exc}"
+                _MODEL_ERROR_AT = time.monotonic()
+                raise
     return _MODEL
 
 

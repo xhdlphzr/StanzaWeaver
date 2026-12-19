@@ -167,5 +167,5 @@ def test_vocabulary_scan_mismatched_syllables(monkeypatch: pytest.MonkeyPatch) -
             return None
 
     monkeypatch.setattr(vocabulary, "_get_conn", lambda: _FakeConn())
-    assert vocabulary.search_words("en", onset="NOPE", limit=5)
+    assert vocabulary.search_words("en", onset="NOPE", limit=5) == []
     assert vocabulary.search_words("en", limit=5)

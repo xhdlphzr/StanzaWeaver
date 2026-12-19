@@ -265,31 +265,9 @@ def search_words(
         conditions.append("syllable_count = ?")
         params.append(syllable_count)
 
-    if onset or nucleus or coda or tone or stress or length:
-        exist_conds: list[str] = []
-        if onset:
-            exist_conds.append("json_extract(j.value, '$.onset') = ?")
-            params.append(onset)
-        if nucleus:
-            exist_conds.append("json_extract(j.value, '$.nucleus') = ?")
-            params.append(nucleus)
-        if coda:
-            exist_conds.append("json_extract(j.value, '$.coda') = ?")
-            params.append(coda)
-        if tone:
-            exist_conds.append("json_extract(j.value, '$.attributes.tone') = ?")
-            params.append(tone)
-        if stress:
-            exist_conds.append("json_extract(j.value, '$.attributes.stress') = ?")
-            params.append(stress)
-        if length:
-            exist_conds.append("json_extract(j.value, '$.attributes.length') = ?")
-            params.append(length)
-        exist_clause = " AND ".join(exist_conds)
-        conditions.append(
-            "EXISTS (SELECT 1 FROM json_each(words.syllables_json) j "
-            f"WHERE {exist_clause})"
-        )
+    has_syllable_filters = bool(onset or nucleus or coda or tone or stress or length)
+    if has_syllable_filters:
+        conditions.append("json_valid(words.syllables_json)")
 
     where_clause = " AND ".join(conditions)
     fetch_limit = (
@@ -299,10 +277,12 @@ def search_words(
         "SELECT text, language, meaning, syllables_json, syllable_count "
         f"FROM words WHERE {where_clause} ORDER BY rowid LIMIT ?"
     )
-    params.append(fetch_limit)
+    params.append(fetch_limit if not has_syllable_filters else -1)
 
-    rows = conn.execute(sql, params).fetchall()
-    conn.close()
+    try:
+        rows = conn.execute(sql, params).fetchall()
+    finally:
+        conn.close()
 
     results: list[dict[str, Any]] = []
     for row in rows:
@@ -310,11 +290,13 @@ def search_words(
         syllables = _decode_syllables(syls_json, sc)
 
         match_idx: int | None = None
-        if onset or nucleus or coda or tone or stress or length:
+        if has_syllable_filters:
             for idx, s in enumerate(syllables):
                 if _syl_matches(s, onset, nucleus, coda, tone, stress, length):
                     match_idx = idx
                     break
+            if match_idx is None:
+                continue
         results.append(
             {
                 "text": text,
