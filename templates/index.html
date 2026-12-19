@@ -158,6 +158,7 @@
                 class="sequence-count"
                 type="number"
                 min="1"
+                max="20"
                 value="3"
               />
               <label data-i18n="sequence.meter_mode_label">格律</label>
@@ -332,21 +333,48 @@
           ></div>
         </div>
         <div class="config-group">
-          <label>Base URL <input type="text" id="cfg-writer-url" /></label>
-          <label>API Key <input type="password" id="cfg-writer-key" /></label>
-          <label>Model <input type="text" id="cfg-writer-model" /></label>
+          <label
+            ><span data-i18n="config_modal.base_url">Base URL</span>
+            <input type="text" id="cfg-writer-url" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.api_key">API Key</span>
+            <input type="password" id="cfg-writer-key" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.model">Model</span>
+            <input type="text" id="cfg-writer-model" /></label
+          >
         </div>
         <div class="config-group">
           <h3 data-i18n="config_modal.checker">检查AI</h3>
-          <label>Base URL <input type="text" id="cfg-checker-url" /></label>
-          <label>API Key <input type="password" id="cfg-checker-key" /></label>
-          <label>Model <input type="text" id="cfg-checker-model" /></label>
+          <label
+            ><span data-i18n="config_modal.base_url">Base URL</span>
+            <input type="text" id="cfg-checker-url" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.api_key">API Key</span>
+            <input type="password" id="cfg-checker-key" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.model">Model</span>
+            <input type="text" id="cfg-checker-model" /></label
+          >
         </div>
         <div class="config-group">
           <h3 data-i18n="config_modal.editor">模板AI</h3>
-          <label>Base URL <input type="text" id="cfg-editor-url" /></label>
-          <label>API Key <input type="password" id="cfg-editor-key" /></label>
-          <label>Model <input type="text" id="cfg-editor-model" /></label>
+          <label
+            ><span data-i18n="config_modal.base_url">Base URL</span>
+            <input type="text" id="cfg-editor-url" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.api_key">API Key</span>
+            <input type="password" id="cfg-editor-key" /></label
+          >
+          <label
+            ><span data-i18n="config_modal.model">Model</span>
+            <input type="text" id="cfg-editor-model" /></label
+          >
         </div>
         <div class="modal-actions">
           <button
@@ -1627,6 +1655,9 @@
           })
           .then(function (data) {
             updateLLMStatus(data);
+          })
+          .catch(function () {
+            showToast(t("status.connection_failed"), "error");
           });
       }
 
@@ -1756,8 +1787,8 @@
         const el = document.getElementById("sequence-count");
         let count = parseInt(el.value, 10);
         if (isNaN(count)) count = 3;
-        count = Math.max(1, count);
-        el.value = count;
+        count = Math.min(20, Math.max(1, count));
+        el.value = String(count);
         return count;
       }
 
@@ -2396,12 +2427,16 @@
         }
       }
 
+      function formatPoemBookTitle(title) {
+        return t("sequence.title_format", { title: title || "" });
+      }
+
       function renderSequencePoems(data) {
         const display = document.getElementById("poem-display");
         display.innerHTML = "";
         delete display.dataset.poemRenderKey;
         display.appendChild(
-          buildPoemTitle("\u300a" + (data.title || "") + "\u300b", true),
+          buildPoemTitle(formatPoemBookTitle(data.title || ""), true),
         );
         (data.poems || []).forEach(function (p) {
           const wrap = document.createElement("div");
@@ -2410,7 +2445,7 @@
           const parts = splitFormattedTitle(p.formatted_poem, poemTitle);
           if (poemTitle) {
             wrap.appendChild(
-              buildPoemTitle("\u300a" + poemTitle + "\u300b", p.centered),
+              buildPoemTitle(formatPoemBookTitle(poemTitle), p.centered),
             );
           }
           let body = parts.body;
@@ -2444,9 +2479,9 @@
           row.innerHTML =
             '<span class="sequence-poem-index">' +
             (i + 1) +
-            '</span><span class="sequence-poem-name">\u300a' +
-            escapeHtml(p.title || p.planned_title || "") +
-            '\u300b</span><span class="sequence-poem-tpl">' +
+            '</span><span class="sequence-poem-name">' +
+            escapeHtml(formatPoemBookTitle(p.title || p.planned_title || "")) +
+            '</span><span class="sequence-poem-tpl">' +
             escapeHtml(p.template_key || "") +
             '</span><span class="sequence-poem-flag">' +
             flag +
@@ -2485,10 +2520,10 @@
         if (data.ok) {
           const topic = REQUEST_TOPIC;
           const parts = (data.poems || []).map(function (p) {
-            return "\u300a" + (p.title || "") + "\u300b\n" + (p.formatted_poem || "");
+            return formatPoemBookTitle(p.title || "") + "\n" + (p.formatted_poem || "");
           });
           const poemText =
-            "\u300a" + (data.title || "") + "\u300b\n\n" + parts.join("\n\n");
+            formatPoemBookTitle(data.title || "") + "\n\n" + parts.join("\n\n");
           fetch("/api/history", {
             method: "POST",
             headers: Object.assign(
@@ -3306,6 +3341,7 @@
       let cmEditor = null;
 
       var TPL_META = null;
+      var TEMPLATE_CREATE_PENDING = false;
       var TPL_META_DEFAULT = {
         zh: { attribute: "tone", values: ["平", "仄"], helpers: [] },
         en: { attribute: "stress", values: ["light", "heavy"], helpers: [] },
@@ -3852,7 +3888,7 @@
             carriedDiv.className = "convert-report-line convert-report-carried";
             carriedDiv.textContent =
               t("template_modal.convert_carried_label") +
-              carriedTexts.join("、");
+              carriedTexts.join(t("template_modal.convert_list_separator"));
             box.appendChild(carriedDiv);
             hasContent = true;
           }
@@ -3861,7 +3897,8 @@
           var droppedDiv = document.createElement("div");
           droppedDiv.className = "convert-report-line convert-report-dropped";
           droppedDiv.textContent =
-            t("template_modal.convert_dropped_label") + dropped.join("；");
+            t("template_modal.convert_dropped_label") +
+            dropped.join(t("template_modal.convert_dropped_separator"));
           box.appendChild(droppedDiv);
           hasContent = true;
         }
@@ -4403,6 +4440,7 @@
       }
 
       function createTemplate() {
+        if (TEMPLATE_CREATE_PENDING) return;
         const name = document.getElementById("tmpl-name").value.trim();
         if (!name) {
           showToast(t("toast.empty_name"), "warning");
@@ -4426,6 +4464,7 @@
           "tmpl-rhyme-distinct",
         ).checked;
 
+        TEMPLATE_CREATE_PENDING = true;
         fetch("/api/templates/custom", {
           method: "POST",
           headers: Object.assign(
@@ -4458,6 +4497,12 @@
               closeTemplateModal();
               loadTemplates();
             }
+          })
+          .catch(function () {
+            showToast(t("toast.error_default"), "error");
+          })
+          .finally(function () {
+            TEMPLATE_CREATE_PENDING = false;
           });
       }
     </script>

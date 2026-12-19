@@ -329,3 +329,33 @@ def test_conversion_report_only_claims_constraints_when_present() -> None:
     assert "var entries = collectSourceValues(item);" in report
     assert 'if (entries.length) carried.push("constraints");' in report
     assert 'var carried = ["constraints"];' not in report
+
+
+def test_frontend_low_priority_robustness_and_localization() -> None:
+    """Guards double submits, bounds sequence count, and localizes labels."""
+    create = _section("function createTemplate()", "</script>")
+    assert "if (TEMPLATE_CREATE_PENDING) return;" in create
+    assert "TEMPLATE_CREATE_PENDING = true;" in create
+    assert ".finally(function () {" in create
+    ping = _section("function manualPing()", "function startGenerate()")
+    assert ".catch(function () {" in ping
+    count = _section("function clampSequenceCount()", "function rebuildSequenceMeters()")
+    assert "Math.min(20, Math.max(1, count))" in count
+    for key in ("base_url", "api_key", "model"):
+        assert f'data-i18n="config_modal.{key}"' in HTML
+    assert 'data-i18n="config_modal.base_url"' in HTML
+    assert 't("template_modal.convert_list_separator")' in HTML
+    assert 't("template_modal.convert_dropped_separator")' in HTML
+    assert 'formatPoemBookTitle(' in HTML
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            Path(__file__)
+            .resolve()
+            .parents[2]
+            .joinpath("i18n", f"{lang}.yaml")
+            .read_text(encoding="utf-8")
+        )
+        assert data["sequence"]["title_format"]
+        assert data["template_modal"]["convert_list_separator"]
+        for key in ("base_url", "api_key", "model"):
+            assert data["config_modal"][key]
