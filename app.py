@@ -1689,7 +1689,14 @@ def handle_manual_edit(data: Any = None) -> None:
         state.title = title
         state.checker_pass = False
         state.final_poem = []
-        state.formatted_poem = "\n".join([title, *lines] if title else lines)
+        from src.templates import get as get_template
+
+        template_obj = get_template(state.template_key)
+        poem_lines = [title, *lines]
+        formatted = str(
+            template_obj.format_poem(poem_lines, state.punctuation or None)
+        )
+        state.formatted_poem = formatted if title else formatted.lstrip("\n")
         state.round_details.append(
             {
                 "round": max(
@@ -1700,6 +1707,7 @@ def handle_manual_edit(data: Any = None) -> None:
                 "content": "Manual edit",
                 "poem": list(lines),
                 "title": title,
+                "punctuation": list(state.punctuation),
             }
         )
         emit("manual_edit_saved", _state_payload(state, "manual_edit"))

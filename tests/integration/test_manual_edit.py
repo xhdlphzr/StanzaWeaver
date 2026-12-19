@@ -130,6 +130,60 @@ def test_pause_and_manual_edit_handlers() -> None:
         app_module._active_jobs.pop("sid", None)
 
 
+def test_manual_edit_preserves_template_format_and_round_punctuation() -> None:
+    """Manual edits keep template punctuation and record it for round rollback."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from src.pipeline.pipeline import PipelineState
+    from src.templates import get as get_template
+
+    template = get_template("zh_wujue")
+    state = PipelineState(
+        topic="主题",
+        template_key="zh_wujue",
+        template=template.to_dict(),
+        draft=["旧句一", "旧句二", "旧句三", "旧句四"],
+        title="测试",
+        punctuation=["，", "。", "，", "。"],
+    )
+    app_module._active_states["manual"] = {"pipeline_state": state}
+    try:
+        with patch.object(app_module, "request", SimpleNamespace(sid="manual")):
+            with patch.object(app_module, "emit"):
+                app_module.handle_manual_edit(
+                    {
+                        "title": "测试",
+                        "lines": [
+                            "远岫依烟岭",
+                            "溪流伴月明",
+                            "桃红迷柳岸",
+                            "古道远山风",
+                        ],
+                    }
+                )
+        assert "远岫依烟岭，" in state.formatted_poem
+        assert "古道远山风。" in state.formatted_poem
+        manual = [item for item in state.round_details if item["status"] == "manual"]
+        assert manual[-1]["punctuation"] == ["，", "。", "，", "。"]
+        with patch.object(app_module, "request", SimpleNamespace(sid="manual")):
+            with patch.object(app_module, "emit"):
+                app_module.handle_manual_edit(
+                    {
+                        "title": "",
+                        "lines": [
+                            "远岫依烟岭",
+                            "溪流伴月明",
+                            "桃红迷柳岸",
+                            "古道远山风",
+                        ],
+                    }
+                )
+        assert state.formatted_poem.startswith("远岫依烟岭，")
+    finally:
+        app_module._active_states.pop("manual", None)
+
+
 def test_validate_manual_edit_unknown_template() -> None:
     """Unknown templates return a validation error."""
     from src.pipeline.pipeline import PipelineState
