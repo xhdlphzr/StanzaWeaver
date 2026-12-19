@@ -89,3 +89,16 @@ def test_null_optional_filters_are_not_stringified(
     call = fake.calls[0]
     for key in ("query", "onset", "nucleus", "coda", "tone", "stress", "length"):
         assert call[key] == ""
+
+
+def test_execute_search_words_passes_configured_context_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The configured context capacity is forwarded to vocabulary search."""
+    from src.config import get_config
+
+    fake = _FakeDB()
+    monkeypatch.setattr(search_words_module, "db_search", fake)
+    get_config().context_capacity = 750
+    search_words_module.execute_search_words({"language": "zh"}, {"query": "月"})
+    assert fake.calls[0]["context_capacity"] == 750

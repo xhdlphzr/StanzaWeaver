@@ -165,6 +165,8 @@ Update checks support a **Stable** channel (final releases only) and a **Prerele
 
 An optional **GitHub Token** can be set in the LLM configuration dialog; update checks use it to avoid GitHub API rate limits.
 
+**Search context capacity** is configurable in the LLM settings (20–5000, default 200); it controls how many candidate words are fetched for semantic search and vector reranking.
+
 When an update is available, the dialog offers a single **Update now** button instead of opening a release page. The app downloads the release assets from GitHub, verifies every file against the release's `SHA256SUMS-<OS>` manifest and attempts authenticity verification. Verified updates launch a detached installer/update helper, exit, and relaunch the updated application:
 
 - **Windows:** checks Authenticode on the MSI; automatic verification also requires GitHub build-provenance verification with `gh` bound to the release tag (`--source-ref refs/tags/<tag>`), then runs the MSI (a UAC prompt may appear) and relaunches `StanzaWeaver.exe`.

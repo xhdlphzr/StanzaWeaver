@@ -47,6 +47,11 @@ DEFAULT_EDITOR: dict[str, Any] = {
     "model": "gpt-4o",
 }
 
+#: Candidate context capacity fetched for semantic vocabulary reranking.
+DEFAULT_CONTEXT_CAPACITY = 200
+MIN_CONTEXT_CAPACITY = 20
+MAX_CONTEXT_CAPACITY = 5000
+
 LLMEndpoint = dict[str, str]
 
 #: Suffix appended to the config filename when an unreadable document is kept.
@@ -405,6 +410,35 @@ class Config:
         self._ensure_loaded()
         self._data["update_channel"] = (
             value if value in ("stable", "prerelease") else "stable"
+        )
+
+    @property
+    def context_capacity(self) -> int:
+        """Return semantic-search candidate context capacity.
+
+        Returns:
+            Integer in [20, 5000]; invalid stored values fall back to 200.
+        """
+        self._ensure_loaded()
+        value = self._data.get("context_capacity", DEFAULT_CONTEXT_CAPACITY)
+        if isinstance(value, bool) or not isinstance(value, int):
+            return DEFAULT_CONTEXT_CAPACITY
+        return max(MIN_CONTEXT_CAPACITY, min(MAX_CONTEXT_CAPACITY, value))
+
+    @context_capacity.setter
+    def context_capacity(self, value: Any) -> None:
+        """Set semantic-search candidate context capacity.
+
+        Args:
+            value: Integer-like capacity; clamped to [20, 5000].
+        """
+        self._ensure_loaded()
+        try:
+            capacity = int(value)
+        except TypeError, ValueError:
+            capacity = DEFAULT_CONTEXT_CAPACITY
+        self._data["context_capacity"] = max(
+            MIN_CONTEXT_CAPACITY, min(MAX_CONTEXT_CAPACITY, capacity)
         )
 
     @property

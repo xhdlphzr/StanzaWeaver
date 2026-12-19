@@ -313,6 +313,22 @@
           ></div>
         </div>
         <div class="config-group">
+          <label
+            ><span data-i18n="config_modal.context_capacity">检索上下文容量</span>
+            <input
+              type="number"
+              id="cfg-context-capacity"
+              min="20"
+              max="5000"
+              step="1"
+            />
+          </label>
+          <div
+            class="config-hint"
+            data-i18n="config_modal.context_capacity_hint"
+          ></div>
+        </div>
+        <div class="config-group">
           <label>Base URL <input type="text" id="cfg-writer-url" /></label>
           <label>API Key <input type="password" id="cfg-writer-key" /></label>
           <label>Model <input type="text" id="cfg-writer-model" /></label>
@@ -2767,6 +2783,8 @@
               cfg.update_channel || "stable";
             document.getElementById("cfg-language").value =
               cfg.language || "zh";
+            document.getElementById("cfg-context-capacity").value =
+              cfg.context_capacity || 200;
           })
           .catch(function (err) {
             showToast(
@@ -2802,6 +2820,11 @@
           github_token: document.getElementById("cfg-github-token").value,
           update_channel: document.getElementById("cfg-update-channel").value,
           language: document.getElementById("cfg-language").value,
+          context_capacity:
+            parseInt(
+              document.getElementById("cfg-context-capacity").value,
+              10,
+            ) || 200,
         };
         var prevLang = CURRENT_LANG;
         fetch("/api/config", {
