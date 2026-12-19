@@ -738,3 +738,21 @@ def test_convert_detects_helper_aliases_and_ignores_local_definitions(
         _registry.pop("test_alias_helper", None)
         _registry.pop("test_local_helper", None)
         _registry.pop("test_function_alias", None)
+
+
+def test_convert_reports_no_constraints_carried_for_empty_template() -> None:
+    """A template with no per-position constraints does not claim constraints."""
+
+    class _NoConstraints(PoetryTemplate):
+        name = "No Constraints"
+        language = "en"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+
+    register("test_no_constraints", _NoConstraints())
+    try:
+        spec, error = conv.convert_template("test_no_constraints", "fr", {})
+    finally:
+        _registry.pop("test_no_constraints", None)
+    assert error is None
+    assert "constraints" not in spec["carried_rules"]

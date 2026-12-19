@@ -237,7 +237,10 @@ def test_update_modal_backdrop_uses_cancel_aware_close() -> None:
         'document.addEventListener("click", function (e) {',
         "function escapeHtml(str)",
     )
-    assert 'if (e.target.id === "update-modal") {\n            closeUpdateModal();' in generic
+    assert (
+        'if (e.target.id === "update-modal") {\n            closeUpdateModal();'
+        in generic
+    )
 
 
 def test_reopening_update_modal_during_install_preserves_progress() -> None:
@@ -245,7 +248,10 @@ def test_reopening_update_modal_during_install_preserves_progress() -> None:
     opening = _section("function openUpdateModal()", "function closeUpdateModal()")
     assert "if (UPDATE_POLLING) {" in opening
     assert "setUpdateButtonEnabled(false);" in opening
-    assert "if (UPDATE_POLLING) {\n          setUpdateButtonEnabled(false);\n          return;\n        }" in opening
+    assert (
+        "if (UPDATE_POLLING) {\n          setUpdateButtonEnabled(false);\n          return;\n        }"
+        in opening
+    )
 
 
 def test_early_llm_status_and_socket_errors_wait_for_translations() -> None:
@@ -269,15 +275,17 @@ def test_reopening_settings_resets_password_fields_to_hidden() -> None:
 
 def test_history_uses_topic_and_template_captured_at_generation_start() -> None:
     """Editing inputs mid-run must not change the saved history metadata."""
-    assert "let REQUEST_TOPIC = \"\";" in HTML
-    assert "let REQUEST_TEMPLATE_NAME = \"\";" in HTML
+    assert 'let REQUEST_TOPIC = "";' in HTML
+    assert 'let REQUEST_TEMPLATE_NAME = "";' in HTML
     start = _section("function startGenerate()", "function applyMode()")
     assert "REQUEST_TOPIC = topic;" in start
     assert "REQUEST_TEMPLATE_NAME =" in start
     done = _section("function handleDone(data)", "var APP_VERSION")
     assert "const topic = REQUEST_TOPIC;" in done
     assert 'document.getElementById("topic").value' not in done
-    sequence_done = _section("function handleSequenceDone(data)", "function handleError")
+    sequence_done = _section(
+        "function handleSequenceDone(data)", "function handleError"
+    )
     assert "const topic = REQUEST_TOPIC;" in sequence_done
 
 
@@ -306,4 +314,18 @@ def test_reopening_or_switching_template_editor_keeps_custom_code() -> None:
     assert 'cmEditor.setValue("")' not in refresh
     assert 'cmEditor.setOption("placeholder", templateCodeHint(lang));' in refresh
     create = _section("function createTemplate()", "</script>")
-    assert "if (resp.status === \"ok\") {\n              if (cmEditor) cmEditor.setValue(\"\");" in create
+    assert (
+        'if (resp.status === "ok") {\n              if (cmEditor) cmEditor.setValue("");'
+        in create
+    )
+
+
+def test_conversion_report_only_claims_constraints_when_present() -> None:
+    """The source conversion preview detects actual constraint values."""
+    report = _section(
+        "function renderSourceConvertReport(item)",
+        "function handleBaseTemplateChange()",
+    )
+    assert "var entries = collectSourceValues(item);" in report
+    assert 'if (entries.length) carried.push("constraints");' in report
+    assert 'var carried = ["constraints"];' not in report

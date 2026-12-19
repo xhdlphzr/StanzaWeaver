@@ -451,8 +451,15 @@ def _carried_rule_codes(
         Rule code list (constraints/rhyme/custom_code/jinti/ci).
 
     """
-    carried = ["constraints"]
-    if len(alternatives) > 1:
+    has_constraints = any(
+        str(value or "").strip()
+        for table in alternatives
+        for row in table
+        for cell in row
+        for value in (cell.get("attributes") or {}).values()
+    )
+    carried = ["constraints"] if has_constraints else []
+    if has_constraints and len(alternatives) > 1:
         carried.append("multiple_kinds")
     if rhyme_scheme:
         carried.append("rhyme")

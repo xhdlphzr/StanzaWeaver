@@ -3873,9 +3873,12 @@
           renderConvertReport([], []);
           return;
         }
-        var carried = ["constraints"];
+        var entries = collectSourceValues(item);
+        var carried = [];
+        if (entries.length) carried.push("constraints");
         var tables = item.syllable_constraint_alternatives;
-        if (Array.isArray(tables) && tables.length > 1) carried.push("multiple_kinds");
+        if (entries.length && Array.isArray(tables) && tables.length > 1)
+          carried.push("multiple_kinds");
         if (item.rhyme_scheme) carried.push("rhyme");
         if (item.custom_code) carried.push("custom_code");
         if (item.structural_rules) {
