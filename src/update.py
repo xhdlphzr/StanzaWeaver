@@ -369,6 +369,7 @@ def _build_result(
         "status": "ok",
         "current_version": current_version,
         "latest_version": str(latest),
+        "tag_name": str(payload.get("tag_name", "")),
         "current_version_valid": current_valid,
         "available": current_valid and current is not None and latest > current,
         "platform": platform_name,

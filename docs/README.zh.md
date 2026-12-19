@@ -167,11 +167,11 @@ flowchart TD
 
 发现新版本后，更新弹窗只提供一个 **立即更新** 按钮（不再打开发布页）。应用会从 GitHub 下载对应发布资源，用发布中的 `SHA256SUMS-<OS>` 校验每个文件并尝试验证真实性；验证通过的更新会启动独立更新助手，退出并在更新完成后重新启动：
 
-- **Windows**：检查 MSI 的 Authenticode，未通过时若本机有 `gh` 则回退到 GitHub 构建来源证明验证，然后运行 MSI（可能弹出 UAC 提示），完成后重新启动 `StanzaWeaver.exe`。
-- **macOS**：挂载后检查应用包的 codesign 以及 Gatekeeper/公证状态，未通过时若本机有 `gh` 则回退到 GitHub 构建来源证明验证，再替换已安装的 `StanzaWeaver.app` 并重新打开。
-- **Linux**：校验并下载分卷 zip（`.zip` 与 `.z01…`），本机有 `gh` 时优先验证每个分卷的 GitHub 构建来源证明，使用 `zip -s 0` 合并分卷并由 `unzip` 解压，替换应用目录并重新启动 `StanzaWeaver`；需要安装目录可写且系统提供 `zip` 与 `unzip`。
+- **Windows**：检查 MSI 的 Authenticode；自动更新还要求使用 `gh` 按发布标签绑定的 GitHub 构建来源证明验证（`--source-ref refs/tags/<tag>`），然后运行 MSI（可能弹出 UAC 提示），完成后重新启动 `StanzaWeaver.exe`。
+- **macOS**：挂载后检查应用包的 codesign 以及 Gatekeeper/公证状态；自动更新还要求带标签绑定的 GitHub 构建来源证明验证，再替换已安装的 `StanzaWeaver.app` 并重新打开。
+- **Linux**：校验并下载分卷 zip（`.zip` 与 `.z01…`），自动更新要求每个分卷都通过按发布标签绑定的 GitHub 构建来源证明验证，使用 `zip -s 0` 合并分卷并由 `unzip` 解压，替换应用目录并重新启动 `StanzaWeaver`；需要安装目录可写且系统提供 `zip` 与 `unzip`。
 
-如果无法验证真实性（例如未签名发布且没有 `gh`），应用**不会自动退出**：它会提示该更新未验证，必须手动点击 **仍要继续更新** 才会启动安装助手。需要强制验证的用户应配置发布签名 secrets；未签名构建只有经过该明确确认才会继续安装。
+如果原生代码签名损坏或疑似被篡改，更新会被直接拒绝。如果无法建立有效签名/来源证明（例如未签名发布或 `gh` 缺失/未认证），应用**不会自动退出**：它会提示该更新未验证，必须手动点击 **仍要继续更新** 才会启动安装助手。
 
 如果应用退出后独立助手执行失败，助手会记录失败结果并重新启动旧/当前应用；下次启动时应用会提示更新结果（成功或失败）。下载文件保存在 `~/.stanza_weaver/updates`，结果文件位于 `~/.stanza_weaver/update-result.json`。
 

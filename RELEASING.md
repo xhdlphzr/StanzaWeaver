@@ -73,10 +73,11 @@ Release builds publish:
 
 The standalone downloader, AppImage and Windows/macOS split zips are no longer
 published. The in-app self-updater uses `SHA256SUMS-<OS>` to verify the selected
-MSI/DMG/Linux split-zip assets, then attempts Authenticode on Windows,
-codesign/Gatekeeper on macOS, or GitHub build provenance for every part. When
-authenticity cannot be verified (unsigned build, `gh` unavailable, or
-attestation failure), the app warns and waits for an explicit **Update anyway**
+MSI/DMG/Linux split-zip assets, checks native Authenticode/codesign when
+present, and requires GitHub build provenance bound to the release tag for
+automatic updates. A damaged native signature is rejected; when authenticity
+cannot be established (unsigned build, `gh` unavailable, or provenance
+failure), the app warns and waits for an explicit **Update anyway**
 confirmation instead of exiting automatically. It records helper results
 in `~/.stanza_weaver/update-result.json` and relaunches the current app on
 helper failure. Linux self-update requires `zip` (to merge split parts) and
