@@ -402,8 +402,8 @@ def test_install_prepared_windows_writes_and_launches_script(
     assert calls[0][0] == command
     assert command[:2] == ["powershell.exe", "-NoProfile"]
     assert calls[0][1]["creationflags"] == (
-        getattr(subprocess, "DETACHED_PROCESS", 0)
-        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     )
     assert Path(command[-1]).read_bytes().startswith(b"\xef\xbb\xbf")
     script = Path(command[-1]).read_text(encoding="utf-8-sig")
