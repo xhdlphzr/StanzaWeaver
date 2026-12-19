@@ -7,6 +7,8 @@ Only used to raise the LINE coverage of these modules to 100% without modifying
 existing test files.
 """
 
+import logging
+import logging.handlers
 import os
 from pathlib import Path
 from typing import Any
@@ -63,6 +65,33 @@ def test_setup_logging_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(logging_setup_module, "_configured", True)
     logger = logging_setup_module.setup_logging()
     assert logger.name == "stanzaweaver"
+
+
+def test_secure_rotating_handler_reapplies_permissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rotation re-applies restrictive permissions to the recreated log file."""
+    calls: list[tuple[Path, int]] = []
+    real_set_mode = logging_setup_module._set_mode
+
+    def _record(path: Path, mode: int) -> bool:
+        calls.append((Path(path), mode))
+        return real_set_mode(path, mode)
+
+    monkeypatch.setattr(logging_setup_module, "_set_mode", _record)
+    log_file = tmp_path / "rotate.log"
+    handler = logging_setup_module._SecureRotatingFileHandler(
+        str(log_file), maxBytes=1, backupCount=1, encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    record = logging.LogRecord("test", logging.INFO, __file__, 1, "rotate-me", (), None)
+    try:
+        handler.emit(record)
+        handler.emit(record)
+    finally:
+        handler.close()
+    assert len(calls) >= 2
+    assert all(path == log_file and mode == 0o600 for path, mode in calls)
 
 
 def test_config_invalid_json_falls_back(tmp_path: Path) -> None:

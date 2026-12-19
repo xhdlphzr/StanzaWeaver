@@ -205,6 +205,14 @@ def test_chat_raises() -> None:
         c.chat([{"role": "user", "content": "x"}])
 
 
+def test_chat_empty_choices_has_hint() -> None:
+    """An empty choices list raises a wrapped RuntimeError with base URL."""
+    c, client = _make_llm("https://api.openai.com/v1")
+    client.chat.completions.create = MagicMock(return_value=SimpleNamespace(choices=[]))
+    with pytest.raises(RuntimeError, match="LLM call failed"):
+        c.chat([{"role": "user", "content": "x"}])
+
+
 # --------------------------------------------------------------------------- #
 # LLMClient.chat_stream
 # --------------------------------------------------------------------------- #
@@ -235,6 +243,43 @@ def test_chat_stream_raises() -> None:
     client.chat.completions.create = MagicMock(side_effect=RuntimeError("down"))
     with pytest.raises(RuntimeError):
         c.chat_stream([{"role": "user", "content": "x"}])
+
+
+def test_chat_stream_midstream_error_is_wrapped_and_closed() -> None:
+    """A generator/stream failure is wrapped and the response is closed."""
+
+    class _BrokenStream:
+        def __init__(self, close_fails: bool = False) -> None:
+            self.closed = False
+            self.close_fails = close_fails
+            self.calls = 0
+
+        def __iter__(self) -> _BrokenStream:
+            return self
+
+        def __next__(self) -> Any:
+            self.calls += 1
+            if self.calls == 1:
+                return _chunk("a")
+            raise OSError("connection reset")
+
+        def close(self) -> None:
+            self.closed = True
+            if self.close_fails:
+                raise OSError("close failed")
+
+    c, client = _make_llm("https://api.openai.com/v1")
+    stream = _BrokenStream()
+    client.chat.completions.create = MagicMock(return_value=stream)
+    with pytest.raises(RuntimeError, match="LLM call failed"):
+        c.chat_stream([{"role": "user", "content": "x"}])
+    assert stream.closed
+
+    bad_close = _BrokenStream(close_fails=True)
+    client.chat.completions.create = MagicMock(return_value=bad_close)
+    with pytest.raises(RuntimeError, match="LLM call failed"):
+        c.chat_stream([{"role": "user", "content": "x"}])
+    assert bad_close.closed
 
 
 # --------------------------------------------------------------------------- #
