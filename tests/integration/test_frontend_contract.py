@@ -229,3 +229,12 @@ def test_cancel_before_reinstall_is_serialized() -> None:
     assert "UPDATE_CANCEL_PROMISE.then(function () {" in start
     close = _section("function closeUpdateModal()", "var UPDATE_POLLING")
     assert "UPDATE_CANCEL_PROMISE = fetch(" in close
+
+
+def test_update_modal_backdrop_uses_cancel_aware_close() -> None:
+    """The generic backdrop handler routes update-modal closes via cancel logic."""
+    generic = _section(
+        'document.addEventListener("click", function (e) {',
+        "function escapeHtml(str)",
+    )
+    assert 'if (e.target.id === "update-modal") {\n            closeUpdateModal();' in generic

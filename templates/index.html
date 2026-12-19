@@ -3241,7 +3241,11 @@
           e.target.classList.contains("modal") &&
           !e.target.classList.contains("hidden")
         ) {
-          e.target.classList.add("hidden");
+          if (e.target.id === "update-modal") {
+            closeUpdateModal();
+          } else {
+            e.target.classList.add("hidden");
+          }
         }
       });
 
