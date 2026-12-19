@@ -286,6 +286,105 @@ def test_chinese_reimport_clears_partial_rows(
     assert [(row["text"], row["meaning"]) for row in rows] == [("simp", "m")]
 
 
+def test_italian_malformed_xml_preserves_existing_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A corrupt GLAW-IT XML must not delete the previously imported vocabulary."""
+    _use_temp_db(tmp_path, monkeypatch)
+    vocabulary.insert_words(
+        [
+            Word(
+                text="vecchia",
+                language="it",
+                meaning="old",
+                syllables=[
+                    Syllable(attributes={"tone": "", "stress": "", "length": ""})
+                ],
+            )
+        ]
+    )
+    with (
+        mock.patch.object(importer, "_check_dataset", return_value=False),
+        mock.patch(
+            "urllib.request.urlopen",
+            return_value=_Resp(b"<glawi><article><title>broken"),
+        ),
+    ):
+        assert importer._import_italian() is False
+    rows = vocabulary.search_words("it", limit=10)
+    assert [row["text"] for row in rows] == ["vecchia"]
+
+
+def test_failed_batch_insert_rolls_back_old_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An SQLite failure during replacement restores the previous language rows."""
+    _use_temp_db(tmp_path, monkeypatch)
+    vocabulary.insert_words(
+        [
+            Word(
+                text="旧词",
+                language="zh",
+                syllables=[
+                    Syllable(attributes={"tone": "", "stress": "", "length": ""})
+                ],
+            )
+        ]
+    )
+    payload = gzip.compress("舊詞 旧词 [jiu4 ci2] /old word/\n".encode())
+    with (
+        mock.patch.object(importer, "_check_dataset", return_value=False),
+        mock.patch("urllib.request.urlopen", return_value=_Resp(payload)),
+        mock.patch.object(
+            importer,
+            "insert_words",
+            side_effect=sqlite3.OperationalError("disk full"),
+        ),
+        pytest.raises(sqlite3.OperationalError, match="disk full"),
+    ):
+        importer._import_chinese()
+    rows = vocabulary.search_words("zh", limit=10)
+    assert [row["text"] for row in rows] == ["旧词"]
+
+
+def test_latin_small_import_and_empty_import_are_atomic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Latin leaves a final small batch to flush; an empty import rolls back."""
+    _use_temp_db(tmp_path, monkeypatch)
+    vocabulary.insert_words(
+        [
+            Word(
+                text="vetera",
+                language="la",
+                syllables=[Syllable(nucleus="a")],
+            )
+        ]
+    )
+    with (
+        mock.patch.object(importer, "_check_dataset", return_value=False),
+        mock.patch(
+            "urllib.request.urlopen",
+            return_value=_Resp(b"[header]\n"),
+        ),
+    ):
+        assert importer._import_latin() is False
+    assert [row["text"] for row in vocabulary.search_words("la", limit=10)] == [
+        "vetera"
+    ]
+
+    with (
+        mock.patch.object(importer, "_check_dataset", return_value=False),
+        mock.patch(
+            "urllib.request.urlopen",
+            return_value=_Resp(b"arma weapon\n"),
+        ),
+    ):
+        assert importer._import_latin() is True
+    rows = vocabulary.search_words("la", limit=10)
+    assert [row["text"] for row in rows] == ["arma"]
+
+
 def test_sqlite_delete_also_clears_english_pronunciations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
