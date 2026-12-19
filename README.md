@@ -212,12 +212,11 @@ A poem sequence is generated in three phases, mirroring the multi‑movement arc
 
 Run as a web service (no local Python environment required):
 
-Use the one‑click scripts in `scripts/` (Windows and Linux/macOS, all support `-h` for help):
+Use the one‑click scripts in `scripts/` (bash scripts support `-h`; PowerShell scripts support `Get-Help`):
 
 | Platform   | Build                                               | Run                                                   |
 | :--------- | :-------------------------------------------------- | :---------------------------------------------------- |
 | PowerShell | `.\scripts\build.ps1 [-t tag] [-b base-image] [-n]` | `.\scripts\run.ps1 [-p port] [-d] [-l] [--no-volume]` |
-| cmd        | `scripts\build.bat [-t tag] [-b base-image] [-n]`   | `scripts\run.bat [-p port] [-d] [-l] [--no-volume]`   |
 | bash       | `./scripts/build.sh [-t tag] [-b base-image] [-n]`  | `./scripts/run.sh [-p port] [-d] [-l] [--no-volume]`  |
 
 Example: `.\scripts\build.ps1 -b docker.m.daocloud.io/library/python:3.15-slim` to build, and `.\scripts\run.ps1 -d -l` to run in background and follow logs.
@@ -251,10 +250,8 @@ StanzaWeaver/
 ├── assets/
 │   └── 1.png               # Demo screenshot
 ├── scripts/                # Cross‑platform one‑click build/run scripts
-│   ├── build.bat
 │   ├── build.ps1
 │   ├── build.sh
-│   ├── run.bat
 │   ├── run.ps1
 │   └── run.sh
 ├── static/

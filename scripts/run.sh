@@ -1,7 +1,7 @@
+#!/usr/bin/env bash
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
 
-#!/usr/bin/env bash
 #
 # run.sh - run the StanzaWeaver Docker container (web service)
 #
@@ -58,10 +58,11 @@ fi
 # Remove any old container with the same name (avoids port/name conflicts)
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 
-RUN_ARGS=(run --name "$NAME" -p "${PORT}:5000" --restart unless-stopped)
+RUN_ARGS=(run --name "$NAME" -p "${PORT}:5000")
 if [[ -n "$NO_VOLUME" ]]; then
     RUN_ARGS+=(--rm)
 else
+    RUN_ARGS+=(--restart unless-stopped)
     RUN_ARGS+=(-v "${VOLUME}:/home/stanzaweaver/.stanza_weaver")
 fi
 RUN_ARGS+=(-e STANZAWEAVER_HOST=0.0.0.0 -e STANZAWEAVER_PORT=5000)
