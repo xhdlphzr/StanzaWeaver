@@ -670,7 +670,9 @@ def test_convert_drops_helper_with_incompatible_signature() -> None:
     assert any("Custom code not carried" in item for item in spec["dropped_rules"])
 
 
-def test_convert_detects_helper_aliases_and_ignores_local_definitions() -> None:
+def test_convert_detects_helper_aliases_and_ignores_local_definitions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Module aliases are checked; locally defined _check helpers are preserved."""
 
     class _AliasHelper(PoetryTemplate):
@@ -686,13 +688,22 @@ def test_convert_detects_helper_aliases_and_ignores_local_definitions() -> None:
         lines = 1
         syllables_per_line: ClassVar[list[int]] = [1]
         custom_code = (
-            "def _check_local():\n"
+            "import math\n"
+            "def _check_local(value):\n"
             "        return []\n"
             "errors.extend(_check_local())"
         )
 
+    class _FunctionAlias(PoetryTemplate):
+        name = "Function Alias"
+        language = "en"
+        lines = 1
+        syllables_per_line: ClassVar[list[int]] = [1]
+        custom_code = "fn = rules._check_jinti_full\nerrors.extend(fn([]))"
+
     register("test_alias_helper", _AliasHelper())
     register("test_local_helper", _LocalHelper())
+    register("test_function_alias", _FunctionAlias())
     try:
         dropped, error = conv.convert_template("test_alias_helper", "fr", {})
         assert error is None
@@ -704,6 +715,26 @@ def test_convert_detects_helper_aliases_and_ignores_local_definitions() -> None:
         assert error is None
         assert "_check_local" in kept["code"]
         assert "custom_code" in kept["carried_rules"]
+        aliased, error = conv.convert_template("test_function_alias", "fr", {})
+        assert error is None
+        assert aliased["code"] == ""
+        assert any(
+            "Custom code not carried" in item for item in aliased["dropped_rules"]
+        )
+        assert conv._missing_rule_helpers("rules._check_rhyme_group()", "fr", "") == []
+        import inspect
+
+        original = inspect.signature
+        monkeypatch.setattr(
+            inspect,
+            "signature",
+            lambda _fn: (_ for _ in ()).throw(TypeError("no signature")),
+        )
+        try:
+            assert conv._signature_compatible(lambda: None, lambda: None)
+        finally:
+            monkeypatch.setattr(inspect, "signature", original)
     finally:
         _registry.pop("test_alias_helper", None)
         _registry.pop("test_local_helper", None)
+        _registry.pop("test_function_alias", None)

@@ -55,7 +55,7 @@ def _signature_compatible(source: Any, target: Any) -> bool:
     try:
         source_params = list(inspect.signature(source).parameters.values())
         target_params = list(inspect.signature(target).parameters.values())
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return True
     source_shape = [(param.name, param.kind) for param in source_params]
     target_shape = [(param.name, param.kind) for param in target_params]
@@ -553,8 +553,7 @@ def convert_template(
         if missing_helpers:
             names = ", ".join(f"rules.{name}" for name in missing_helpers)
             code_drop_reason = (
-                "Custom code not carried: target language lacks compatible "
-                f"{names}"
+                f"Custom code not carried: target language lacks compatible {names}"
             )
             custom_code = ""
     # Reuse the source template's rule description after conversion: prefer the

@@ -1276,6 +1276,8 @@ def test_edit_template_disconnected_does_not_create_template(
         ) -> Any:
             started.set()
             release.wait(4)
+            if emit is not None:
+                emit({"status": "thinking"})
             return editor_ai.EditorResult(draft, True, "done")
 
     monkeypatch.setattr(
@@ -1283,10 +1285,13 @@ def test_edit_template_disconnected_does_not_create_template(
         lambda: SimpleNamespace(editor={"base_url": "u", "api_key": "k", "model": "m"}),
     )
     monkeypatch.setattr(editor_ai, "TemplateEditorAI", _FakeEditor)
+
+    def _record_create(draft: Any) -> tuple[int, dict[str, Any]]:
+        created.append(draft)
+        return 200, {"key": "custom_ai"}
+
     monkeypatch.setattr(
-        app_module,
-        "_create_custom_template_from_draft",
-        lambda d: created.append(d) or (200, {"key": "custom_ai"}),
+        app_module, "_create_custom_template_from_draft", _record_create
     )
     sio = _sio_client()
     try:

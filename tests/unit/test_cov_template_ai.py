@@ -1227,9 +1227,7 @@ def test_template_tools_handle_nonfinite_numbers() -> None:
     assert tools.execute_set_syllables(
         draft, {"syllables": [float("inf"), 1, 1, 1]}
     ).get("error")
-    assert tools.execute_set_kind_count(
-        draft, {"count": float("inf")}
-    ).get("error")
+    assert tools.execute_set_kind_count(draft, {"count": float("inf")}).get("error")
     assert tools.draft_from_payload({"lines": float("inf")}).lines == 4
     assert convert_module.convert_syllable_count(float("inf")) == 7
     assert convert_module.convert_syllable_count((float("inf"), 4)) == 7
