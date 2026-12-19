@@ -737,8 +737,18 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
     <script>
-      const socket = io();
       const CSRF_TOKEN = "{{ csrf_token }}";
+      const socket = io({ auth: { csrf_token: CSRF_TOKEN } });
+      socket.on("connect_error", function () {
+        if (typeof showToast === "function") {
+          showToast(
+            typeof t === "function"
+              ? t("socket_connect_error")
+              : "Socket.IO connection failed",
+            "error",
+          );
+        }
+      });
       function csrfHeaders() {
         return { "X-CSRF-Token": CSRF_TOKEN };
       }

@@ -5,6 +5,7 @@ html:
   lang: en
 
 import_overlay: Importing vocabulary, please wait...
+socket_connect_error: Real-time connection failed; please check the local service and refresh
 
 header:
   slogan: Weaving Stanzas with Wisdom
