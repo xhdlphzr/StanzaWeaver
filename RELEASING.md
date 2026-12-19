@@ -79,8 +79,8 @@ authenticity cannot be verified (unsigned build, `gh` unavailable, or
 attestation failure), the app warns and waits for an explicit **Update anyway**
 confirmation instead of exiting automatically. It records helper results
 in `~/.stanza_weaver/update-result.json` and relaunches the current app on
-helper failure. Linux self-update requires the system `unzip` utility and a
-writable application directory.
+helper failure. Linux self-update requires `zip` (to merge split parts) and
+`unzip` utilities and a writable application directory.
 
 
 WiX v7 requires explicit EULA acceptance in non-interactive builds; the MSI build passes `-acceptEula wix7`.

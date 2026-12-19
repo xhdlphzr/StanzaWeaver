@@ -297,6 +297,7 @@ def prepare_update(
     try:
         checksums = _fetch_checksums(checksum_url, opener)
         paths: list[Path] = []
+        checksums_by_name: dict[str, str] = {}
         total_bytes = sum(int(entry["size"]) for entry in entries)
         completed_bytes = 0
         for entry in entries:
@@ -321,12 +322,14 @@ def prepare_update(
                 label=name,
             )
             paths.append(path)
+            checksums_by_name[name] = expected.lower()
             completed_bytes += int(entry["size"]) or path.stat().st_size
         return {
             "platform": platform_name,
             "version": str(update_info.get("latest_version", "")),
             "work_dir": work_dir,
             "paths": paths,
+            "checksums": checksums_by_name,
         }
     except Exception:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -340,7 +343,8 @@ def _ps_quote(value: str | Path) -> str:
 
 def _write_script(path: Path, content: str) -> Path:
     """Write an executable helper script."""
-    path.write_text(content, encoding="utf-8", newline="\n")
+    encoding = "utf-8-sig" if path.suffix == ".ps1" else "utf-8"
+    path.write_text(content, encoding=encoding, newline="\n")
     with suppress(OSError):
         path.chmod(0o700)
     return path
@@ -402,6 +406,7 @@ def _install_windows(
     """Create and launch the Windows PowerShell installer helper."""
     msi = Path(prepared["paths"][0])
     version = str(prepared.get("version", ""))
+    digest = str((prepared.get("checksums") or {}).get(msi.name, ""))
     script = _write_script(
         work_dir / "install_update.ps1",
         "\n".join(
@@ -434,6 +439,8 @@ def _install_windows(
                 "    while (Get-Process -Id $waitPid -ErrorAction SilentlyContinue) {",
                 "        Start-Sleep -Milliseconds 200",
                 "    }",
+                f"    $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath {_ps_quote(msi)}).Hash.ToLower()",
+                f"    if ($actualHash -ne {_ps_quote(digest)}) {{ throw 'Update file checksum changed before installation' }}",
                 f"    $arguments = '/i \"{str(msi).replace(chr(39), chr(39) * 2)}\" /passive /norestart'",
                 (
                     "    $installer = Start-Process -FilePath 'msiexec.exe' "
@@ -494,6 +501,7 @@ def _install_macos(
     if not os.access(bundle.parent, os.W_OK):
         raise UpdateInstallError(f"Update destination is not writable: {bundle.parent}")
     dmg = Path(prepared["paths"][0])
+    digest = str((prepared.get("checksums") or {}).get(dmg.name, ""))
     mount = work_dir / "mount"
     staged = bundle.with_name(bundle.name + ".new")
     backup = bundle.with_name(bundle.name + ".old")
@@ -504,6 +512,7 @@ def _install_macos(
             [
                 "#!/bin/sh",
                 f"MOUNT={shlex.quote(str(mount))}",
+                f"DMG={shlex.quote(str(dmg))}",
                 f"TARGET={shlex.quote(str(bundle))}",
                 f"STAGED={shlex.quote(str(staged))}",
                 f"BACKUP={shlex.quote(str(backup))}",
@@ -514,6 +523,8 @@ def _install_macos(
                 "    exit 1",
                 "}",
                 f"while kill -0 {pid} 2>/dev/null; do sleep 0.2; done",
+                "ACTUAL=$(shasum -a 256 \"$DMG\" | awk '{print $1}')",
+                f'[ "$ACTUAL" = {shlex.quote(digest)} ] || fail "Update file checksum changed before installation"',
                 'rm -rf "$STAGED" "$BACKUP" >/dev/null 2>&1 || true',
                 'mkdir -p "$MOUNT" || fail "Cannot create mount directory"',
                 f'hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" {shlex.quote(str(dmg))} >/dev/null || fail "Cannot mount DMG"',
@@ -554,6 +565,11 @@ def _install_linux(
         raise UpdateInstallError(
             "unzip is required for Linux self-update but was not found"
         )
+    zip_path = which("zip")
+    if not zip_path:
+        raise UpdateInstallError(
+            "zip is required for Linux split-archive self-update but was not found"
+        )
     install_dir = executable.parent
     if install_dir.name != "StanzaWeaver" or executable.name != "StanzaWeaver":
         raise UpdateInstallError(
@@ -564,6 +580,17 @@ def _install_linux(
     ):
         raise UpdateInstallError(f"Update destination is not writable: {install_dir}")
     archive = Path(prepared["paths"][-1])
+    merged = work_dir / "merged-update.zip"
+    checksums = prepared.get("checksums") or {}
+    verify_lines: list[str] = []
+    for path in prepared["paths"]:
+        expected = str(checksums.get(path.name, ""))
+        verify_lines.extend(
+            [
+                f"ACTUAL=$(sha256sum {shlex.quote(str(path))} | awk '{{print $1}}')",
+                f'[ "$ACTUAL" = {shlex.quote(expected)} ] || fail "Update file checksum changed before installation"',
+            ]
+        )
     stage = install_dir.with_name(install_dir.name + ".update-stage")
     backup = install_dir.with_name(install_dir.name + ".update-backup")
     version = str(prepared.get("version", ""))
@@ -575,6 +602,9 @@ def _install_linux(
                 f"STAGE={shlex.quote(str(stage))}",
                 f"BACKUP={shlex.quote(str(backup))}",
                 f"INSTALL={shlex.quote(str(install_dir))}",
+                f"ARCHIVE={shlex.quote(str(archive))}",
+                f"MERGED={shlex.quote(str(merged))}",
+                f"ZIP={shlex.quote(zip_path)}",
                 *_shell_result_lines(result_path, version),
                 "launch_app() {",
                 '    if [ -x "$INSTALL/StanzaWeaver" ]; then',
@@ -587,9 +617,12 @@ def _install_linux(
                 "    exit 1",
                 "}",
                 f"while kill -0 {pid} 2>/dev/null; do sleep 0.2; done",
+                *verify_lines,
                 'rm -rf "$STAGE" "$BACKUP" >/dev/null 2>&1 || true',
                 'mkdir -p "$STAGE" || fail "Cannot create staging directory"',
-                f'{shlex.quote(unzip_path)} -q -o {shlex.quote(str(archive))} -d "$STAGE" || {{ rm -rf "$STAGE"; fail "Cannot extract update archive"; }}',
+                'rm -f "$MERGED" >/dev/null 2>&1 || true',
+                '"$ZIP" -s 0 "$ARCHIVE" --out "$MERGED" >/dev/null 2>&1 || fail "Cannot merge split update archive"',
+                f'{shlex.quote(unzip_path)} -q -o "$MERGED" -d "$STAGE" || {{ rm -rf "$STAGE"; fail "Cannot extract update archive"; }}',
                 'NEW_APP="$STAGE/StanzaWeaver"',
                 'if [ ! -x "$NEW_APP/StanzaWeaver" ]; then',
                 '    rm -rf "$STAGE" >/dev/null 2>&1 || true',
