@@ -64,6 +64,7 @@ def _update_result(**overrides: Any) -> dict[str, Any]:
         "available": True,
         "can_update": True,
         "latest_version": "9.9.9",
+        "tag_name": "v9.9.9",
         "platform": "Windows",
         "downloads": [],
         "checksum_url": "https://github.com/xhdlphzr/StanzaWeaver/releases/download/v9.9.9/SHA256SUMS-Windows",

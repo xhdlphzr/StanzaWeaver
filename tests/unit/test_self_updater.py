@@ -364,6 +364,7 @@ def _prepared(
         {
             "platform": platform_name,
             "version": "1.2.3",
+            "tag_name": "v1.2.3",
             "work_dir": work_dir,
             "paths": paths,
             "checksums": checksums,
@@ -728,7 +729,7 @@ def test_run_checked_success_failure_and_exceptions() -> None:
 
 
 def test_verify_prepared_windows_authenticode_valid(tmp_path: Path) -> None:
-    """A valid Authenticode signature passes without GitHub fallback."""
+    """A valid Authenticode signature still requires tag-bound provenance."""
     prepared, _ = _prepared(tmp_path, "Windows", ["a.msi"])
     calls: list[list[str]] = []
 
@@ -736,12 +737,22 @@ def test_verify_prepared_windows_authenticode_valid(tmp_path: Path) -> None:
         calls.append(command)
         return _completed(command)
 
-    result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    result = self_updater.verify_prepared(
+        prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+    )
     assert result["verified"] is True
-    assert result["method"] == "authenticode"
-    assert len(calls) == 1
+    assert result["method"] == "authenticode+github-attestation"
+    assert len(calls) == 2
     assert calls[0][0] == "powershell.exe"
     assert "Get-AuthenticodeSignature" in calls[0][-1]
+    assert calls[1][0] == "/usr/bin/gh"
+    assert "--source-ref" in calls[1]
+    assert "refs/tags/v1.2.3" in calls[1]
+
+    result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    assert result["verified"] is False
+    assert result["kind"] == "unsigned"
+    assert "provenance" in result["reason"]
 
 
 def test_verify_prepared_windows_falls_back_to_github_attestation(
@@ -767,6 +778,8 @@ def test_verify_prepared_windows_falls_back_to_github_attestation(
     assert gh_command[:3] == ["/usr/bin/gh", "attestation", "verify"]
     assert "--repo" in gh_command and "xhdlphzr/StanzaWeaver" in gh_command
     assert "--signer-workflow" in gh_command
+    assert "--source-ref" in gh_command
+    assert "refs/tags/v1.2.3" in gh_command
     assert "--deny-self-hosted-runners" in gh_command
 
 
@@ -784,11 +797,27 @@ def test_verify_prepared_windows_reports_both_failures(tmp_path: Path) -> None:
     )
     assert result["verified"] is False
     assert result["method"] == "none"
+    assert result["kind"] == "unsigned"
     assert "GitHub attestation" in result["reason"]
 
     result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
     assert result["verified"] is False
     assert "GitHub CLI" in result["reason"]
+
+
+def test_verify_prepared_rejects_invalid_windows_signature(tmp_path: Path) -> None:
+    """A present but invalid Authenticode signature is not offered as confirmation."""
+    prepared, _ = _prepared(tmp_path, "Windows", ["a.msi"])
+
+    def _run(command: list[str], **_kwargs: Any) -> Any:
+        return _completed(command, 1, stderr="HashMismatch")
+
+    with pytest.raises(
+        self_updater.UpdateInstallError, match="signature verification failed"
+    ):
+        self_updater.verify_prepared(
+            prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+        )
 
 
 def test_verify_prepared_macos_codesign_and_gatekeeper(tmp_path: Path) -> None:
@@ -800,10 +829,18 @@ def test_verify_prepared_macos_codesign_and_gatekeeper(tmp_path: Path) -> None:
         calls.append(command)
         return _completed(command)
 
-    result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
+    result = self_updater.verify_prepared(
+        prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+    )
     assert result["verified"] is True
-    assert result["method"] == "macos-codesign"
-    assert [c[0] for c in calls] == ["hdiutil", "codesign", "spctl", "hdiutil"]
+    assert result["method"] == "macos-codesign+github-attestation"
+    assert [c[0] for c in calls] == [
+        "hdiutil",
+        "codesign",
+        "spctl",
+        "hdiutil",
+        "/usr/bin/gh",
+    ]
     assert calls[1][:4] == ["codesign", "--verify", "--deep", "--strict"]
     assert calls[2][:4] == ["spctl", "--assess", "--type", "execute"]
 
@@ -818,7 +855,7 @@ def test_verify_prepared_macos_detaches_and_falls_back_after_failure(
     def _run(command: list[str], **_kwargs: Any) -> Any:
         calls.append(command)
         if command[0] == "codesign":
-            return _completed(command, 1, stderr="invalid signature")
+            return _completed(command, 1, stderr="code object is not signed at all")
         if command[0] == "hdiutil" and command[1] == "detach":
             raise OSError("detach failed")
         return _completed(command)
@@ -835,7 +872,8 @@ def test_verify_prepared_macos_detaches_and_falls_back_after_failure(
         "/usr/bin/gh",
     ]
 
-    # Creating the verification mountpoint can fail; fallback is still attempted.
+    # Creating the verification mountpoint can fail; that is not an unsigned
+    # build, so verification fails closed before GitHub fallback.
     original_mkdir = Path.mkdir
 
     def _deny_mount(self: Path, *args: Any, **kwargs: Any) -> Any:
@@ -845,11 +883,30 @@ def test_verify_prepared_macos_detaches_and_falls_back_after_failure(
 
     monkeypatch.setattr(Path, "mkdir", _deny_mount)
     calls.clear()
-    result = self_updater.verify_prepared(
-        prepared, run=_run, which=lambda _name: "/usr/bin/gh"
-    )
-    assert result["verified"] is True
-    assert calls and calls[-1][0] == "/usr/bin/gh"
+    with pytest.raises(
+        self_updater.UpdateInstallError, match="signature verification failed"
+    ):
+        self_updater.verify_prepared(
+            prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+        )
+    assert calls == []
+
+
+def test_verify_prepared_rejects_invalid_macos_signature(tmp_path: Path) -> None:
+    """A tampered/invalid macOS signature fails closed instead of confirmation."""
+    prepared, _ = _prepared(tmp_path, "macOS", ["a.dmg"])
+
+    def _run(command: list[str], **_kwargs: Any) -> Any:
+        if command[0] == "codesign":
+            return _completed(command, 1, stderr="invalid signature")
+        return _completed(command)
+
+    with pytest.raises(
+        self_updater.UpdateInstallError, match="signature verification failed"
+    ):
+        self_updater.verify_prepared(
+            prepared, run=_run, which=lambda _name: "/usr/bin/gh"
+        )
 
 
 def test_verify_prepared_linux_github_attestation_or_unverified(
@@ -871,6 +928,7 @@ def test_verify_prepared_linux_github_attestation_or_unverified(
     assert len(calls) == 2
     assert all(c[:3] == ["/usr/bin/gh", "attestation", "verify"] for c in calls)
     assert calls[0][3].endswith("a.z01") and calls[1][3].endswith("a.zip")
+    assert "--source-ref" in calls[0] and "refs/tags/v1.2.3" in calls[0]
 
     result = self_updater.verify_prepared(prepared, run=_run, which=lambda _name: None)
     assert result["verified"] is False
@@ -884,6 +942,13 @@ def test_verify_prepared_linux_github_attestation_or_unverified(
     )
     assert result["verified"] is False
     assert "no attestation" in result["reason"]
+
+    no_tag = {**prepared, "tag_name": ""}
+    result = self_updater.verify_prepared(
+        no_tag, run=_run, which=lambda _name: "/usr/bin/gh"
+    )
+    assert result["verified"] is False
+    assert "release tag" in result["reason"]
 
 
 def test_verify_prepared_rejects_empty_or_unknown(tmp_path: Path) -> None:

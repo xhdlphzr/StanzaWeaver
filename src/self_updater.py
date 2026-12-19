@@ -327,6 +327,7 @@ def prepare_update(
         return {
             "platform": platform_name,
             "version": str(update_info.get("latest_version", "")),
+            "tag_name": str(update_info.get("tag_name", "")),
             "work_dir": work_dir,
             "paths": paths,
             "checksums": checksums_by_name,
@@ -740,8 +741,16 @@ def _verify_attestations(
     paths: list[Path],
     run: Callable[..., Any],
     which: Callable[[str], str | None],
+    source_tag: str,
 ) -> None:
     """Verify every downloaded asset against GitHub build provenance."""
+    if not source_tag:
+        raise UpdateInstallError(
+            "No release tag is available to bind GitHub provenance verification"
+        )
+    source_ref = (
+        source_tag if source_tag.startswith("refs/") else f"refs/tags/{source_tag}"
+    )
     gh = which("gh")
     if not gh:
         raise UpdateInstallError(
@@ -758,6 +767,8 @@ def _verify_attestations(
                 "xhdlphzr/StanzaWeaver",
                 "--signer-workflow",
                 "xhdlphzr/StanzaWeaver/.github/workflows/ci.yml",
+                "--source-ref",
+                source_ref,
                 "--deny-self-hosted-runners",
             ],
             run,
@@ -792,16 +803,23 @@ def verify_prepared(
     """
     platform_name = str(prepared.get("platform", ""))
     paths = [Path(item) for item in prepared.get("paths", [])]
+    source_tag = str(prepared.get("tag_name", ""))
     if not paths:
         raise UpdateInstallError("No downloaded assets are available to verify")
     if platform_name == "Linux":
         try:
-            _verify_attestations(paths, run, which)
+            _verify_attestations(paths, run, which, source_tag)
         except UpdateInstallError as exc:
-            return {"verified": False, "method": "none", "reason": str(exc)}
+            return {
+                "verified": False,
+                "method": "none",
+                "kind": "unsigned",
+                "reason": str(exc),
+            }
         return {
             "verified": True,
             "method": "github-attestation",
+            "kind": "verified",
             "reason": "",
         }
     if platform_name not in ("Windows", "macOS"):
@@ -816,24 +834,51 @@ def verify_prepared(
             _verify_macos_signature(paths[0], Path(prepared["work_dir"]), run)
             native_method = "macos-codesign"
     except UpdateInstallError as native_error:
+        if platform_name == "Windows":
+            unsigned = "NotSigned" in str(native_error)
+        else:
+            unsigned = "not signed" in str(native_error).lower()
+        if not unsigned:
+            raise UpdateInstallError(
+                f"Update signature verification failed: {native_error}"
+            ) from native_error
         try:
-            _verify_attestations(paths, run, which)
+            _verify_attestations(paths, run, which, source_tag)
         except UpdateInstallError as provenance_error:
             return {
                 "verified": False,
                 "method": "none",
+                "kind": "unsigned",
                 "reason": (
-                    "Update authenticity verification failed: "
-                    f"{native_error}; GitHub attestation fallback failed: "
+                    "Update is unsigned or provenance could not be verified: "
+                    f"{native_error}; GitHub attestation failed: "
                     f"{provenance_error}"
                 ),
             }
         return {
             "verified": True,
             "method": "github-attestation",
+            "kind": "verified",
             "reason": "",
         }
-    return {"verified": True, "method": native_method, "reason": ""}
+    try:
+        _verify_attestations(paths, run, which, source_tag)
+    except UpdateInstallError as provenance_error:
+        return {
+            "verified": False,
+            "method": "none",
+            "kind": "unsigned",
+            "reason": (
+                f"{native_method} signature is valid, but GitHub provenance "
+                f"verification failed: {provenance_error}"
+            ),
+        }
+    return {
+        "verified": True,
+        "method": f"{native_method}+github-attestation",
+        "kind": "verified",
+        "reason": "",
+    }
 
 
 def install_prepared(
