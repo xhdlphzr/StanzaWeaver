@@ -13,6 +13,7 @@
 
 import json
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 from urllib.parse import urlparse
 
@@ -149,8 +150,11 @@ class LLMClient:
             response = self.client.chat.completions.create(**kwargs)
         except Exception as e:
             raise self._raise_with_hint(e) from e
-        choice = response.choices[0]
-        msg = choice.message
+        try:
+            choice = response.choices[0]
+            msg = choice.message
+        except Exception as e:
+            raise self._raise_with_hint(e) from e
 
         result: ChatResult = {
             "role": "assistant",
@@ -199,14 +203,22 @@ class LLMClient:
         except Exception as e:
             raise self._raise_with_hint(e) from e
         full_content = ""
-        for chunk in response:
-            delta = chunk.choices[0].delta if chunk.choices else None
-            if delta is None:
-                continue
-            if delta.content:
-                full_content += delta.content
-                if on_chunk:
-                    on_chunk(full_content)
+        try:
+            for chunk in response:
+                delta = chunk.choices[0].delta if chunk.choices else None
+                if delta is None:
+                    continue
+                if delta.content:
+                    full_content += delta.content
+                    if on_chunk:
+                        on_chunk(full_content)
+        except Exception as e:
+            raise self._raise_with_hint(e) from e
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                with suppress(Exception):
+                    close()
         return {"role": "assistant", "content": full_content, "tool_calls": []}
 
     def count_tokens(self, messages: list[Message]) -> int:

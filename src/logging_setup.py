@@ -21,6 +21,7 @@ import logging.handlers
 import os
 import threading
 from pathlib import Path
+from typing import Any
 
 DEFAULT_DIR = Path.home() / ".stanza_weaver" / "logs"
 DEFAULT_FILENAME = "stanza.log"
@@ -63,6 +64,16 @@ def _set_mode(path: Path, mode: int) -> bool:
     except OSError:
         return False
     return True
+
+
+class _SecureRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """Rotating file handler that re-applies 0600 on every (re)open."""
+
+    def _open(self) -> Any:
+        """Open the active log file and restrict its permissions."""
+        stream = super()._open()
+        _set_mode(Path(self.baseFilename), 0o600)
+        return stream
 
 
 def setup_logging(
@@ -109,7 +120,7 @@ def setup_logging(
             logs_dir.mkdir(parents=True, exist_ok=True)
             if created_dir and not _set_mode(logs_dir, 0o700):
                 permission_error = True
-            file_handler = logging.handlers.RotatingFileHandler(
+            file_handler = _SecureRotatingFileHandler(
                 log_file,
                 maxBytes=max_bytes,
                 backupCount=backup_count,
