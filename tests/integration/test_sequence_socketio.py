@@ -68,6 +68,7 @@ class _FakeSequence:
         topic: str,
         on_progress: Any = None,
         template_keys: list[str] | None = None,
+        cancel_event: Any = None,
     ) -> SequenceState:
         """Push one progress update and return the sequence result.
 
@@ -183,6 +184,7 @@ def test_generate_sequence_exception_errors(
             topic: str,
             on_progress: Any = None,
             template_keys: list[str] | None = None,
+            cancel_event: Any = None,
         ) -> SequenceState:
             raise RuntimeError("boom")
 

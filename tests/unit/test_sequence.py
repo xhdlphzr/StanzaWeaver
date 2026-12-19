@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.agents.architect_ai import PlanResult, SequenceArchitect
-from src.pipeline.pipeline import PipelineState
+from src.pipeline.pipeline import GenerationPaused, PipelineState
 from src.pipeline.sequence import PoemSequencePipeline, SequencePoemState, SequenceState
 from src.tools.planning import (
     PlanState,
@@ -257,6 +257,7 @@ class _FakePoemPipeline:
         topic: str,
         template_key: str,
         on_progress: Any = None,
+        pause_event: Any = None,
     ) -> PipelineState:
         self.topics.append(topic)
         if on_progress:
@@ -352,6 +353,38 @@ def test_sequence_pipeline_incomplete_plan() -> None:
     pipeline2, _ = _sequence_pipeline(PlanResult(True, "题", [], ""))
     state2 = pipeline2.run("x")
     assert state2.completed is False
+
+
+def test_sequence_pipeline_cancel_before_or_during_a_poem() -> None:
+    """Cancelling stops before the first poem or when the active poem pauses."""
+    import threading
+
+    plan = PlanResult(True, "题", [SequencePoemPlan("春", "zh_wujue", "写春")], "")
+    pipeline, fake = _sequence_pipeline(plan)
+    event = threading.Event()
+    event.set()
+    state = pipeline.run("x", cancel_event=event)
+    assert fake.topics == []
+    assert state.completed is False
+
+    class _PausingPoemPipeline:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def run(self, **_kwargs: Any) -> PipelineState:
+            self.calls += 1
+            raise GenerationPaused("cancelled")
+
+    pipeline2, _ = _sequence_pipeline(plan)
+    pausing = _PausingPoemPipeline()
+    pipeline2._make_poem_pipeline = lambda: pausing  # type: ignore[method-assign, assignment, return-value]
+    state2 = pipeline2.run("x", cancel_event=threading.Event())
+    assert pausing.calls == 1
+    assert state2.completed is False
+
+    pipeline3, _ = _sequence_pipeline(plan)
+    state3 = pipeline3.run("x", cancel_event=threading.Event())
+    assert state3.ok is True
 
 
 def test_sequence_poem_instruction_previous_without_draft() -> None:

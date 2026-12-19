@@ -21,7 +21,7 @@ from ..config import get_config
 from ..templates import get as get_template
 from ..templates import list_dicts
 from ..tools.planning import PlanState, SequencePoemPlan, render_plan
-from .pipeline import PoetryPipeline
+from .pipeline import GenerationPaused, PoetryPipeline
 
 ProgressCallback = Callable[[dict[str, Any]], None] | None
 
@@ -107,6 +107,7 @@ class PoemSequencePipeline:
         on_progress: ProgressCallback = None,
         max_rounds: int = 12,
         template_keys: list[str] | None = None,
+        cancel_event: Any = None,
     ) -> SequenceState:
         """Run sequence generation.
 
@@ -117,6 +118,9 @@ class PoemSequencePipeline:
             template_keys: User-fixed meter keys for each poem; when provided,
                 the architect no longer adds poems and only sets the sequence
                 title and per-poem creative requirements.
+            cancel_event: Optional event set when the client disconnects; stops
+                before the next poem and interrupts the active poem at a safe
+                boundary.
 
         Returns:
             Final sequence state.
@@ -160,20 +164,38 @@ class PoemSequencePipeline:
                 for p in plan.poems
             ],
         )
+        if cancel_event is not None and cancel_event.is_set():
+            return state
         if not plan.completed or not state.poems:
             self._report(state)
             return state
 
         for index in range(len(state.poems)):
+            if cancel_event is not None and cancel_event.is_set():
+                break
             state.current_index = index
             self._report(state)
             poem = state.poems[index]
             instruction = self._poem_instruction(state, index)
-            inner = self._make_poem_pipeline().run(
-                topic=instruction,
-                template_key=poem.template_key,
-                on_progress=self._poem_progress_callback(state, index),
-            )
+            try:
+                inner_pipeline = self._make_poem_pipeline()
+                if cancel_event is None:
+                    inner = inner_pipeline.run(
+                        topic=instruction,
+                        template_key=poem.template_key,
+                        on_progress=self._poem_progress_callback(state, index),
+                    )
+                else:
+                    inner = inner_pipeline.run(
+                        topic=instruction,
+                        template_key=poem.template_key,
+                        on_progress=self._poem_progress_callback(state, index),
+                        pause_event=cancel_event,
+                    )
+            except GenerationPaused:
+                break
+            if cancel_event is not None and cancel_event.is_set():
+                break
             poem.draft = list(inner.draft)
             poem.final_title = inner.title
             poem.punctuation = list(inner.punctuation)

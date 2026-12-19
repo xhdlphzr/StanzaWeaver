@@ -640,11 +640,14 @@ def test_disconnect_during_sequence_cleans_globals(
             topic: str,
             on_progress: Any = None,
             template_keys: list[str] | None = None,
+            cancel_event: Any = None,
         ) -> SequenceState:
             try:
                 if on_progress:
                     on_progress({"title": "t", "poems": []})
                 started.set()
+                assert cancel_event is not None
+                cancel_events.append(cancel_event)
                 release.wait(4)
                 if on_progress:
                     on_progress({"title": "late", "poems": []})
@@ -669,17 +672,20 @@ def test_disconnect_during_sequence_cleans_globals(
                 finished.set()
 
     monkeypatch.setattr("src.pipeline.sequence.PoemSequencePipeline", _FakeSequence)
+    cancel_events: list[Any] = []
     sio = _sio()
     try:
         sio.emit("generate_sequence", {"topic": "四季"})
         assert started.wait(2)
         sid = next(iter(app_module._active_jobs))
         _disconnect(sio)
+        assert cancel_events and cancel_events[0].is_set()
         release.set()
         assert finished.wait(3)
         time.sleep(0.05)
         assert sid not in app_module._active_sequences
         assert sid not in app_module._active_jobs
+        assert sid not in app_module._sequence_cancel_events
     finally:
         release.set()
         _disconnect(sio)
