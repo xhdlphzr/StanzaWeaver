@@ -120,7 +120,7 @@ flowchart TD
 - **Real‑time Streaming Output** – LLM generation tokens are pushed to the frontend token by token, with the Step detail area continuously updating.
 - **Separable Dual AI Agents** – Writer AI (3 tools) and Checker AI (1 tool) can use different LLM endpoints and models independently.
 - **Local Lexicon + Vector Reranking** – SQLite lexicon (CC‑CEDICT / CMUdict / Lexique / GLAW‑IT / Lewis & Short), with `sentence‑transformers` for semantic reranking.
-- **Desktop Packaging** – pywebview + Flask + SocketIO, packaged as a single executable using PyInstaller.
+- **Desktop Packaging** – pywebview + Flask + SocketIO, packaged as a PyInstaller onedir application (Windows MSI, macOS `.app` bundle, Linux zip).
 
 
 ---
@@ -179,7 +179,7 @@ If the detached helper fails after the app exits, it records the failure and rel
 
 If a release does not publish the required installer/archive or checksum manifest, the update dialog reports that self-update assets are unavailable.
 
-The Linux zip includes a `StanzaWeaver-Uninstaller` executable; it asks for confirmation, removes the application files and desktop launcher, and keeps `~/.stanza_weaver` user data. On Windows, uninstall through Settings → Apps (Windows Installer); on macOS, remove `StanzaWeaver.app` with the Finder.
+The Linux zip includes a `StanzaWeaver-Uninstaller` executable; it asks for confirmation, removes the application files, and keeps `~/.stanza_weaver` user data. On Windows, uninstall through Settings → Apps (Windows Installer); on macOS, remove `StanzaWeaver.app` with the Finder.
 
 The MSI and DMG include Start Menu / Dock integration. The Linux zip contains an installed-style application directory and the Linux uninstaller.
 

@@ -120,7 +120,7 @@ flowchart TD
 - **实时流式输出**：LLM 生成过程逐 token 推送到前端，Step 详情区持续展开更新。
 - **双 AI 代理可分离**：编写 AI（3 工具）与检查 AI（1 工具）可各自配置不同 LLM 端点与模型。
 - **本地词库 + 向量重排**：SQLite 词库（CC-CEDICT / CMUdict / Lexique / GLAW-IT / Lewis & Short），`sentence-transformers` 做语义重排。
-- **桌面打包分发**：pywebview + Flask + SocketIO，pyinstaller 打包为单文件 exe。
+- **桌面打包分发**：pywebview + Flask + SocketIO，使用 PyInstaller 打包为 onedir 应用目录（Windows MSI、macOS `.app` bundle、Linux zip）。
 
 
 ---
@@ -179,7 +179,7 @@ flowchart TD
 
 如果某个发布没有提供所需的安装包/压缩包或校验清单，更新弹窗会提示当前发布未提供自更新资源。
 
-Linux zip 中包含 `StanzaWeaver-Uninstaller`，确认后会删除应用文件和桌面启动器，并保留 `~/.stanza_weaver` 用户数据。Windows 请通过“设置 → 应用”由 Windows Installer 卸载；macOS 请在访达中将 `StanzaWeaver.app` 移到废纸篓。
+Linux zip 中包含 `StanzaWeaver-Uninstaller`，确认后会删除应用文件，并保留 `~/.stanza_weaver` 用户数据。Windows 请通过“设置 → 应用”由 Windows Installer 卸载；macOS 请在访达中将 `StanzaWeaver.app` 移到废纸篓。
 
 MSI 与 DMG 包含开始菜单/程序坞集成；Linux zip 解压后包含应用目录和 Linux 卸载器。
 

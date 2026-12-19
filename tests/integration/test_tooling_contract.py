@@ -197,4 +197,18 @@ def test_release_docs_verify_macos_bundle_path() -> None:
     for name in ("RELEASING.md", "docs/RELEASING.zh.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
         assert "dist/StanzaWeaver/StanzaWeaver" not in text
-        assert "codesign --verify --deep --strict --verbose=2 dist/StanzaWeaver.app" in text
+        assert (
+            "codesign --verify --deep --strict --verbose=2 dist/StanzaWeaver.app"
+            in text
+        )
+
+
+def test_docs_describe_onedir_packaging_and_no_linux_launcher() -> None:
+    """Docs no longer promise a single executable or a nonexistent desktop file."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    zh = (ROOT / "docs" / "README.zh.md").read_text(encoding="utf-8")
+    assert "single executable using PyInstaller" not in readme
+    assert "onedir application" in readme
+    assert "removes the application files and desktop launcher" not in readme
+    assert "单文件 exe" not in zh
+    assert "桌面启动器" not in zh
