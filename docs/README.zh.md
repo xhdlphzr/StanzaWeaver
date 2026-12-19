@@ -169,7 +169,7 @@ flowchart TD
 
 - **Windows**：检查 MSI 的 Authenticode，未通过时若本机有 `gh` 则回退到 GitHub 构建来源证明验证，然后运行 MSI（可能弹出 UAC 提示），完成后重新启动 `StanzaWeaver.exe`。
 - **macOS**：挂载后检查应用包的 codesign 以及 Gatekeeper/公证状态，未通过时若本机有 `gh` 则回退到 GitHub 构建来源证明验证，再替换已安装的 `StanzaWeaver.app` 并重新打开。
-- **Linux**：校验并下载分卷 zip（`.zip` 与 `.z01…`），本机有 `gh` 时优先验证每个分卷的 GitHub 构建来源证明，使用系统 `unzip` 解压，替换应用目录并重新启动 `StanzaWeaver`；需要安装目录可写且系统提供 `unzip`。
+- **Linux**：校验并下载分卷 zip（`.zip` 与 `.z01…`），本机有 `gh` 时优先验证每个分卷的 GitHub 构建来源证明，使用 `zip -s 0` 合并分卷并由 `unzip` 解压，替换应用目录并重新启动 `StanzaWeaver`；需要安装目录可写且系统提供 `zip` 与 `unzip`。
 
 如果无法验证真实性（例如未签名发布且没有 `gh`），应用**不会自动退出**：它会提示该更新未验证，必须手动点击 **仍要继续更新** 才会启动安装助手。需要强制验证的用户应配置发布签名 secrets；未签名构建只有经过该明确确认才会继续安装。
 

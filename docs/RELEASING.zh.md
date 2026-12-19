@@ -62,7 +62,7 @@ xcrun stapler validate dist/StanzaWeaver-macOS-<version>.dmg
 | Linux | `StanzaWeaver-Linux-<version>.zip` 以及 `.z01`… 分卷 |
 | 全部 | `SHA256SUMS-<OS>` |
 
-独立下载器、AppImage 以及 Windows/macOS 分卷 zip 已不再发布。应用内自更新器使用 `SHA256SUMS-<OS>` 校验所选的 MSI/DMG/Linux 分卷 zip 资源，然后尝试验证 Windows Authenticode、macOS codesign/Gatekeeper 或每个 Linux 分卷的 GitHub 构建来源。无法验证真实性时（未签名构建、`gh` 不可用或来源证明验证失败），应用会给出警告并等待用户明确点击 **仍要继续更新** 确认，而不是自动退出。更新助手会将结果记录在 `~/.stanza_weaver/update-result.json`，并在助手失败时重新启动当前应用。Linux 自更新需要系统提供 `unzip` 工具，并且应用目录可写。
+独立下载器、AppImage 以及 Windows/macOS 分卷 zip 已不再发布。应用内自更新器使用 `SHA256SUMS-<OS>` 校验所选的 MSI/DMG/Linux 分卷 zip 资源，然后尝试验证 Windows Authenticode、macOS codesign/Gatekeeper 或每个 Linux 分卷的 GitHub 构建来源。无法验证真实性时（未签名构建、`gh` 不可用或来源证明验证失败），应用会给出警告并等待用户明确点击 **仍要继续更新** 确认，而不是自动退出。更新助手会将结果记录在 `~/.stanza_weaver/update-result.json`，并在助手失败时重新启动当前应用。Linux 自更新需要系统提供 `zip`（用于合并分卷）和 `unzip` 工具，并且应用目录可写。
 
 
 WiX v7 在非交互式构建中要求显式接受 EULA；MSI 构建流程会传递 `-acceptEula wix7`。

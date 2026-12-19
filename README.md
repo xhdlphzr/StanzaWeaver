@@ -169,7 +169,7 @@ When an update is available, the dialog offers a single **Update now** button in
 
 - **Windows:** checks Authenticode on the MSI and falls back to GitHub build-provenance verification when `gh` is available, then runs the MSI (a UAC prompt may appear) and relaunches `StanzaWeaver.exe`.
 - **macOS:** checks codesign and Gatekeeper/notarization on the mounted app bundle, falling back to GitHub build-provenance verification when `gh` is available, replaces the installed `StanzaWeaver.app` bundle, and reopens it.
-- **Linux:** verifies and downloads the split zip (`.zip` + `.z01…`), prefers GitHub build-provenance verification for every part when `gh` is available, extracts with the system `unzip` utility, replaces the app directory, and relaunches `StanzaWeaver`; the install directory must be writable.
+- **Linux:** verifies and downloads the split zip (`.zip` + `.z01…`), prefers GitHub build-provenance verification for every part when `gh` is available, merges the parts with `zip -s 0`, extracts with `unzip`, replaces the app directory, and relaunches `StanzaWeaver`; the install directory must be writable and both `zip` and `unzip` must be installed.
 
 If authenticity cannot be verified (for example an unsigned release without `gh`), the app does **not** exit automatically: it warns that the update could not be verified and requires an explicit click on **Update anyway** before launching the installer. Users who prefer verified updates should configure the release signing secrets; unsigned builds proceed only with that confirmation.
 

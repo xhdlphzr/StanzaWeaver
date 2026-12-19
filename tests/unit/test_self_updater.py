@@ -354,16 +354,19 @@ def _prepared(
     work_dir = tmp_path / "work"
     work_dir.mkdir(exist_ok=True)
     paths: list[Path] = []
+    checksums: dict[str, str] = {}
     for name in names:
         path = work_dir / name
         path.write_bytes(b"data")
         paths.append(path)
+        checksums[name] = _digest(b"data")
     return (
         {
             "platform": platform_name,
             "version": "1.2.3",
             "work_dir": work_dir,
             "paths": paths,
+            "checksums": checksums,
         },
         work_dir,
     )
@@ -382,6 +385,7 @@ def test_install_prepared_windows_writes_and_launches_script(
     msi.write_bytes(b"msi")
     exe = folder / "StanzaWeaver's.exe"
     prepared["paths"] = [msi]
+    prepared["checksums"][msi.name] = _digest(b"msi")
     calls: list[tuple[list[str], dict[str, Any]]] = []
 
     def _spawn(command: list[str], **kwargs: Any) -> Any:
@@ -400,13 +404,16 @@ def test_install_prepared_windows_writes_and_launches_script(
         getattr(subprocess, "DETACHED_PROCESS", 0)
         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     )
-    script = Path(command[-1]).read_text(encoding="utf-8")
+    assert Path(command[-1]).read_bytes().startswith(b"\xef\xbb\xbf")
+    script = Path(command[-1]).read_text(encoding="utf-8-sig")
     assert "4321" in script
     assert "''" in script
     assert "/passive" in script and "/norestart" in script
     assert "msiexec.exe" in script
     assert "Start-Process" in script
     assert "RunAs" in script
+    assert "Get-FileHash" in script
+    assert _digest(b"msi") in script
 
 
 def test_install_prepared_windows_default_exe_and_pid(tmp_path: Path) -> None:
@@ -419,7 +426,8 @@ def test_install_prepared_windows_default_exe_and_pid(tmp_path: Path) -> None:
         return SimpleNamespace(pid=1)
 
     command = self_updater.install_prepared(prepared, spawn=_spawn)
-    script = Path(command[-1]).read_text(encoding="utf-8")
+    script = Path(command[-1]).read_text(encoding="utf-8-sig")
+    assert "Get-FileHash" in script
     assert str(os.getpid()) in script
     assert str(Path(sys.executable).resolve()) in script
     assert calls
@@ -451,6 +459,8 @@ def test_install_prepared_macos_writes_and_launches_script(
     assert "ditto" in script
     assert 'open "$TARGET"' in script
     assert "while kill -0 99" in script
+    assert "shasum -a 256" in script
+    assert _digest(b"data") in script
 
 
 def test_install_prepared_macos_requires_app_bundle(tmp_path: Path) -> None:
@@ -503,15 +513,22 @@ def test_install_prepared_linux_writes_and_launches_script(tmp_path: Path) -> No
         executable=exe,
         pid=77,
         spawn=_spawn,
-        which=lambda _name: "/usr/bin/unzip",
+        which=lambda name: {
+            "unzip": "/usr/bin/unzip",
+            "zip": "/usr/bin/zip",
+        }[name],
     )
     assert command[0] == "/bin/sh"
     assert calls[0][1]["start_new_session"] is True
     script = Path(command[-1]).read_text(encoding="utf-8")
     assert "/usr/bin/unzip" in script
+    assert "/usr/bin/zip" in script
     assert str(install_dir) in script
     assert "while kill -0 77" in script
     assert "mv " in script
+    assert ' -s 0 "$ARCHIVE" --out "$MERGED"' in script
+    assert "sha256sum" in script
+    assert _digest(b"data") in script
 
 
 def test_install_prepared_linux_requires_unzip(tmp_path: Path) -> None:
@@ -525,6 +542,20 @@ def test_install_prepared_linux_requires_unzip(tmp_path: Path) -> None:
             executable=install_dir / "StanzaWeaver",
             spawn=lambda *a, **k: None,
             which=lambda _name: None,
+        )
+
+
+def test_install_prepared_linux_requires_zip(tmp_path: Path) -> None:
+    """Linux split-archive self-update reports a missing zip dependency."""
+    prepared, _work_dir = _prepared(tmp_path, "Linux", ["a.zip"])
+    install_dir = tmp_path / "StanzaWeaver"
+    install_dir.mkdir()
+    with pytest.raises(self_updater.UpdateInstallError, match="zip"):
+        self_updater.install_prepared(
+            prepared,
+            executable=install_dir / "StanzaWeaver",
+            spawn=lambda *a, **k: None,
+            which=lambda name: "/usr/bin/unzip" if name == "unzip" else None,
         )
 
 
