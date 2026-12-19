@@ -171,8 +171,6 @@ class PoemSequencePipeline:
             return state
 
         for index in range(len(state.poems)):
-            if cancel_event is not None and cancel_event.is_set():
-                break
             state.current_index = index
             self._report(state)
             poem = state.poems[index]
