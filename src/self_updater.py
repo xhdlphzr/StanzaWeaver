@@ -662,7 +662,15 @@ def _install_linux(
 def _run_checked(command: list[str], run: Callable[..., Any], what: str) -> None:
     """Run a verification command and raise a readable error on failure."""
     try:
-        completed = run(command, capture_output=True, text=True, timeout=120)
+        completed = run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            # gh/powershell are console programs; hide their windows in the
+            # windowed desktop app while keeping the verification active.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise UpdateInstallError(f"{what} could not run: {exc}") from exc
     if completed.returncode != 0:
@@ -745,6 +753,7 @@ def _verify_macos_signature(dmg: Path, work_dir: Path, run: Callable[..., Any]) 
                 capture_output=True,
                 text=True,
                 timeout=120,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except OSError, subprocess.TimeoutExpired:
             pass
