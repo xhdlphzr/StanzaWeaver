@@ -1,3 +1,3 @@
 The Carnegie Mellon Pronouncing Dictionary (CMUdict), Copyright (C) 1993-2008 Carnegie Mellon University.
-Source: https://raw.githubusercontent.com/nltk/nltk_data/550b6625bcef1f2abff2ff770a5a0d272c9c6b2a/packages/corpora/cmudict.zip
+Source: https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/cmudict.zip
 License: BSD-2-Clause
