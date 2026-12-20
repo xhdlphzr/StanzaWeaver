@@ -3260,6 +3260,11 @@ def main() -> None:
         start_server()
         return
 
+    settings = getattr(webview, "settings", None)
+    if settings is not None:
+        # pywebview cancels anchor/blob downloads unless this existing setting is enabled.
+        settings["ALLOW_DOWNLOADS"] = True
+
     host = os.environ.get("STANZAWEAVER_HOST", "127.0.0.1").strip()
     if host in ("", "0.0.0.0", "::"):
         host = "127.0.0.1"
