@@ -395,3 +395,33 @@ def test_frontend_low_priority_robustness_and_localization() -> None:
         assert data["template_modal"]["convert_list_separator"]
         for key in ("base_url", "api_key", "model"):
             assert data["config_modal"][key]
+
+
+def test_lexicon_update_prompt_is_wired_below_update_button_and_modal() -> None:
+    """Bundled lexicon checks render a header badge and modal update panel."""
+    assert 'id="lexicon-update-badge"' in HTML
+    assert 'id="update-lexicon-panel"' in HTML
+    assert 'id="btn-update-lexicon"' in HTML
+    assert 'addEventListener("click", startLexiconUpdate)' in HTML
+    assert 'fetch("/api/lexicon/update", {' in HTML
+    assert '"/api/lexicon/update/status"' in HTML
+    assert '"?refresh=1"' in HTML
+    assert "checkLexiconUpdates(false);" in HTML
+    assert "checkLexiconUpdates(true);" in HTML
+    styles = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+    assert ".lexicon-update-badge" in styles
+    assert "top: calc(100% + 4px);" in styles
+    assert ".update-lexicon-panel" in styles
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            (ROOT / "i18n" / f"{lang}.yaml").read_text(encoding="utf-8")
+        )
+        for key in (
+            "lexicon_badge",
+            "lexicon_available",
+            "lexicon_updating",
+            "lexicon_update",
+            "lexicon_done",
+            "lexicon_failed",
+        ):
+            assert data["update"][key]

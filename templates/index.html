@@ -94,14 +94,24 @@
           >
             &#128220;
           </button>
-          <button
-            id="btn-update"
-            class="btn-icon update-icon hidden"
-            data-i18n-title="header.update_title"
-            title="检查更新"
-          >
-            &#8679;
-          </button>
+          <span class="update-button-wrap">
+            <button
+              id="btn-update"
+              class="btn-icon update-icon hidden"
+              data-i18n-title="header.update_title"
+              title="检查更新"
+            >
+              &#8679;
+            </button>
+            <span
+              id="lexicon-update-badge"
+              class="lexicon-update-badge hidden"
+              data-i18n="update.lexicon_badge"
+              data-i18n-title="update.lexicon_badge_title"
+            >
+              词库更新
+            </span>
+          </span>
           <button
             id="btn-config"
             class="btn-icon"
@@ -431,6 +441,16 @@
             data-i18n="update.close"
           >
             关闭
+          </button>
+        </div>
+        <div id="update-lexicon-panel" class="update-lexicon-panel hidden">
+          <div id="update-lexicon-message" class="update-lexicon-message"></div>
+          <button
+            id="btn-update-lexicon"
+            class="btn-secondary btn-small"
+            data-i18n="update.lexicon_update"
+          >
+            更新词库
           </button>
         </div>
       </div>
@@ -937,12 +957,23 @@
           .addEventListener("click", function () {
             openUpdateModal();
             checkUpdates(false);
+            checkLexiconUpdates(false);
           });
         document
           .getElementById("btn-update-check")
           .addEventListener("click", function () {
             checkUpdates(false);
+            checkLexiconUpdates(true);
           });
+        document
+          .getElementById("lexicon-update-badge")
+          .addEventListener("click", function () {
+            openUpdateModal();
+            checkLexiconUpdates(true);
+          });
+        document
+          .getElementById("btn-update-lexicon")
+          .addEventListener("click", startLexiconUpdate);
         document
           .getElementById("btn-update-open")
           .addEventListener("click", startUpdate);
@@ -2851,6 +2882,120 @@
           });
       }
 
+      var LEXICON_UPDATE_POLLING = false;
+      var LEXICON_UPDATE_TIMER = null;
+
+      function renderLexiconUpdate(data) {
+        var badge = document.getElementById("lexicon-update-badge");
+        var panel = document.getElementById("update-lexicon-panel");
+        var message = document.getElementById("update-lexicon-message");
+        var button = document.getElementById("btn-update-lexicon");
+        var available = !!(data && data.update_available);
+        var updating = !!(data && data.updating);
+        var error = data && data.last_error ? String(data.last_error) : "";
+        if (!available && !updating) {
+          badge.classList.add("hidden");
+          panel.classList.add("hidden");
+          return;
+        }
+        badge.classList.toggle("hidden", !(available || updating));
+        panel.classList.remove("hidden");
+        button.classList.toggle("hidden", !available || updating);
+        button.disabled = updating;
+        if (updating) {
+          message.textContent = t("update.lexicon_updating");
+        } else if (error) {
+          message.textContent = t("update.lexicon_failed", { message: error });
+        } else {
+          var names = (data.languages || []).map(function (item) {
+            return item.name || item.code;
+          });
+          message.textContent = t("update.lexicon_available", {
+            languages: names.join(" / "),
+          });
+        }
+        panel.classList.toggle("error", !!error && !updating);
+      }
+
+      function pollLexiconUpdate() {
+        clearTimeout(LEXICON_UPDATE_TIMER);
+        fetch("/api/lexicon/update/status", { headers: csrfHeaders() })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            renderLexiconUpdate(data);
+            if (data && data.updating) {
+              LEXICON_UPDATE_TIMER = setTimeout(pollLexiconUpdate, 500);
+              return;
+            }
+            LEXICON_UPDATE_POLLING = false;
+            if (data && data.last_error) {
+              showToast(
+                t("update.lexicon_failed", { message: data.last_error }),
+                "error",
+              );
+            } else if (data && !data.update_available) {
+              showToast(t("update.lexicon_done"), "success");
+            }
+          })
+          .catch(function () {
+            LEXICON_UPDATE_POLLING = false;
+          });
+      }
+
+      function checkLexiconUpdates(force) {
+        fetch(
+          "/api/lexicon/update/status" + (force ? "?refresh=1" : ""),
+          { headers: csrfHeaders() },
+        )
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            renderLexiconUpdate(data);
+            if (data && data.updating && !LEXICON_UPDATE_POLLING) {
+              LEXICON_UPDATE_POLLING = true;
+              pollLexiconUpdate();
+            }
+          })
+          .catch(function () {
+            // Lexicon update checks are optional.
+          });
+      }
+
+      function startLexiconUpdate() {
+        if (LEXICON_UPDATE_POLLING) return;
+        var button = document.getElementById("btn-update-lexicon");
+        button.disabled = true;
+        fetch("/api/lexicon/update", {
+          method: "POST",
+          headers: csrfHeaders(),
+        })
+          .then(function (r) {
+            return r.json().then(function (data) {
+              return { ok: r.ok, data: data };
+            });
+          })
+          .then(function (result) {
+            if (!result.ok) {
+              button.disabled = false;
+              showToast(
+                (result.data && result.data.message) || t("update.error"),
+                "error",
+              );
+              checkLexiconUpdates(false);
+              return;
+            }
+            LEXICON_UPDATE_POLLING = true;
+            renderLexiconUpdate(result.data);
+            pollLexiconUpdate();
+          })
+          .catch(function () {
+            button.disabled = false;
+          });
+      }
+
       function initUpdateUI() {
         checkUpdateResult();
         hydrateUpdateState().then(function () {
@@ -2863,6 +3008,7 @@
               if (!info.update_supported) return;
               document.getElementById("btn-update").classList.remove("hidden");
               checkUpdates(true);
+              checkLexiconUpdates(false);
             })
             .catch(function () {
               // Version lookup is optional; the app still works without it.

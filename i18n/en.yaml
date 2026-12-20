@@ -84,6 +84,14 @@ update:
   unsigned_warning: "This update could not be verified ({message}). Install it anyway?"
   notes: Release notes
   check: Check for updates
+  lexicon_badge: Lexicon updates
+  lexicon_badge_title: Lexicon updates available
+  lexicon_available: "Lexicon updates available: {languages}"
+  lexicon_updating: Updating lexicon...
+  lexicon_update: Update lexicon
+  lexicon_done: Lexicon updated
+  lexicon_failed: "Lexicon update failed: {message}"
+  lexicon_up_to_date: Lexicon is up to date
   close: Close
 
 progress:

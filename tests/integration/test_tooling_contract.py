@@ -170,6 +170,12 @@ def test_powershell_run_docs_use_correct_switch_name() -> None:
         assert ".\\scripts\\run.ps1 [-p port] [-d] [-l] [-NoVolume]" in text
 
 
+def test_pyinstaller_bundles_lexicon_snapshots() -> None:
+    """Desktop packages include bundled_data for offline lexicon imports."""
+    spec = (ROOT / "StanzaWeaver.spec").read_text(encoding="utf-8")
+    assert "('bundled_data', 'bundled_data')" in spec
+
+
 def test_per_machine_msi_shortcut_keypath_is_hklm() -> None:
     """Per-machine components must not use an HKCU key path."""
     import xml.etree.ElementTree as ET

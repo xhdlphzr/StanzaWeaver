@@ -1,0 +1,3 @@
+GLAW-IT - https://redac.univ-tlse2.fr/lexicons/glawit.html (CC BY-SA 3.0)
+Source: https://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2
+License: CC-BY-SA-3.0

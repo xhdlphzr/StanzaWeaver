@@ -1,0 +1,3 @@
+Lewis & Short, A Latin Dictionary, Perseus Digital Library (CC BY-SA 3.0)
+Source: https://raw.githubusercontent.com/josephholsten/plaintext-lewis-short/ee1e8310292a4458aaed382210c329b439496d80/lewis-short.txt
+License: CC-BY-SA-3.0

@@ -1,0 +1,3 @@
+Lexique382 - New, Pallier, Schalchli & Bourgin, https://www.lexique.org/ (CC BY-SA 4.0)
+Source: https://www.lexique.org/databases/Lexique382/Lexique382.tsv
+License: CC-BY-SA-4.0

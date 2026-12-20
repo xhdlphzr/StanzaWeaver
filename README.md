@@ -119,7 +119,7 @@ flowchart TD
 - **Template Library Management** – The “Manage” button opens a template list where rows can be dragged up/down with a smooth sliding animation to set the display order (persisted in `~/.stanza_weaver/template_order.json` and applied to every template dropdown); custom templates can be deleted (their source file is removed too), and **“Reset order”** restores built-in templates to their default order while keeping custom templates in their previous relative order after them.
 - **Real‑time Streaming Output** – LLM generation tokens are pushed to the frontend token by token, with the Step detail area continuously updating.
 - **Separable Dual AI Agents** – Writer AI (3 tools) and Checker AI (1 tool) can use different LLM endpoints and models independently.
-- **Local Lexicon + Vector Reranking** – SQLite lexicon (CC‑CEDICT / CMUdict / Lexique / GLAW‑IT / Lewis & Short), with `sentence‑transformers` for semantic reranking.
+- **Local Lexicon + Vector Reranking** – SQLite lexicon (CC‑CEDICT / CMUdict / Lexique / GLAW‑IT / Lewis & Short), with `sentence‑transformers` for semantic reranking. Raw compressed snapshots are bundled under `bundled_data/` (manifest + license notices) so first-run import works offline; the update dialog automatically checks mutable sources and offers a **Lexicon updates** prompt/action under the update button.
 - **Desktop Packaging** – pywebview + Flask + SocketIO, packaged as a PyInstaller onedir application (Windows MSI, macOS `.app` bundle, Linux zip).
 
 

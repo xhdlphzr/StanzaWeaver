@@ -79,11 +79,12 @@ def _isolate_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
 
 
 @pytest.fixture(autouse=True)
-def _isolate_dataset_hashes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep fake urlopen fixtures working while hash verification has its own tests."""
+def _isolate_dataset_hashes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep legacy online-download mocks working; snapshot tests opt back in."""
     from src.knowledge import importer
 
     monkeypatch.setattr(importer, "_active_sha256", {})
+    monkeypatch.setattr(importer, "BUNDLED_DATA_DIR", tmp_path / "bundled_data")
 
 
 @pytest.fixture(autouse=True, scope="session")
