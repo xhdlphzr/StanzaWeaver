@@ -53,7 +53,7 @@ a = Analysis(
     ['app.py'],
     pathex=[],
     binaries=[],
-    datas=[('templates', 'templates'), ('static', 'static'), ('i18n', 'i18n'), ('src/knowledge/schema.sql', 'src/knowledge'), (str(_version_file), '.')],
+    datas=[('templates', 'templates'), ('static', 'static'), ('i18n', 'i18n'), ('bundled_data', 'bundled_data'), ('src/knowledge/schema.sql', 'src/knowledge'), (str(_version_file), '.')],
     hiddenimports=['engineio.async_drivers.threading', 'gevent'],
     hookspath=[],
     hooksconfig={},

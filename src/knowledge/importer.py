@@ -13,10 +13,13 @@ import gzip
 import hashlib
 import http.client
 import io
+import json
 import re
 import sqlite3
+import sys
 import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
 from logging import Logger
 from pathlib import Path
 from typing import Any
@@ -93,6 +96,161 @@ DATASET_SHA256: dict[str, str] = {
 }
 _active_sha256: dict[str, str] = dict(DATASET_SHA256)
 
+#: Root of release-bundled lexicon snapshots (also present in PyInstaller data).
+BUNDLED_DATA_DIR = (
+    Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "bundled_data"
+)
+_IMPORT_FUNCTIONS: dict[str, str] = {
+    "zh": "_import_chinese",
+    "en": "_import_english",
+    "fr": "_import_french",
+    "it": "_import_italian",
+    "la": "_import_latin",
+}
+
+
+def _read_manifest() -> dict[str, Any]:
+    """Read the bundled lexicon manifest; return an empty mapping on failure."""
+    try:
+        raw = (BUNDLED_DATA_DIR / "manifest.json").read_text(encoding="utf-8")
+        data = json.loads(raw)
+        datasets = data["datasets"]
+        if isinstance(datasets, dict):
+            return datasets
+    except OSError, ValueError, TypeError, KeyError:
+        return {}
+    return {}
+
+
+def _override_paths(lang: str, entry: dict[str, Any]) -> tuple[Path, Path]:
+    """Return cache data and sidecar paths for a downloaded snapshot update."""
+    directory = get_db_path().parent / "lexicon_snapshots"
+    return directory / Path(str(entry["file"])).name, directory / f"{lang}.json"
+
+
+def _read_sidecar(path: Path) -> dict[str, Any] | None:
+    """Read a snapshot override sidecar; None when absent or invalid."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError, TypeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _active_snapshot_meta(lang: str) -> dict[str, Any] | None:
+    """Describe the active bundled or user-updated snapshot without reading data."""
+    entry = _read_manifest().get(lang)
+    if not isinstance(entry, dict):
+        return None
+    data_path, sidecar_path = _override_paths(lang, entry)
+    sidecar = _read_sidecar(sidecar_path)
+    if (
+        sidecar is not None
+        and sidecar.get("base_sha256") == entry.get("sha256")
+        and data_path.is_file()
+    ):
+        file_sha = sidecar.get("file_sha256")
+        if isinstance(file_sha, str) and file_sha:
+            try:
+                actual_sha = hashlib.sha256(data_path.read_bytes()).hexdigest()
+            except OSError:
+                actual_sha = ""
+            if actual_sha == file_sha:
+                return {
+                    "path": data_path,
+                    "file_sha256": file_sha,
+                    "remote_key": sidecar.get("remote_key"),
+                    "source": "update",
+                }
+    bundled = BUNDLED_DATA_DIR / str(entry.get("file", ""))
+    if not bundled.is_file():
+        return None
+    file_sha = entry.get("sha256")
+    if not isinstance(file_sha, str) or not file_sha:
+        return None
+    return {
+        "path": bundled,
+        "file_sha256": file_sha,
+        "remote_key": entry.get("remote_key"),
+        "source": "bundled",
+    }
+
+
+def _snapshot_version(lang: str) -> str | None:
+    """Return the active snapshot file digest used to invalidate imported data."""
+    meta = _active_snapshot_meta(lang)
+    return str(meta["file_sha256"]) if meta is not None else None
+
+
+def _load_dataset_raw(lang: str) -> bytes | None:
+    """Return verified raw snapshot bytes from user cache or release bundle."""
+    meta = _active_snapshot_meta(lang)
+    if meta is None:
+        return None
+    path = meta["path"]
+    assert isinstance(path, Path)
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(raw).hexdigest() != str(meta["file_sha256"]):
+        logger.warning("[%s] Snapshot checksum mismatch: %s", lang, path)
+        return None
+    return raw
+
+
+def snapshot_update_key(lang: str) -> str | None:
+    """Return the stored remote header fingerprint for a lexicon."""
+    meta = _active_snapshot_meta(lang)
+    if meta is None:
+        return None
+    key = meta.get("remote_key")
+    return str(key) if key else None
+
+
+def save_snapshot_override(lang: str, raw: bytes, remote_key: str) -> bool:
+    """Atomically store an updated snapshot in user data and record its sidecar."""
+    entry = _read_manifest().get(lang)
+    if not isinstance(entry, dict):
+        return False
+    data_path, sidecar_path = _override_paths(lang, entry)
+    try:
+        data_path.parent.mkdir(parents=True, exist_ok=True)
+        data_path.write_bytes(raw)
+        sidecar = {
+            "base_sha256": entry.get("sha256"),
+            "file_sha256": hashlib.sha256(raw).hexdigest(),
+            "remote_key": remote_key,
+            "updated_at": datetime.now(UTC).isoformat(),
+        }
+        sidecar_path.write_text(
+            json.dumps(sidecar, ensure_ascii=False), encoding="utf-8"
+        )
+    except OSError as exc:
+        logger.warning("[%s] Unable to save snapshot update: %s", lang, exc)
+        return False
+    return True
+
+
+def remove_snapshot_override(lang: str) -> None:
+    """Delete a user-updated snapshot so the bundled snapshot is used again."""
+    entry = _read_manifest().get(lang)
+    if not isinstance(entry, dict):
+        return
+    data_path, sidecar_path = _override_paths(lang, entry)
+    for path in (sidecar_path, data_path):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def reload_language(lang: str) -> bool:
+    """Re-run one language importer (used after storing a snapshot update)."""
+    func = globals()[_IMPORT_FUNCTIONS[lang]]
+    return bool(func())
+
+
 #: Expected SHA-256 of NLTK's downloaded CMUdict archive (pinned data revision).
 CMUDICT_SHA256 = "d07cca47fd72ad32ea9d8ad1219f85301eeaf4568f8b6b73747506a71fb5afd6"
 
@@ -103,6 +261,21 @@ def _cmudict_archive_ok(path: Path) -> bool:
         return hashlib.sha256(path.read_bytes()).hexdigest() == CMUDICT_SHA256
     except OSError:
         return False
+
+
+def _parse_cmudict_text(text: str) -> dict[str, list[tuple[str, ...]]]:
+    """Parse the plain-text CMUdict format into word -> pronunciation tuples."""
+    data: dict[str, list[tuple[str, ...]]] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(";;;"):
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        word = parts[0].split("(", 1)[0].lower()
+        data.setdefault(word, []).append(tuple(parts[1:]))
+    return data
 
 
 class _CappedStream:
@@ -249,8 +422,19 @@ def _check_dataset(lang: str, expected: str) -> bool:
     count = conn.execute(
         "SELECT COUNT(*) FROM words WHERE language = ?", (lang,)
     ).fetchone()[0]
+    if not (bool(cur) and cur[0] == expected and int(count) > 0):
+        conn.close()
+        return False
+    version = _snapshot_version(lang)
+    if version is not None:
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (f"dataset_version_{lang}",)
+        ).fetchone()
+        if not row or str(row[0]) != version:
+            conn.close()
+            return False
     conn.close()
-    return bool(cur) and cur[0] == expected and int(count) > 0
+    return True
 
 
 def _set_dataset(lang: str, name: str) -> None:
@@ -272,6 +456,12 @@ def _set_dataset(lang: str, name: str) -> None:
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
             (_dataset_key(lang), name),
         )
+        version = _snapshot_version(lang)
+        if version is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (f"dataset_version_{lang}", version),
+            )
         if owns_connection:
             conn.commit()
     finally:
@@ -290,11 +480,13 @@ def _import_chinese() -> bool:
 
     batch: list[Word] = []
     total = 0
-    raw = _download_bytes(
-        _CEDICT_URL,
-        timeout=60,
-        expected_sha256=_active_sha256.get(_CEDICT_URL),
-    )
+    raw = _load_dataset_raw("zh")
+    if raw is None:
+        raw = _download_bytes(
+            _CEDICT_URL,
+            timeout=60,
+            expected_sha256=_active_sha256.get(_CEDICT_URL),
+        )
     if raw is None:
         logger.warning("[zh] CC-CEDICT download failed")
         return False
@@ -450,31 +642,42 @@ def _import_english() -> bool:
     if _check_dataset("en", "CMUdict"):
         logger.info("[en] data already present, skipping")
         return True
-    try:
-        import nltk  # type: ignore[import-untyped]
-
-        nltk.data.find("corpora/cmudict.zip")
-    except LookupError:
-        downloaded = nltk.download("cmudict", quiet=True)
-        if downloaded is False:
-            logger.warning("[en] CMUdict download failed")
+    bundled_raw = _load_dataset_raw("en")
+    if bundled_raw is not None:
+        try:
+            text = _decompress_gzip_limited(bundled_raw).decode(
+                "utf-8", errors="replace"
+            )
+        except Exception as e:  # noqa: BLE001 - corrupt snapshot
+            logger.warning("[en] CMUdict snapshot error: %s", e)
             return False
-    try:
-        archive_pointer = nltk.data.find("corpora/cmudict.zip")
-    except LookupError:
-        archive_pointer = None
-    if archive_pointer is not None:
-        archive_path = Path(str(archive_pointer))
-        if archive_path.is_file() and not _cmudict_archive_ok(archive_path):
-            logger.warning("[en] CMUdict archive checksum mismatch")
-            return False
-    try:
-        from nltk.corpus import cmudict  # type: ignore[import-untyped]
+        cmudict_data = _parse_cmudict_text(text)
+    else:
+        try:
+            import nltk  # type: ignore[import-untyped]
 
-        cmudict_data = cmudict.dict()
-    except (ImportError, LookupError, OSError) as e:
-        logger.warning("[en] CMUdict unavailable: %s", e)
-        return False
+            nltk.data.find("corpora/cmudict.zip")
+        except LookupError:
+            downloaded = nltk.download("cmudict", quiet=True)
+            if downloaded is False:
+                logger.warning("[en] CMUdict download failed")
+                return False
+        try:
+            archive_pointer = nltk.data.find("corpora/cmudict.zip")
+        except LookupError:
+            archive_pointer = None
+        if archive_pointer is not None:
+            archive_path = Path(str(archive_pointer))
+            if archive_path.is_file() and not _cmudict_archive_ok(archive_path):
+                logger.warning("[en] CMUdict archive checksum mismatch")
+                return False
+        try:
+            from nltk.corpus import cmudict  # type: ignore[import-untyped]
+
+            cmudict_data = cmudict.dict()
+        except (ImportError, LookupError, OSError) as e:
+            logger.warning("[en] CMUdict unavailable: %s", e)
+            return False
 
     from ..prosody.english import EnglishAnalyzer
 
@@ -537,11 +740,20 @@ def _import_french() -> bool:
     if _check_dataset("fr", "Lexique382"):
         logger.info("[fr] data already present, skipping")
         return True
-    text = _download_text(
-        _LEXIQUE_URL,
-        timeout=15,
-        expected_sha256=_active_sha256.get(_LEXIQUE_URL),
-    )
+    text: str | None
+    raw = _load_dataset_raw("fr")
+    if raw is not None:
+        try:
+            text = _decompress_gzip_limited(raw).decode("utf-8", errors="replace")
+        except Exception as e:  # noqa: BLE001 - corrupt snapshot
+            logger.warning("[fr] Lexique snapshot error: %s", e)
+            return False
+    else:
+        text = _download_text(
+            _LEXIQUE_URL,
+            timeout=15,
+            expected_sha256=_active_sha256.get(_LEXIQUE_URL),
+        )
     total = 0
     if text:
         lines = text.splitlines()
@@ -659,9 +871,13 @@ def _import_italian() -> bool:
         return True
     from ..prosody.italian import ItalianAnalyzer
 
-    raw = _download_bytes(
-        _GLAWIT_URL, timeout=120, expected_sha256=_active_sha256.get(_GLAWIT_URL)
-    )
+    raw = _load_dataset_raw("it")
+    if raw is None:
+        raw = _download_bytes(
+            _GLAWIT_URL,
+            timeout=120,
+            expected_sha256=_active_sha256.get(_GLAWIT_URL),
+        )
     if raw is None:
         logger.warning("[it] GLAW-IT download failed")
         return False
@@ -736,9 +952,18 @@ def _import_latin() -> bool:
     seen: set[str] = set()
     batch: list[Word] = []
     total = 0
-    text = _download_text(
-        _LS_URL, timeout=60, expected_sha256=_active_sha256.get(_LS_URL)
-    )
+    text: str | None
+    raw = _load_dataset_raw("la")
+    if raw is not None:
+        try:
+            text = _decompress_gzip_limited(raw).decode("utf-8", errors="replace")
+        except Exception as e:  # noqa: BLE001 - corrupt snapshot
+            logger.warning("[la] Lewis-Short snapshot error: %s", e)
+            return False
+    else:
+        text = _download_text(
+            _LS_URL, timeout=60, expected_sha256=_active_sha256.get(_LS_URL)
+        )
     if text:
         with import_transaction() as conn:
             _sqlite_delete("la")

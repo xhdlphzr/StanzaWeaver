@@ -1,0 +1,3 @@
+CC-CEDICT - https://www.mdbg.net/chinese/dictionary?page=cc-cedict (CC BY-SA 4.0)
+Source: https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz
+License: CC-BY-SA-4.0

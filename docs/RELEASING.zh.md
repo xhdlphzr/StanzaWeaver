@@ -49,6 +49,10 @@ xcrun stapler validate dist/StanzaWeaver-macOS-<version>.dmg
 
 ## 校验和与构建来源
 
+`bundled_data/` 中的词库快照在 `manifest.json` 中固定哈希，可用
+`uv run python scripts/build_lexicon_snapshots.py` 刷新；更新时请同步保留
+`LICENSES/` 与上游许可证说明。
+
 每次构建都会在发布资源旁发布 `SHA256SUMS-<OS>`，并为 MSI、DMG 和 Linux 分卷 zip 创建 GitHub 构建来源（build provenance）证明。
 
 

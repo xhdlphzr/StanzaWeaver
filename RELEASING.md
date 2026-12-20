@@ -57,6 +57,10 @@ xcrun stapler validate dist/StanzaWeaver-macOS-<version>.dmg
 
 ## Checksums and provenance
 
+Lexicon snapshots in `bundled_data/` are pinned in `manifest.json` and can be
+refreshed with `uv run python scripts/build_lexicon_snapshots.py`; retain the
+matching `LICENSES/` files and upstream notices when updating them.
+
 Each build publishes `SHA256SUMS-<OS>` alongside the release assets and
 creates a GitHub build-provenance attestation for the MSI, DMG, and Linux split zip.
 

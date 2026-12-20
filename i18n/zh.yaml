@@ -84,6 +84,14 @@ update:
   unsigned_warning: "此更新未通过代码签名或来源验证：{message}。是否仍要继续安装？"
   notes: 更新内容
   check: 检查更新
+  lexicon_badge: 词库更新
+  lexicon_badge_title: 有可用词库更新
+  lexicon_available: "词库有可用更新：{languages}"
+  lexicon_updating: 正在更新词库...
+  lexicon_update: 更新词库
+  lexicon_done: 词库已更新
+  lexicon_failed: "词库更新失败：{message}"
+  lexicon_up_to_date: 词库已是最新
   close: 关闭
 
 progress:

@@ -582,6 +582,68 @@ def api_import_status() -> Any:
     return jsonify(payload)
 
 
+@app.route("/api/lexicon/update/status")
+def api_lexicon_update_status() -> Any:
+    """Return bundled-lexicon update availability, optionally checking remotely."""
+    from src.knowledge import lexicon_updates
+
+    try:
+        if request.args.get("refresh") == "1":
+            payload = lexicon_updates.check_lexicon_updates(force=True)
+        else:
+            payload = lexicon_updates.lexicon_update_status()
+    except Exception as e:  # noqa: BLE001 - optional feature must not break UI
+        logger.warning("Unable to check lexicon updates: %s", e)
+        payload = {
+            "updating": False,
+            "checked": False,
+            "update_available": False,
+            "languages": [],
+            "last_error": str(e),
+        }
+    return jsonify(payload)
+
+
+@app.route("/api/lexicon/update", methods=["POST"])
+def api_lexicon_update() -> Any:
+    """Start updating available lexicon snapshots from their upstream sources."""
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    if _vocab_importing:
+        return jsonify(
+            {"status": "error", "message": "Vocabulary import is still in progress"}
+        ), 409
+    from src.knowledge import lexicon_updates
+
+    before = lexicon_updates.lexicon_update_status()
+    if before["updating"]:
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Lexicon update is already in progress",
+                "state": before,
+            }
+        ), 409
+    if not before["update_available"]:
+        return jsonify(
+            {
+                "status": "error",
+                "message": "No lexicon updates are available",
+                "state": before,
+            }
+        ), 409
+    payload = lexicon_updates.start_lexicon_update()
+    if not payload["updating"] and payload.get("last_error"):
+        return jsonify(
+            {
+                "status": "error",
+                "message": str(payload["last_error"]),
+                "state": payload,
+            }
+        ), 500
+    return jsonify(payload), 202
+
+
 def _update_supported() -> bool:
     """Return whether in-app update checks are available.
 

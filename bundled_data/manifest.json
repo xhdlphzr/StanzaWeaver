@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-20",
+  "datasets": {
+    "zh": {
+      "name": "CC-CEDICT",
+      "file": "zh/cedict.txt.gz",
+      "compression": "gzip",
+      "sha256": "ecba87f22082508c3df08bfb74089b8691127fc8688cdf4ba0149af6870551a0",
+      "size": 3991755,
+      "content_sha256": "0c65b032b3caa00b53e167c106e3f1d5928e30d653e391ef0df6e9d02bac70c9",
+      "content_size": 9894069,
+      "source_url": "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
+      "update_url": "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
+      "remote_compression": "gzip",
+      "remote_key": "\"6b264b55-3ce8cb\"|Sat, 19 Dec 2026 09:16:05 GMT|3991755",
+      "version": "snapshot-2026-12-20",
+      "license": "CC-BY-SA-4.0"
+    },
+    "en": {
+      "name": "CMUdict",
+      "file": "en/cmudict.txt.gz",
+      "compression": "gzip",
+      "sha256": "ad759688bbf6418593f6c113c5fe43835b703fcb5dd8b4cda648603271571a9c",
+      "size": 929290,
+      "content_sha256": "cad209c39eb87677d64e93d97f8eed10b7e6f9bdd42de8e7ca8efc8e17d62e8a",
+      "content_size": 3820830,
+      "source_url": "https://raw.githubusercontent.com/nltk/nltk_data/550b6625bcef1f2abff2ff770a5a0d272c9c6b2a/packages/corpora/cmudict.zip",
+      "update_url": null,
+      "remote_compression": null,
+      "remote_key": null,
+      "version": "nltk-data-550b6625",
+      "license": "BSD-2-Clause"
+    },
+    "fr": {
+      "name": "Lexique382",
+      "file": "fr/lexique382.tsv.gz",
+      "compression": "gzip",
+      "sha256": "772f130069da628ede517996b64b6c03300a221ffbe300d32ac2469ef4d04f5a",
+      "size": 5320519,
+      "content_sha256": "310a9f9c27d54611964d119b1087e78cad299aab1fc8c4d03fac15da686e23f8",
+      "content_size": 25850842,
+      "source_url": "https://www.lexique.org/databases/Lexique382/Lexique382.tsv",
+      "update_url": "https://www.lexique.org/databases/Lexique382/Lexique382.tsv",
+      "remote_compression": "none",
+      "remote_key": "\"5ca22454-18a73da\"|Mon, 01 Apr 2019 14:46:44 GMT|25850842",
+      "version": "Lexique382",
+      "license": "CC-BY-SA-4.0"
+    },
+    "it": {
+      "name": "GLAW-IT",
+      "file": "it/glawit.xml.bz2",
+      "compression": "bz2",
+      "sha256": "ec7c76d89795785d55cad76f161351664559fb61b09ce0906e35ecf1fcf9df28",
+      "size": 11601973,
+      "content_sha256": "dd1b86ba4919818058d0e5c9dcbc946f2b4be8bac61f1b088b3e85bf6b944121",
+      "content_size": 362476068,
+      "source_url": "https://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2",
+      "update_url": "https://redac.univ-tlse2.fr/lexicons/glawit/glawit_2017-06-09.xml.bz2",
+      "remote_compression": "bz2",
+      "remote_key": "\"b10835-5518367e24140\"|Fri, 09 Jun 2017 09:15:09 GMT|11601973",
+      "version": "glawit-2017-06-09",
+      "license": "CC-BY-SA-3.0"
+    },
+    "la": {
+      "name": "Lewis-Short",
+      "file": "la/lewis-short.txt.gz",
+      "compression": "gzip",
+      "sha256": "a407d3092789c8a8b4ac754c87dcda567f12409dc2283f627a38c4024ae235e9",
+      "size": 10062380,
+      "content_sha256": "54dc7a002df4d973614eff7ce8d6357765a92d0b0bf65b8a1b95067d87d99a74",
+      "content_size": 24779677,
+      "source_url": "https://raw.githubusercontent.com/josephholsten/plaintext-lewis-short/ee1e8310292a4458aaed382210c329b439496d80/lewis-short.txt",
+      "update_url": null,
+      "remote_compression": null,
+      "remote_key": null,
+      "version": "plaintext-lewis-short-ee1e8310",
+      "license": "CC-BY-SA-3.0"
+    }
+  }
+}
