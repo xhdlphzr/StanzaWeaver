@@ -792,6 +792,7 @@
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script>
       const CSRF_TOKEN = "{{ csrf_token }}";
       const socket = io({ auth: { csrf_token: CSRF_TOKEN } });
@@ -3248,46 +3249,82 @@
       }
 
       function exportHistoryImage(item) {
-        const canvas = document.createElement("canvas");
-        const width = 1000;
-        const lines = String(item.poem || "").split("\n");
-        const bodyLineHeight = 54;
-        const height = 260 + Math.max(1, lines.length) * bodyLineHeight;
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.fillStyle = "#fbf6ec";
-        ctx.fillRect(0, 0, width, height);
-        ctx.fillStyle = "#3d3226";
-        ctx.textAlign = "center";
-        ctx.font = '34px "Noto Serif SC", "SimSun", serif';
-        ctx.fillText(item.topic || "StanzaWeaver", width / 2, 80);
-        ctx.font = '18px "Noto Serif SC", "SimSun", serif';
-        ctx.fillStyle = "#8b7355";
-        ctx.fillText(
-          String(item.template_name || "") + " · " + String(item.created_at || ""),
-          width / 2,
-          125,
-        );
-        ctx.fillStyle = "#3d3226";
-        ctx.font = '30px "Noto Serif SC", "SimSun", serif';
-        lines.forEach(function (line, index) {
-          ctx.fillText(line, width / 2, 210 + index * bodyLineHeight);
+        if (typeof html2canvas !== "function") {
+          showToast(t("toast.error_default"), "error");
+          return;
+        }
+        const sourceSection = document.getElementById("poem-section");
+        const clone = sourceSection.cloneNode(true);
+        clone.classList.remove("hidden");
+        clone.removeAttribute("id");
+        clone.style.position = "fixed";
+        clone.style.left = "-10000px";
+        clone.style.top = "0";
+        clone.style.width =
+          Math.round(
+            Math.min(
+              760,
+              Math.max(320, sourceSection.getBoundingClientRect().width || 760),
+            ),
+          ) + "px";
+        clone.style.margin = "0";
+        clone.style.zIndex = "-1";
+        clone.style.pointerEvents = "none";
+        const display = clone.querySelector("#poem-display");
+        display.id = "poem-export-display";
+        clone.querySelectorAll("[id]").forEach(function (el) {
+          if (el !== display) el.removeAttribute("id");
         });
-        canvas.toBlob(function (blob) {
-          if (!blob) {
+        display.innerHTML = "";
+
+        const poemText = String(item.poem || "").replace(/^\n+/, "");
+        const lines = poemText.split("\n");
+        const title =
+          lines.length > 1
+            ? lines[0].trim()
+            : String(item.topic || "").trim();
+        renderPoemContent(display, title, poemText, lines, true, true);
+        document.body.appendChild(clone);
+
+        const fontsReady =
+          document.fonts && document.fonts.ready
+            ? document.fonts.ready
+            : Promise.resolve();
+        fontsReady
+          .then(function () {
+            return html2canvas(clone, {
+              backgroundColor: "#f5ecde",
+              scale: Math.max(2, window.devicePixelRatio || 1),
+              useCORS: true,
+              logging: false,
+              onclone: function (clonedDocument) {
+                const style = clonedDocument.createElement("style");
+                style.textContent =
+                  "*, *::before, *::after { animation: none !important; transition: none !important; }";
+                clonedDocument.head.appendChild(style);
+              },
+            });
+          })
+          .then(function (canvas) {
+            clone.remove();
+            canvas.toBlob(function (blob) {
+              if (!blob) {
+                showToast(t("toast.error_default"), "error");
+                return;
+              }
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(blob);
+              link.download = "stanzaweaver-history-" + item.id + ".png";
+              link.click();
+              setTimeout(function () {
+                URL.revokeObjectURL(link.href);
+              }, 1000);
+            });
+          })
+          .catch(function () {
+            clone.remove();
             showToast(t("toast.error_default"), "error");
-            return;
-          }
-          const link = document.createElement("a");
-          link.href = URL.createObjectURL(blob);
-          link.download = "stanzaweaver-history-" + item.id + ".png";
-          link.click();
-          setTimeout(function () {
-            URL.revokeObjectURL(link.href);
-          }, 1000);
-        });
+          });
       }
 
       let manualEditTimer = null;
