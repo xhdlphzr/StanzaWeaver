@@ -91,6 +91,7 @@ update:
   lexicon_done: Lexicon updated
   lexicon_failed: "Lexicon update failed: {message}"
   lexicon_up_to_date: Lexicon is up to date
+  lexicon_update_blocked: Please wait for the lexicon update to finish before updating StanzaWeaver
   close: Close
 
 progress:

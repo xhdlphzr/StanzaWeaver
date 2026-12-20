@@ -421,6 +421,13 @@ def test_lexicon_update_prompt_is_wired_below_update_button_and_modal() -> None:
     assert 'document.getElementById("btn-reject").disabled = busy;' in HTML
     assert "data.updating || data.checking" in HTML
     assert "scheduleLexiconPoll(100)" in HTML
+    assert (
+        "updateOpen.disabled = UPDATE_POLLING || VOCAB_BUSY || LEXICON_UPDATING;"
+        in HTML
+    )
+    assert "if (btn) btn.disabled = !enabled || VOCAB_BUSY || LEXICON_UPDATING;" in HTML
+    assert "if (VOCAB_BUSY || LEXICON_UPDATING) {" in HTML
+    assert "UPDATE_POLLING || UPDATE_NEEDS_CONFIRM" in HTML
     styles = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
     assert ".lexicon-update-badge" in styles
     assert "top: calc(100% + 4px);" in styles
@@ -438,5 +445,6 @@ def test_lexicon_update_prompt_is_wired_below_update_button_and_modal() -> None:
             "lexicon_update",
             "lexicon_done",
             "lexicon_failed",
+            "lexicon_update_blocked",
         ):
             assert data["update"][key]
