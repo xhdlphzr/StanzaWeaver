@@ -63,12 +63,6 @@
   </head>
   <body>
     <div id="app">
-      <div id="import-overlay" class="import-overlay">
-        <div class="import-overlay-content">
-          <div class="import-spinner"></div>
-          <p data-i18n="import_overlay">导入词库中，请稍候...</p>
-        </div>
-      </div>
       <header>
         <div class="header-logo">
           <h1>StanzaWeaver</h1>
@@ -827,6 +821,8 @@
       let lastTitle = "";
       let llmDisabled = true;
       let llmConnected = false;
+      let VOCAB_BUSY = true;
+      let LEXICON_UPDATING = false;
       let lastPoem = [];
       let lastFormatted = "";
       let currentStep = "";
@@ -844,7 +840,8 @@
 
       function applyButtonStates() {
         var gen = document.getElementById("btn-generate");
-        gen.disabled = llmDisabled || isGenerating;
+        var busy = VOCAB_BUSY || LEXICON_UPDATING;
+        gen.disabled = llmDisabled || isGenerating || busy;
         if (isGenerating) {
           gen.classList.add("is-loading");
           gen.textContent = t("generate.loading") || "生成中...";
@@ -852,7 +849,11 @@
           gen.classList.remove("is-loading");
           gen.textContent = t("generate.button");
         }
-        document.getElementById("btn-feedback").disabled = llmDisabled;
+        document.getElementById("btn-feedback").disabled = llmDisabled || busy;
+        document.getElementById("btn-accept").disabled = busy;
+        document.getElementById("btn-reject").disabled = busy;
+        var lexBtn = document.getElementById("btn-update-lexicon");
+        if (lexBtn) lexBtn.disabled = busy || isGenerating;
         const pause = document.getElementById("btn-pause");
         if (pause) {
           pause.classList.toggle(
@@ -866,6 +867,21 @@
         }
         const edit = document.getElementById("btn-edit-poem");
         if (edit) edit.classList.toggle("hidden", !lastPoem.length);
+      }
+
+      function pollImportStatus() {
+        fetch("/api/import-status", { headers: csrfHeaders() })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            VOCAB_BUSY = !!(data && data.importing);
+            applyButtonStates();
+            if (VOCAB_BUSY) setTimeout(pollImportStatus, 800);
+          })
+          .catch(function () {
+            setTimeout(pollImportStatus, 1500);
+          });
       }
 
       document.addEventListener("DOMContentLoaded", () => {
@@ -1197,20 +1213,7 @@
         socket.on("templates_updated", function () {
           loadTemplates();
         });
-        var pollTimer = setInterval(function () {
-          fetch("/api/import-status")
-            .then(function (r) {
-              return r.json();
-            })
-            .then(function (d) {
-              if (!d.importing) {
-                document
-                  .getElementById("import-overlay")
-                  .classList.add("hidden");
-                clearInterval(pollTimer);
-              }
-            });
-        }, 800);
+        pollImportStatus();
 
         fetch("/api/llm-status")
           .then(function (r) {
@@ -2882,8 +2885,9 @@
           });
       }
 
-      var LEXICON_UPDATE_POLLING = false;
-      var LEXICON_UPDATE_TIMER = null;
+      var LEXICON_STATUS_POLLING = false;
+      var LEXICON_STATUS_TIMER = null;
+      var LEXICON_WAS_UPDATING = false;
 
       function renderLexiconUpdate(data) {
         var badge = document.getElementById("lexicon-update-badge");
@@ -2892,7 +2896,12 @@
         var button = document.getElementById("btn-update-lexicon");
         var available = !!(data && data.update_available);
         var updating = !!(data && data.updating);
+        var checking = !!(data && data.checking);
         var error = data && data.last_error ? String(data.last_error) : "";
+        if (LEXICON_UPDATING !== updating) {
+          LEXICON_UPDATING = updating;
+          applyButtonStates();
+        }
         if (!available && !updating) {
           badge.classList.add("hidden");
           panel.classList.add("hidden");
@@ -2901,7 +2910,7 @@
         badge.classList.toggle("hidden", !(available || updating));
         panel.classList.remove("hidden");
         button.classList.toggle("hidden", !available || updating);
-        button.disabled = updating;
+        button.disabled = updating || checking || isGenerating;
         if (updating) {
           message.textContent = t("update.lexicon_updating");
         } else if (error) {
@@ -2917,30 +2926,39 @@
         panel.classList.toggle("error", !!error && !updating);
       }
 
-      function pollLexiconUpdate() {
-        clearTimeout(LEXICON_UPDATE_TIMER);
+      function scheduleLexiconPoll(delay) {
+        if (LEXICON_STATUS_POLLING) return;
+        LEXICON_STATUS_POLLING = true;
+        LEXICON_STATUS_TIMER = setTimeout(pollLexiconStatus, delay);
+      }
+
+      function pollLexiconStatus() {
+        clearTimeout(LEXICON_STATUS_TIMER);
         fetch("/api/lexicon/update/status", { headers: csrfHeaders() })
           .then(function (r) {
             return r.json();
           })
           .then(function (data) {
             renderLexiconUpdate(data);
-            if (data && data.updating) {
-              LEXICON_UPDATE_TIMER = setTimeout(pollLexiconUpdate, 500);
+            if (data && (data.updating || data.checking)) {
+              LEXICON_STATUS_TIMER = setTimeout(pollLexiconStatus, 400);
               return;
             }
-            LEXICON_UPDATE_POLLING = false;
-            if (data && data.last_error) {
-              showToast(
-                t("update.lexicon_failed", { message: data.last_error }),
-                "error",
-              );
-            } else if (data && !data.update_available) {
-              showToast(t("update.lexicon_done"), "success");
+            LEXICON_STATUS_POLLING = false;
+            if (LEXICON_WAS_UPDATING) {
+              LEXICON_WAS_UPDATING = false;
+              if (data && data.last_error) {
+                showToast(
+                  t("update.lexicon_failed", { message: data.last_error }),
+                  "error",
+                );
+              } else {
+                showToast(t("update.lexicon_done"), "success");
+              }
             }
           })
           .catch(function () {
-            LEXICON_UPDATE_POLLING = false;
+            LEXICON_STATUS_POLLING = false;
           });
       }
 
@@ -2954,9 +2972,8 @@
           })
           .then(function (data) {
             renderLexiconUpdate(data);
-            if (data && data.updating && !LEXICON_UPDATE_POLLING) {
-              LEXICON_UPDATE_POLLING = true;
-              pollLexiconUpdate();
+            if (data && (data.updating || data.checking)) {
+              scheduleLexiconPoll(100);
             }
           })
           .catch(function () {
@@ -2965,7 +2982,7 @@
       }
 
       function startLexiconUpdate() {
-        if (LEXICON_UPDATE_POLLING) return;
+        if (LEXICON_UPDATING) return;
         var button = document.getElementById("btn-update-lexicon");
         button.disabled = true;
         fetch("/api/lexicon/update", {
@@ -2987,9 +3004,9 @@
               checkLexiconUpdates(false);
               return;
             }
-            LEXICON_UPDATE_POLLING = true;
+            LEXICON_WAS_UPDATING = true;
             renderLexiconUpdate(result.data);
-            pollLexiconUpdate();
+            scheduleLexiconPoll(100);
           })
           .catch(function () {
             button.disabled = false;

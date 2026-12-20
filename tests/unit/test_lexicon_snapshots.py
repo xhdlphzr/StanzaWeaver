@@ -8,10 +8,12 @@ from __future__ import annotations
 import bz2
 import gzip
 import hashlib
+import io
 import json
 import threading
 import time
 import urllib.error
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar, Self
@@ -84,6 +86,7 @@ def update_state(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Replace the module-level lexicon update state with a fresh mapping."""
     state: dict[str, Any] = {
         "updating": False,
+        "checking": False,
         "checked_at": 0.0,
         "available": {},
         "last_error": "",
@@ -110,12 +113,9 @@ def test_bundled_snapshot_manifest_is_complete_and_matches_files() -> None:
         notice = root / "licenses" / f"{entry['name']}.txt"
         assert notice.is_file()
         assert entry["source_url"] in notice.read_text(encoding="utf-8")
-    assert datasets["zh"]["update_url"]
-    assert datasets["fr"]["update_url"]
-    assert datasets["it"]["update_url"]
-    assert datasets["zh"]["remote_key"]
-    assert datasets["en"]["update_url"] is None
-    assert datasets["la"]["update_url"] is None
+    for entry in datasets.values():
+        assert entry["update_url"]
+        assert entry["remote_key"]
 
 
 def test_snapshot_cache_read_write_and_validation(
@@ -442,6 +442,22 @@ def test_prepare_snapshot_formats() -> None:
     assert (
         lexicon_updates._prepare_snapshot(
             {"remote_compression": "bz2", "compression": "gzip"}, raw
+        )
+        is None
+    )
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w") as archive:
+        archive.writestr("cmudict/cmudict", b"WORD W ER1 D\n")
+    prepared_cmudict = lexicon_updates._prepare_snapshot(
+        {"remote_compression": "zip-cmudict", "compression": "gzip"},
+        zip_buffer.getvalue(),
+    )
+    assert prepared_cmudict is not None
+    assert gzip.decompress(prepared_cmudict) == b"WORD W ER1 D\n"
+    assert (
+        lexicon_updates._prepare_snapshot(
+            {"remote_compression": "zip-cmudict", "compression": "gzip"},
+            b"not a zip",
         )
         is None
     )
@@ -796,3 +812,115 @@ def test_snapshot_meta_and_update_error_branches(
     # Failing snapshot write aborts without launching the importer.
     monkeypatch.setattr(importer, "save_snapshot_override", lambda *_a: False)
     assert lexicon_updates._apply_one("zh", {"remote_key": "new"}, entry) is False
+
+
+def test_background_check_publishes_hits_incrementally(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    update_state: dict[str, Any],
+) -> None:
+    """A first detected hit is visible before later upstream checks finish."""
+    root = tmp_path / "bundle"
+    raw = gzip.compress(b"data", mtime=0)
+    entries = {
+        "zh": _entry(
+            "CC-CEDICT",
+            "zh/a.gz",
+            raw,
+            b"data",
+            update_url="https://example.test/zh",
+            remote_key="old-zh",
+        ),
+        "fr": _entry(
+            "Lexique382",
+            "fr/a.gz",
+            raw,
+            b"data",
+            update_url="https://example.test/fr",
+            remote_key="old-fr",
+        ),
+    }
+    _write_bundle(root, entries, {"zh": raw, "fr": raw})
+    monkeypatch.setattr(importer, "BUNDLED_DATA_DIR", root)
+
+    def _remote(url: str) -> str:
+        if url.endswith("/zh"):
+            return "new-zh"
+        current = lexicon_updates.lexicon_update_status()
+        assert current["update_available"] is True
+        assert [item["code"] for item in current["languages"]] == ["zh"]
+        return "old-fr"
+
+    monkeypatch.setattr(lexicon_updates, "_remote_key", _remote)
+    status = lexicon_updates.check_lexicon_updates(force=True)
+    assert [item["code"] for item in status["languages"]] == ["zh"]
+
+
+def test_start_check_background_and_failure_branches(
+    monkeypatch: pytest.MonkeyPatch, update_state: dict[str, Any]
+) -> None:
+    """Background checks are throttled, survive failures, and report start errors."""
+    created: list[Any] = []
+
+    class _Thread:
+        def __init__(self, target: Any, daemon: bool = True) -> None:
+            self.target = target
+            self.daemon = daemon
+            created.append(self)
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(threading, "Thread", _Thread)
+    started = lexicon_updates.start_lexicon_check(force=True)
+    assert started["checking"] is True
+    assert len(created) == 1
+    # Duplicate calls while checking do not spawn another worker.
+    assert lexicon_updates.start_lexicon_check(force=True)["checking"] is True
+    assert len(created) == 1
+
+    update_state["checking"] = False
+    update_state["checked_at"] = time.time()
+    assert lexicon_updates.start_lexicon_check(force=False)["checking"] is False
+    assert len(created) == 1
+    assert lexicon_updates.start_lexicon_check(force=True)["checking"] is True
+    assert len(created) == 2
+
+    update_state["checking"] = False
+    update_state["updating"] = True
+    assert lexicon_updates.start_lexicon_check(force=True)["checking"] is False
+    update_state["updating"] = False
+
+    # Successful background completion clears checking and updates checked_at.
+    def _ok(force: bool = False) -> dict[str, Any]:
+        return {"force": force}
+
+    monkeypatch.setattr(lexicon_updates, "check_lexicon_updates", _ok)
+    update_state["checking"] = True
+    lexicon_updates._background_check()
+    assert update_state["checking"] is False
+
+    # Background exception is captured in last_error.
+    monkeypatch.setattr(
+        lexicon_updates,
+        "check_lexicon_updates",
+        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("check boom")),
+    )
+    update_state["checking"] = True
+    lexicon_updates._background_check()
+    assert update_state["checking"] is False
+    assert "check boom" in update_state["last_error"]
+
+    # Thread start failure clears checking and reports the error.
+    update_state["checking"] = False
+    monkeypatch.setattr(
+        threading,
+        "Thread",
+        lambda *_a, **_k: SimpleNamespace(
+            start=lambda: (_ for _ in ()).throw(RuntimeError("start boom")),
+            daemon=True,
+        ),
+    )
+    failed = lexicon_updates.start_lexicon_check(force=True)
+    assert failed["checking"] is False
+    assert "start boom" in failed["last_error"]

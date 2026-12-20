@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,6 +24,7 @@ def _csrf() -> dict[str, str]:
 def _state(**overrides: Any) -> dict[str, Any]:
     value: dict[str, Any] = {
         "updating": False,
+        "checking": False,
         "update_available": True,
         "languages": [{"code": "zh", "name": "CC-CEDICT", "version": "v1"}],
         "last_error": "",
@@ -47,6 +49,13 @@ def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
         "lexicon_update_status",
         lambda: _state(update_available=False, languages=[]),
     )
+    monkeypatch.setattr(
+        lexicon_updates,
+        "start_lexicon_check",
+        lambda force=False: _state(
+            update_available=False, languages=[], checking=False
+        ),
+    )
 
 
 def test_lexicon_update_status_reports_and_refreshes(
@@ -59,14 +68,19 @@ def test_lexicon_update_status_reports_and_refreshes(
 
     calls: list[bool] = []
 
-    def _check(force: bool = False) -> dict[str, Any]:
+    def _start_check(force: bool = False) -> dict[str, Any]:
         calls.append(force)
-        return _state()
+        return _state(checking=True)
 
-    monkeypatch.setattr(lexicon_updates, "check_lexicon_updates", _check)
+    monkeypatch.setattr(lexicon_updates, "start_lexicon_check", _start_check)
+    automatic = client.get("/api/lexicon/update/status")
+    assert automatic.status_code == 200
+    assert calls == [False]
+    assert automatic.get_json()["checking"] is True
+
     refreshed = client.get("/api/lexicon/update/status?refresh=1")
     assert refreshed.status_code == 200
-    assert calls == [True]
+    assert calls == [False, True]
     assert refreshed.get_json()["languages"][0]["code"] == "zh"
 
 
@@ -76,8 +90,8 @@ def test_lexicon_update_status_handles_exception(
     """Unexpected status errors degrade to a safe empty payload."""
     monkeypatch.setattr(
         lexicon_updates,
-        "lexicon_update_status",
-        lambda: (_ for _ in ()).throw(RuntimeError("status boom")),
+        "start_lexicon_check",
+        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("status boom")),
     )
     resp = client.get("/api/lexicon/update/status")
     assert resp.status_code == 200
@@ -137,3 +151,71 @@ def test_lexicon_update_post_validation_and_start(
     failed = client.post("/api/lexicon/update", headers=_csrf())
     assert failed.status_code == 500
     assert "worker start failed" in failed.get_json()["message"]
+
+
+def test_lexicon_update_post_rejects_checks_and_active_generation(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """POST is rejected while a check or active generation is in flight."""
+    monkeypatch.setattr(
+        lexicon_updates,
+        "lexicon_update_status",
+        lambda: _state(checking=True),
+    )
+    checking = client.post("/api/lexicon/update", headers=_csrf())
+    assert checking.status_code == 409
+    assert "check is still in progress" in checking.get_json()["message"]
+
+    monkeypatch.setattr(
+        lexicon_updates,
+        "lexicon_update_status",
+        lambda: _state(),
+    )
+    app_module._active_jobs["lexicon-test-session"] = object()
+    try:
+        generating = client.post("/api/lexicon/update", headers=_csrf())
+    finally:
+        app_module._active_jobs.pop("lexicon-test-session", None)
+    assert generating.status_code == 409
+    assert "generation is in progress" in generating.get_json()["message"]
+
+
+def test_vocabulary_busy_blocks_generation_handlers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Initial import/lexicon updates block generate, sequence, and feedback."""
+    monkeypatch.setattr(app_module, "_vocab_importing", True)
+    assert app_module._vocabulary_busy() is True
+    monkeypatch.setattr(app_module, "_vocab_importing", False)
+    monkeypatch.setattr(
+        lexicon_updates,
+        "lexicon_update_status",
+        lambda: {"updating": True},
+    )
+    assert app_module._vocabulary_busy() is True
+    monkeypatch.setattr(
+        lexicon_updates,
+        "lexicon_update_status",
+        lambda: {"updating": False},
+    )
+    assert app_module._vocabulary_busy() is False
+    monkeypatch.setattr(
+        lexicon_updates,
+        "lexicon_update_status",
+        lambda: (_ for _ in ()).throw(RuntimeError("status unavailable")),
+    )
+    assert app_module._vocabulary_busy() is False
+
+    calls: list[tuple[str, Any]] = []
+    monkeypatch.setattr(
+        app_module,
+        "emit",
+        lambda event, payload: calls.append((event, payload)),
+    )
+    monkeypatch.setattr(app_module, "request", SimpleNamespace(sid="busy-sid"))
+    monkeypatch.setattr(app_module, "_vocab_importing", True)
+    app_module.handle_generate({"topic": "t", "template_key": "zh_wujue"})
+    app_module.handle_feedback({"feedback": "more"})
+    app_module.handle_generate_sequence({"topic": "t"})
+    assert [event for event, _payload in calls] == ["error", "error", "error"]
+    assert all("Vocabulary is being updated" in str(payload) for _, payload in calls)

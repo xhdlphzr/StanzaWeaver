@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import gzip
 import http.client
+import io
 import threading
 import time
 import urllib.request
+import zipfile
 from typing import Any
 
 from ..logging_setup import get_logger
@@ -24,6 +26,7 @@ REMOTE_TIMEOUT_SECONDS = 10
 _STATE_LOCK = threading.RLock()
 _LEXICON_STATE: dict[str, Any] = {
     "updating": False,
+    "checking": False,
     "checked_at": 0.0,
     "available": {},
     "last_error": "",
@@ -43,6 +46,7 @@ def _status_unlocked() -> dict[str, Any]:
     ]
     return {
         "updating": bool(_LEXICON_STATE["updating"]),
+        "checking": bool(_LEXICON_STATE["checking"]),
         "checked": bool(_LEXICON_STATE["checked_at"]),
         "update_available": bool(languages),
         "languages": languages,
@@ -103,12 +107,20 @@ def check_lexicon_updates(force: bool = False) -> dict[str, Any]:
                 continue
             current = importer.snapshot_update_key(lang) or entry.get("remote_key")
             if current and remote != current:
-                available[lang] = {
+                info = {
                     "code": lang,
                     "name": str(entry.get("name", "")),
                     "version": str(entry.get("version", "")),
                     "remote_key": remote,
                 }
+                available[lang] = info
+                # Publish each hit immediately so the UI can show its red prompt
+                # without waiting for the remaining upstreams to respond.
+                with _STATE_LOCK:
+                    _LEXICON_STATE["available"][lang] = info
+            else:
+                with _STATE_LOCK:
+                    _LEXICON_STATE["available"].pop(lang, None)
         _LEXICON_STATE["available"] = available
         _LEXICON_STATE["checked_at"] = time.time()
         _LEXICON_STATE["last_error"] = ""
@@ -123,6 +135,13 @@ def _prepare_snapshot(entry: dict[str, Any], raw: bytes) -> bytes | None:
         return raw
     if remote_compression == "none" and compression == "gzip":
         return gzip.compress(raw, mtime=0)
+    if remote_compression == "zip-cmudict" and compression == "gzip":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                logical = archive.read("cmudict/cmudict")
+        except zipfile.BadZipFile, KeyError, OSError:
+            return None
+        return gzip.compress(logical, mtime=0)
     return None
 
 
@@ -228,4 +247,43 @@ def start_lexicon_update() -> dict[str, Any]:
         with _STATE_LOCK:
             _LEXICON_STATE["updating"] = False
             _LEXICON_STATE["last_error"] = f"Unable to start lexicon update: {exc}"
+    return lexicon_update_status()
+
+
+def _background_check() -> None:
+    """Run one remote check in the background and clear the checking flag."""
+    try:
+        check_lexicon_updates(force=True)
+    except Exception as exc:  # noqa: BLE001 - background check must not escape
+        logger.warning("Lexicon update check failed: %s", exc)
+        with _STATE_LOCK:
+            _LEXICON_STATE["last_error"] = f"Lexicon update check failed: {exc}"
+    finally:
+        with _STATE_LOCK:
+            _LEXICON_STATE["checking"] = False
+            _LEXICON_STATE["checked_at"] = time.time()
+
+
+def start_lexicon_check(force: bool = False) -> dict[str, Any]:
+    """Start a throttled background check and return the current status."""
+    with _STATE_LOCK:
+        now = time.time()
+        if (
+            _LEXICON_STATE["checking"]
+            or _LEXICON_STATE["updating"]
+            or (
+                not force
+                and _LEXICON_STATE["checked_at"]
+                and now - float(_LEXICON_STATE["checked_at"]) < CHECK_INTERVAL_SECONDS
+            )
+        ):
+            return _status_unlocked()
+        _LEXICON_STATE["checking"] = True
+        _LEXICON_STATE["last_error"] = ""
+    try:
+        threading.Thread(target=_background_check, daemon=True).start()
+    except Exception as exc:  # noqa: BLE001 - report thread-start failure safely
+        with _STATE_LOCK:
+            _LEXICON_STATE["checking"] = False
+            _LEXICON_STATE["last_error"] = f"Unable to start lexicon check: {exc}"
     return lexicon_update_status()

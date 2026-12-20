@@ -408,10 +408,25 @@ def test_lexicon_update_prompt_is_wired_below_update_button_and_modal() -> None:
     assert '"?refresh=1"' in HTML
     assert "checkLexiconUpdates(false);" in HTML
     assert "checkLexiconUpdates(true);" in HTML
+    assert 'id="import-overlay"' not in HTML
+    assert "pollImportStatus" in HTML
+    assert "VOCAB_BUSY = true" in HTML
+    assert "LEXICON_UPDATING = false" in HTML
+    assert "gen.disabled = llmDisabled || isGenerating || busy;" in HTML
+    assert (
+        'document.getElementById("btn-feedback").disabled = llmDisabled || busy;'
+        in HTML
+    )
+    assert 'document.getElementById("btn-accept").disabled = busy;' in HTML
+    assert 'document.getElementById("btn-reject").disabled = busy;' in HTML
+    assert "data.updating || data.checking" in HTML
+    assert "scheduleLexiconPoll(100)" in HTML
     styles = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
     assert ".lexicon-update-badge" in styles
     assert "top: calc(100% + 4px);" in styles
     assert ".update-lexicon-panel" in styles
+    assert ".import-overlay" not in styles
+    assert ".btn-accept:disabled" in styles
     for lang in ("en", "zh"):
         data = yaml.safe_load(
             (ROOT / "i18n" / f"{lang}.yaml").read_text(encoding="utf-8")

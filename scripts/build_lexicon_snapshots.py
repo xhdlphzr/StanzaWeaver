@@ -43,12 +43,15 @@ DATASETS: dict[str, dict[str, Any]] = {
         "file": "en/cmudict.txt.gz",
         "compression": "gzip",
         "source_url": (
-            "https://raw.githubusercontent.com/nltk/nltk_data/"
-            "550b6625bcef1f2abff2ff770a5a0d272c9c6b2a/packages/corpora/cmudict.zip"
+            "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/"
+            "packages/corpora/cmudict.zip"
         ),
-        "update_url": None,
-        "remote_compression": None,
-        "version": "nltk-data-550b6625",
+        "update_url": (
+            "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/"
+            "packages/corpora/cmudict.zip"
+        ),
+        "remote_compression": "zip-cmudict",
+        "version": "nltk-data-gh-pages",
         "license": "BSD-2-Clause",
         "attribution": (
             "The Carnegie Mellon Pronouncing Dictionary (CMUdict), "
@@ -92,12 +95,14 @@ DATASETS: dict[str, dict[str, Any]] = {
         "compression": "gzip",
         "source_url": (
             "https://raw.githubusercontent.com/josephholsten/"
-            "plaintext-lewis-short/ee1e8310292a4458aaed382210c329b439496d80/"
-            "lewis-short.txt"
+            "plaintext-lewis-short/master/lewis-short.txt"
         ),
-        "update_url": None,
-        "remote_compression": None,
-        "version": "plaintext-lewis-short-ee1e8310",
+        "update_url": (
+            "https://raw.githubusercontent.com/josephholsten/"
+            "plaintext-lewis-short/master/lewis-short.txt"
+        ),
+        "remote_compression": "none",
+        "version": "plaintext-lewis-short-master",
         "license": "CC-BY-SA-3.0",
         "attribution": (
             "Lewis & Short, A Latin Dictionary, Perseus Digital Library (CC BY-SA 3.0)"

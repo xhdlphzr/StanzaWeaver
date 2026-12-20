@@ -4,7 +4,6 @@
 html:
   lang: zh-CN
 
-import_overlay: 导入词库中，请稍候...
 socket_connect_error: 实时连接失败，请检查本地服务并刷新页面
 
 header:

@@ -119,7 +119,7 @@ flowchart TD
 - **模板库管理**：点击「管理」打开模板列表，按住模板行上下拖动即可调整显示顺序（带平滑滑动动画，保存到 `~/.stanza_weaver/template_order.json`，对所有模板下拉列表生效）；自定义模板可直接删除（同时删除源码文件，内置模板不可删除）；「重置顺序」会把内置模板恢复默认顺序，自定义模板保持之前的相对顺序排在其后。
 - **实时流式输出**：LLM 生成过程逐 token 推送到前端，Step 详情区持续展开更新。
 - **双 AI 代理可分离**：编写 AI（3 工具）与检查 AI（1 工具）可各自配置不同 LLM 端点与模型。
-- **本地词库 + 向量重排**：SQLite 词库（CC-CEDICT / CMUdict / Lexique / GLAW-IT / Lewis & Short），`sentence-transformers` 做语义重排。原始压缩快照随包内置在 `bundled_data/`（含 manifest 与许可证说明），首次导入无需联网；更新弹窗会自动检查可变来源，并在更新按钮下方提示可用的**词库更新**。
+- **本地词库 + 向量重排**：SQLite 词库（CC-CEDICT / CMUdict / Lexique / GLAW-IT / Lewis & Short），`sentence-transformers` 做语义重排。原始压缩快照随包内置在 `bundled_data/`（含 manifest 与许可证说明），首次导入无需联网并在后台静默完成（不再显示阻塞式导入画面）；导入完成前生成相关按钮保持禁用。五个上游来源都会在后台自动检查：一旦发现第一个可用更新，更新按钮下方立即出现红色**词库更新**提示；是否更新由用户手动确认，词库更新应用期间生成相关按钮会变灰并禁止生成。
 - **桌面打包分发**：pywebview + Flask + SocketIO，使用 PyInstaller 打包为 onedir 应用目录（Windows MSI、macOS `.app` bundle、Linux zip）。
 
 

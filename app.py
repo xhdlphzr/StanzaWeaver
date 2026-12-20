@@ -156,6 +156,18 @@ def _auto_import() -> None:
         _llm_ping_event.set()
 
 
+def _vocabulary_busy() -> bool:
+    """Return whether silent initial import or lexicon updating is active."""
+    if _vocab_importing:
+        return True
+    try:
+        from src.knowledge import lexicon_updates
+
+        return bool(lexicon_updates.lexicon_update_status().get("updating"))
+    except Exception:  # noqa: BLE001 - optional status lookup
+        return False
+
+
 def _ping_one_endpoint(endpoint_name: str) -> None:
     """Probe the connectivity of a single LLM endpoint.
 
@@ -589,13 +601,14 @@ def api_lexicon_update_status() -> Any:
 
     try:
         if request.args.get("refresh") == "1":
-            payload = lexicon_updates.check_lexicon_updates(force=True)
+            payload = lexicon_updates.start_lexicon_check(force=True)
         else:
-            payload = lexicon_updates.lexicon_update_status()
+            payload = lexicon_updates.start_lexicon_check(force=False)
     except Exception as e:  # noqa: BLE001 - optional feature must not break UI
         logger.warning("Unable to check lexicon updates: %s", e)
         payload = {
             "updating": False,
+            "checking": False,
             "checked": False,
             "update_available": False,
             "languages": [],
@@ -613,6 +626,14 @@ def api_lexicon_update() -> Any:
         return jsonify(
             {"status": "error", "message": "Vocabulary import is still in progress"}
         ), 409
+    with _session_lock:
+        if _active_jobs:
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "Cannot update vocabulary while generation is in progress",
+                }
+            ), 409
     from src.knowledge import lexicon_updates
 
     before = lexicon_updates.lexicon_update_status()
@@ -621,6 +642,14 @@ def api_lexicon_update() -> Any:
             {
                 "status": "error",
                 "message": "Lexicon update is already in progress",
+                "state": before,
+            }
+        ), 409
+    if before["checking"]:
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Lexicon update check is still in progress",
                 "state": before,
             }
         ), 409
@@ -1602,6 +1631,12 @@ def handle_generate(data: Any = None) -> None:
     if not isinstance(data, dict):
         emit("error", {"message": "Invalid request payload"})
         return
+    if _vocabulary_busy():
+        emit(
+            "error",
+            {"message": "Vocabulary is being updated; please wait and try again"},
+        )
+        return
 
     topic = str(data.get("topic", ""))
     template_key = str(data.get("template_key", ""))
@@ -1910,6 +1945,12 @@ def handle_feedback(data: Any = None) -> None:
     if not isinstance(data, dict):
         emit("error", {"message": "Invalid request payload"})
         return
+    if _vocabulary_busy():
+        emit(
+            "error",
+            {"message": "Vocabulary is being updated; please wait and try again"},
+        )
+        return
 
     from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
 
@@ -2068,6 +2109,12 @@ def handle_generate_sequence(data: Any = None) -> None:
 
     if not isinstance(data, dict):
         emit("error", {"message": "Invalid request payload"})
+        return
+    if _vocabulary_busy():
+        emit(
+            "error",
+            {"message": "Vocabulary is being updated; please wait and try again"},
+        )
         return
 
     topic = str(data.get("topic", ""))
