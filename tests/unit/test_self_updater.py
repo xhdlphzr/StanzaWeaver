@@ -735,6 +735,18 @@ def test_run_checked_success_failure_and_exceptions() -> None:
         self_updater._run_checked(["missing"], _raise, "missing")
 
 
+def test_run_checked_hides_subprocess_window() -> None:
+    """Console verification tools run without flashing a terminal on Windows."""
+    seen: dict[str, Any] = {}
+
+    def _run(command: list[str], **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return _completed(command)
+
+    self_updater._run_checked(["gh", "attestation", "verify"], _run, "gh")
+    assert seen["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def test_verify_prepared_windows_authenticode_valid(tmp_path: Path) -> None:
     """A valid Authenticode signature still requires tag-bound provenance."""
     prepared, _ = _prepared(tmp_path, "Windows", ["a.msi"])
