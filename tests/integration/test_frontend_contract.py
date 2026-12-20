@@ -71,6 +71,11 @@ def test_export_image_reports_blob_failure() -> None:
     section = _section("function exportHistoryImage(", "let manualEditTimer")
     assert "if (!blob)" in section
     assert 'showToast(t("toast.error_default"), "error")' in section
+    assert "html2canvas(clone" in section
+    assert "renderPoemContent(display, title, poemText, lines, true, true)" in section
+    assert "sourceSection.cloneNode(true)" in section
+    assert "ctx.fillText" not in section
+    assert "clone.remove()" in section
 
 
 def test_update_modal_uses_one_self_update_button() -> None:
@@ -165,6 +170,10 @@ def test_frontend_google_fonts_are_local_and_domestic_cdns_remain() -> None:
     )
     assert (
         "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"
+        in HTML
+    )
+    assert (
+        "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"
         in HTML
     )
     for name in (
