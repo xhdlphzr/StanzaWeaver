@@ -1473,6 +1473,29 @@ def test_main_webview_gui_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _FakeThread.instances[0].started
 
 
+def test_main_webview_enables_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Desktop WebView downloads (history PNG export) are explicitly allowed."""
+    _FakeThread.instances = []
+
+    class _Gui:
+        def __init__(self) -> None:
+            self.settings = {"ALLOW_DOWNLOADS": False}
+
+        def create_window(self, *a: Any, **k: Any) -> None:
+            pass
+
+        def start(self) -> None:
+            pass
+
+    gui = _Gui()
+    monkeypatch.setattr("threading.Thread", _FakeThread)
+    monkeypatch.setitem(sys.modules, "webview", gui)
+    monkeypatch.setattr(app_module, "start_server", lambda: None)
+    monkeypatch.setattr(app_module, "_exit_desktop", lambda: None)
+    app_module.main()
+    assert gui.settings["ALLOW_DOWNLOADS"] is True
+
+
 def test_module_runs_as_main(monkeypatch: pytest.MonkeyPatch) -> None:
     """Running app.py as __main__ covers the entry-point guard."""
     monkeypatch.setitem(sys.modules, "webview", None)
