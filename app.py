@@ -626,6 +626,13 @@ def api_lexicon_update() -> Any:
         return jsonify(
             {"status": "error", "message": "Vocabulary import is still in progress"}
         ), 409
+    if _self_update_busy():
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Cannot update vocabulary while a software update is in progress",
+            }
+        ), 409
     with _session_lock:
         if _active_jobs:
             return jsonify(
@@ -747,6 +754,17 @@ def _update_install_snapshot() -> dict[str, Any]:
         return dict(_update_install_state)
 
 
+def _self_update_busy() -> bool:
+    """Return whether a software update is downloading, staged, or installing."""
+    with _update_install_lock:
+        return _update_install_state["status"] in (
+            "downloading",
+            "installing",
+            "restarting",
+            "needs_confirmation",
+        )
+
+
 def _set_update_install_state(status: str, **fields: Any) -> dict[str, Any]:
     """Update the self-update state atomically."""
     with _update_install_lock:
@@ -859,6 +877,13 @@ def api_update_install() -> Any:
                 "message": "Update installation is only available in packaged builds",
             }
         ), 400
+    if _vocabulary_busy():
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Vocabulary is being updated; please wait before installing the app update",
+            }
+        ), 409
     with _update_install_lock:
         if _update_install_state["status"] == "needs_confirmation":
             return jsonify(
@@ -936,6 +961,13 @@ def api_update_install_confirm() -> Any:
 
     if not _require_csrf():
         return jsonify({"status": "error", "message": "Missing security token"}), 403
+    if _vocabulary_busy():
+        return jsonify(
+            {
+                "status": "error",
+                "message": "Vocabulary is being updated; please wait before installing the app update",
+            }
+        ), 409
     with _update_install_lock:
         prepared = _pending_update_prepared
         if _update_install_state["status"] != "needs_confirmation" or prepared is None:

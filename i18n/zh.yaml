@@ -91,6 +91,7 @@ update:
   lexicon_done: 词库已更新
   lexicon_failed: "词库更新失败：{message}"
   lexicon_up_to_date: 词库已是最新
+  lexicon_update_blocked: 词库更新进行中，请等待完成后再更新软件
   close: 关闭
 
 progress:

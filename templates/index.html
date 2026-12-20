@@ -853,7 +853,14 @@
         document.getElementById("btn-accept").disabled = busy;
         document.getElementById("btn-reject").disabled = busy;
         var lexBtn = document.getElementById("btn-update-lexicon");
-        if (lexBtn) lexBtn.disabled = busy || isGenerating;
+        if (lexBtn) {
+          lexBtn.disabled =
+            busy || isGenerating || UPDATE_POLLING || UPDATE_NEEDS_CONFIRM;
+        }
+        var updateOpen = document.getElementById("btn-update-open");
+        if (updateOpen) {
+          updateOpen.disabled = UPDATE_POLLING || VOCAB_BUSY || LEXICON_UPDATING;
+        }
         const pause = document.getElementById("btn-pause");
         if (pause) {
           pause.classList.toggle(
@@ -2630,7 +2637,7 @@
           false,
         );
         open.classList.remove("hidden");
-        open.disabled = false;
+        open.disabled = VOCAB_BUSY || LEXICON_UPDATING;
         open.textContent = t("update.install");
       }
 
@@ -2671,7 +2678,7 @@
 
       function setUpdateButtonEnabled(enabled) {
         var btn = document.getElementById("btn-update-open");
-        if (btn) btn.disabled = !enabled;
+        if (btn) btn.disabled = !enabled || VOCAB_BUSY || LEXICON_UPDATING;
       }
 
       function updateInstallStatusText(data) {
@@ -2694,6 +2701,7 @@
         setUpdateButtonEnabled(true);
         var btn = document.getElementById("btn-update-open");
         if (btn) btn.textContent = t("update.install");
+        applyButtonStates();
       }
 
       function showUnsignedUpdatePrompt(data) {
@@ -2714,8 +2722,9 @@
         UPDATE_NEEDS_CONFIRM = true;
         var btn = document.getElementById("btn-update-open");
         btn.classList.remove("hidden");
-        btn.disabled = false;
+        btn.disabled = VOCAB_BUSY || LEXICON_UPDATING;
         btn.textContent = t("update.continue_unsigned");
+        applyButtonStates();
         setUpdateStatus(
           t("update.unsigned_warning", {
             message: data.message || t("update.error"),
@@ -2752,6 +2761,10 @@
 
       function startUpdate() {
         if (UPDATE_POLLING) return;
+        if (VOCAB_BUSY || LEXICON_UPDATING) {
+          setUpdateStatus(t("update.lexicon_update_blocked"), true);
+          return;
+        }
         if (UPDATE_CANCEL_PROMISE) {
           setUpdateButtonEnabled(false);
           UPDATE_CANCEL_PROMISE.then(function () {
@@ -2766,6 +2779,7 @@
         var confirmUnsigned = UPDATE_NEEDS_CONFIRM;
         UPDATE_POLLING = true;
         setUpdateButtonEnabled(false);
+        applyButtonStates();
         setUpdateStatus(t("update.updating"), false);
         var endpoint = confirmUnsigned
           ? "/api/update/install/confirm"
@@ -2910,7 +2924,12 @@
         badge.classList.toggle("hidden", !(available || updating));
         panel.classList.remove("hidden");
         button.classList.toggle("hidden", !available || updating);
-        button.disabled = updating || checking || isGenerating;
+        button.disabled =
+          updating ||
+          checking ||
+          isGenerating ||
+          UPDATE_POLLING ||
+          UPDATE_NEEDS_CONFIRM;
         if (updating) {
           message.textContent = t("update.lexicon_updating");
         } else if (error) {
@@ -2982,7 +3001,7 @@
       }
 
       function startLexiconUpdate() {
-        if (LEXICON_UPDATING) return;
+        if (LEXICON_UPDATING || UPDATE_POLLING || UPDATE_NEEDS_CONFIRM) return;
         var button = document.getElementById("btn-update-lexicon");
         button.disabled = true;
         fetch("/api/lexicon/update", {

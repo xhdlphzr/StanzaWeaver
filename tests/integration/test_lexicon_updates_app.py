@@ -45,6 +45,17 @@ def client() -> Iterator[FlaskClient]:
 def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_module, "_vocab_importing", False)
     monkeypatch.setattr(
+        app_module,
+        "_update_install_state",
+        {
+            "status": "idle",
+            "progress": 0,
+            "message": "",
+            "version": "",
+        },
+    )
+    monkeypatch.setattr(app_module, "_pending_update_prepared", None)
+    monkeypatch.setattr(
         lexicon_updates,
         "lexicon_update_status",
         lambda: _state(update_available=False, languages=[]),
@@ -219,3 +230,51 @@ def test_vocabulary_busy_blocks_generation_handlers(
     app_module.handle_generate_sequence({"topic": "t"})
     assert [event for event, _payload in calls] == ["error", "error", "error"]
     assert all("Vocabulary is being updated" in str(payload) for _, payload in calls)
+
+
+def test_lexicon_update_post_rejects_software_update_states(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lexicon updates cannot start while a software update is staged/running."""
+    for status in ("downloading", "installing", "restarting", "needs_confirmation"):
+        monkeypatch.setattr(
+            app_module,
+            "_update_install_state",
+            {
+                "status": status,
+                "progress": 0,
+                "message": "",
+                "version": "",
+            },
+        )
+        response = client.post("/api/lexicon/update", headers=_csrf())
+        assert response.status_code == 409
+        assert "software update is in progress" in response.get_json()["message"]
+    for status in ("idle", "error"):
+        monkeypatch.setattr(
+            app_module,
+            "_update_install_state",
+            {
+                "status": status,
+                "progress": 0,
+                "message": "",
+                "version": "",
+            },
+        )
+        assert app_module._self_update_busy() is False
+
+
+def test_software_update_routes_reject_while_vocabulary_busy(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """App self-update and unsigned-confirm are blocked during lexicon work."""
+    monkeypatch.setattr(app_module, "_update_supported", lambda: True)
+    monkeypatch.setattr(
+        lexicon_updates,
+        "lexicon_update_status",
+        lambda: {"updating": True},
+    )
+    for endpoint in ("/api/update/install", "/api/update/install/confirm"):
+        response = client.post(endpoint, headers=_csrf())
+        assert response.status_code == 409
+        assert "Vocabulary is being updated" in response.get_json()["message"]
