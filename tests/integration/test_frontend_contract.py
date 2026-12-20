@@ -3,6 +3,7 @@
 
 """Regression checks for frontend error handling in the inline application script."""
 
+import re
 from pathlib import Path
 
 import yaml
@@ -148,24 +149,55 @@ def test_socket_io_authenticates_with_csrf_token() -> None:
         assert data["socket_connect_error"]
 
 
-def test_frontend_runtime_assets_are_vendored_locally() -> None:
-    """Offline desktop startup must not depend on third-party CDNs."""
-    for remote in (
-        "cdn.socket.io",
-        "cdnjs.cloudflare.com",
-        "fonts.googleapis.com",
-        "fonts.gstatic.com",
-    ):
-        assert remote not in HTML
-    vendor = ROOT / "static" / "vendor"
+def test_frontend_google_fonts_are_local_and_domestic_cdns_remain() -> None:
+    """Blocked Google Fonts are bundled locally; working CDNs stay remote."""
+    assert "https://fonts.googleapis.com" not in HTML
+    assert "https://fonts.gstatic.com" not in HTML
+    assert '<link rel="stylesheet" href="/static/fonts.css" />' in HTML
+    assert "https://cdn.socket.io/4.7.5/socket.io.min.js" in HTML
+    assert (
+        "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"
+        in HTML
+    )
+    assert (
+        "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css"
+        in HTML
+    )
+    assert (
+        "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"
+        in HTML
+    )
     for name in (
         "socket.io.min.js",
         "codemirror.min.js",
         "codemirror.min.css",
         "python.min.js",
     ):
-        assert (vendor / name).is_file()
-        assert f"/static/vendor/{name}" in HTML
+        assert f"/static/vendor/{name}" not in HTML
+        assert not (ROOT / "static" / "vendor" / name).exists()
+        # Local copies of working CDN assets are intentionally not bundled.
+        assert not (ROOT / "static" / "vendor").exists()
+
+    fonts_css = (ROOT / "static" / "fonts.css").read_text(encoding="utf-8")
+    assert (
+        "fonts.googleapis.com" not in fonts_css and "fonts.gstatic.com" not in fonts_css
+    )
+    for family in ("Alex Brush", "JetBrains Mono", "Noto Serif SC"):
+        assert f"font-family: '{family}';" in fonts_css
+    urls = re.findall(r"url\('([^']+)'\)", fonts_css)
+    assert urls
+    for url in urls:
+        assert url.startswith("/static/fonts/")
+        assert (ROOT / url.lstrip("/")).is_file()
+    for slug, holder in (
+        ("alex-brush", "Alex Brush Project Authors"),
+        ("jetbrains-mono", "JetBrains Mono Project Authors"),
+        ("noto-serif-sc", "Google Inc"),
+    ):
+        license_text = (ROOT / "static" / "fonts" / slug / "OFL.txt").read_text(
+            encoding="utf-8"
+        )
+        assert holder in license_text
 
 
 def test_context_capacity_is_configurable_in_settings() -> None:
