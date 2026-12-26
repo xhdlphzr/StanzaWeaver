@@ -28,10 +28,29 @@ def test_variant_consistency_alternatives_search(monkeypatch: object) -> None:
     validator = MeterValidator()
     p, z = _cell("平"), _cell("仄")
     tables = [[[p], [z]], [[z], [p]]]
-    all_syllables = [[[_syl("仄"), _syl("平")], [_syl("仄"), _syl("平")]]]
-    all_syllables = [[_syl("仄"), _syl("平")]] * 2
-    # all_syllables shape: one variant list per line
-    variants = [[_syl("仄"), _syl("平")], [_syl("仄"), _syl("平")]]
+    variants = [[[_syl("仄")], [_syl("平")]], [[_syl("仄")], [_syl("平")]]]
     assert validator._validate_full_variants(_Template(), ["a", "b"], variants, "zh", alternatives=tables) == []
     monkeypatch.setattr(meter_validator, "MAX_FULL_COMBOS", 1)
     assert validator._validate_full_variants(_Template(), ["a", "b"], variants, "zh", alternatives=tables) != []
+
+
+def test_variant_filters_fall_back_and_cover_second_inconsistent_combo() -> None:
+    """Unmatchable variants fall back to originals and multiple inconsistent combos are handled."""
+    validator = MeterValidator()
+    p, z = _cell("平"), _cell("仄")
+    # Constraints filter has no match: the original variant list is kept.
+    variants = [[[_syl("仄")]]]
+    assert validator._validate_full_variants(
+        _Template(), ["a"], variants, "zh", constraints=[[p]]
+    ) == []
+    # Alternatives filter has no match for a line beyond the table length.
+    two_lines = [[[_syl("仄")]], [[_syl("仄")]]]
+    assert validator._validate_full_variants(
+        _Template(), ["a", "b"], two_lines, "zh", alternatives=[[[p]]]
+    ) != []
+    # Three lines: first two combos are inconsistent, third matches table 2.
+    three = [[[_syl("仄")], [_syl("平")]]] * 3
+    tables = [[[p], [z], [p]], [[z], [p], [z]]]
+    assert validator._validate_full_variants(
+        _Template(), ["a", "b", "c"], three, "zh", alternatives=tables
+    ) == []
