@@ -3284,6 +3284,9 @@
         const clone = sourceSection.cloneNode(true);
         clone.classList.remove("hidden");
         clone.classList.add("poem-export-capture");
+        clone.querySelectorAll("#checker-inline, #tool-status").forEach(function (el) {
+          el.remove();
+        });
         clone.removeAttribute("id");
         clone.style.position = "fixed";
         clone.style.left = "-10000px";
