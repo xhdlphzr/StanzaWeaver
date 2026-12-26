@@ -29,7 +29,9 @@
         if (val === undefined || val === null) return key;
         if (args) {
           Object.keys(args).forEach(function (k) {
-            val = val.replace(new RegExp("\\{" + k + "\\}", "g"), args[k]);
+            val = val.replace(new RegExp("\\{" + k + "\\}", "g"), function () {
+              return args[k];
+            });
           });
         }
         return val;
