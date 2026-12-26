@@ -12,6 +12,7 @@ import io
 import json
 import urllib.request
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +32,6 @@ DATASETS: dict[str, dict[str, Any]] = {
             "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz"
         ),
         "remote_compression": "gzip",
-        "version": "snapshot-2026-12-20",
         "license": "CC-BY-SA-4.0",
         "attribution": (
             "CC-CEDICT - https://www.mdbg.net/chinese/dictionary?page=cc-cedict "
@@ -152,8 +152,14 @@ def _remote_key(url: str) -> str:
     return "|".join(part.strip() for part in parts if part.strip())
 
 
+def _snapshot_date() -> str:
+    """Return the current UTC date used by generated snapshot metadata."""
+    return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
 def main() -> None:
     """Download upstream datasets, normalize payloads, and write the manifest."""
+    generated_at = _snapshot_date()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     licenses = OUTPUT / "licenses"
     licenses.mkdir(exist_ok=True)
@@ -171,6 +177,7 @@ def main() -> None:
             stored = raw
         else:
             stored = _compress(logical, spec["compression"])
+        version = f"snapshot-{generated_at}" if lang == "zh" else str(spec["version"])
         target = OUTPUT / spec["file"]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(stored)
@@ -188,7 +195,7 @@ def main() -> None:
             "remote_key": (
                 _remote_key(spec["update_url"]) if spec["update_url"] else None
             ),
-            "version": spec["version"],
+            "version": version,
             "license": spec["license"],
         }
         entries[lang] = entry
@@ -205,7 +212,7 @@ def main() -> None:
         print(f"[{lang}] {spec['name']}: {len(stored)} bytes")
     manifest = {
         "schema": 1,
-        "generated_at": "2026-12-20",
+        "generated_at": generated_at,
         "datasets": entries,
     }
     (OUTPUT / "manifest.json").write_text(
