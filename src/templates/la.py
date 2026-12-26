@@ -212,6 +212,11 @@ class DistichonTemplate(PoetryTemplate):
             for w in line.split()
             if w.strip(".,;:!?\"'()[]{}")
         ]
+        cum = 0
+        for word in words:
+            cum += len(_LATIN.analyze_word(word))
+            if cum == split:
+                return True
         return any(
             len(_LATIN.analyze_line(" ".join(words[:index]))) == split
             for index in range(1, len(words))
@@ -357,10 +362,18 @@ class HendecasyllabusTemplate(PoetryTemplate):
                 for w in line.split()
                 if w.strip(".,;:!?\"'()[]{}")
             ]
-            boundary_ok = any(
-                len(_LATIN.analyze_line(" ".join(words[:index]))) == 5
-                for index in range(1, len(words))
-            )
+            cum = 0
+            boundary_ok = False
+            for word in words:
+                cum += len(_LATIN.analyze_word(word))
+                if cum == 5:
+                    boundary_ok = True
+                    break
+            if not boundary_ok:
+                boundary_ok = any(
+                    len(_LATIN.analyze_line(" ".join(words[:index]))) == 5
+                    for index in range(1, len(words))
+                )
             if not boundary_ok:
                 errors.append(
                     "Syllables 5 and 6 must be separated by a foot boundary "

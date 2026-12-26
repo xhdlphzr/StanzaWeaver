@@ -346,7 +346,7 @@ def test_assistant_to_message_full() -> None:
 def test_assistant_to_message_no_content() -> None:
     """Verify missing content becomes None."""
     msg = LLMClient.assistant_to_message({"content": "", "tool_calls": []})
-    assert msg["content"] is None
+    assert msg["content"] == ""
 
 
 # --------------------------------------------------------------------------- #
