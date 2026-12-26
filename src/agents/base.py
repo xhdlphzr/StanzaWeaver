@@ -261,8 +261,8 @@ class LLMClient:
 
         """
         msg: Message = {"role": "assistant"}
-        if response.get("content"):
-            msg["content"] = response["content"]
+        if response.get("content") or not response.get("tool_calls"):
+            msg["content"] = response.get("content") or ""
         else:
             msg["content"] = None
         if response.get("reasoning_content"):
