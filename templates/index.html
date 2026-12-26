@@ -469,6 +469,13 @@
           >
             搜索
           </button>
+          <button
+            id="btn-history-manage"
+            class="btn-secondary"
+            data-i18n="history_modal.manage"
+          >
+            管理
+          </button>
         </div>
         <div id="history-list" class="history-list"></div>
         <div class="modal-actions">
@@ -476,6 +483,32 @@
             id="btn-close-history"
             class="btn-secondary"
             data-i18n="history_modal.close"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="history-manage-modal" class="modal hidden">
+      <div class="modal-content modal-wide">
+        <h2 data-i18n="history_manage.title">历史记录管理</h2>
+        <p class="rhyme-hint" data-i18n="history_manage.hint">
+          按住历史记录行上下拖动可调整顺序；删除后不可恢复。
+        </p>
+        <div id="history-manage-list" class="template-manage-list"></div>
+        <div class="modal-actions">
+          <button
+            id="btn-clear-history"
+            class="btn-secondary"
+            data-i18n="history_manage.clear"
+          >
+            清空历史
+          </button>
+          <button
+            id="btn-close-history-manage"
+            class="btn-secondary"
+            data-i18n="history_manage.close"
           >
             关闭
           </button>
@@ -833,8 +866,16 @@
       let currentStep = "";
       let TEMPLATES = [];
       var manageDragKey = null;
-      var manageAutoScrollFrame = null;
-      var manageScrollSpeed = 0;
+      var manageAutoScrollState = {
+        frame: null,
+        speed: 0,
+        listId: "template-manage-list",
+      };
+      var historyAutoScrollState = {
+        frame: null,
+        speed: 0,
+        listId: "history-manage-list",
+      };
       var STEP_NAMES = {
         1: "生成描述",
         2: "生成初稿",
@@ -1075,6 +1116,7 @@
         });
         document.addEventListener("dragover", function (e) {
           if (manageDragKey) updateManageAutoScroll(e);
+          if (historyManageDraggingId) updateHistoryAutoScroll(e);
         });
         manageList.addEventListener("dragover", function (e) {
           e.preventDefault();
@@ -1125,6 +1167,63 @@
           .getElementById("history-search")
           .addEventListener("keydown", function (e) {
             if (e.key === "Enter") openHistory();
+          });
+        document
+          .getElementById("btn-history-manage")
+          .addEventListener("click", openHistoryManage);
+        document
+          .getElementById("btn-close-history-manage")
+          .addEventListener("click", closeHistoryManage);
+        document
+          .getElementById("btn-clear-history")
+          .addEventListener("click", clearHistory);
+        var historyManageList = document.getElementById("history-manage-list");
+        historyManageList.addEventListener("dragstart", function (e) {
+          var target = e.target && e.target.closest
+            ? e.target.closest(".template-manage-item")
+            : null;
+          if (!target) return;
+          historyManageDraggingId = target.dataset.id;
+          target.classList.add("dragging");
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+        });
+        historyManageList.addEventListener("dragend", function () {
+          historyManageDraggingId = null;
+          stopHistoryAutoScroll();
+          historyManageList
+            .querySelectorAll(".template-manage-item.dragging")
+            .forEach(function (el) {
+              el.classList.remove("dragging");
+            });
+        });
+        historyManageList.addEventListener("dragover", function (e) {
+          e.preventDefault();
+          updateHistoryAutoScroll(e);
+          var dragging = historyManageList.querySelector(
+            ".template-manage-item.dragging",
+          );
+          var target = e.target && e.target.closest
+            ? e.target.closest(".template-manage-item")
+            : null;
+          if (!dragging || !target || target === dragging) return;
+          var rect = target.getBoundingClientRect();
+          moveManageItem(
+            historyManageList,
+            dragging,
+            target,
+            e.clientY < rect.top + rect.height / 2,
+          );
+        });
+        historyManageList.addEventListener("drop", function (e) {
+          e.preventDefault();
+          stopHistoryAutoScroll();
+          if (historyManageDraggingId) persistHistoryOrder();
+        });
+        document
+          .getElementById("history-manage-modal")
+          .addEventListener("dragleave", function (e) {
+            var modal = document.getElementById("history-manage-modal");
+            if (!modal.contains(e.relatedTarget)) stopHistoryAutoScroll();
           });
 
         const topicEl = document.getElementById("topic");
@@ -1475,33 +1574,35 @@
         });
       }
 
-      function stopManageAutoScroll() {
-        manageScrollSpeed = 0;
-        if (manageAutoScrollFrame !== null) {
-          cancelAnimationFrame(manageAutoScrollFrame);
-          manageAutoScrollFrame = null;
+      function stopAutoScroll(state) {
+        state.speed = 0;
+        if (state.frame !== null) {
+          cancelAnimationFrame(state.frame);
+          state.frame = null;
         }
       }
 
-      function manageAutoScrollTick() {
-        var list = document.getElementById("template-manage-list");
-        if (!list || !manageDragKey || !manageScrollSpeed) {
-          stopManageAutoScroll();
+      function autoScrollTick(state, draggingId) {
+        var list = document.getElementById(state.listId);
+        if (!list || !draggingId || !state.speed) {
+          stopAutoScroll(state);
           return;
         }
         var before = list.scrollTop;
-        list.scrollTop = before + manageScrollSpeed;
+        list.scrollTop = before + state.speed;
         if (list.scrollTop === before) {
-          manageAutoScrollFrame = null;
+          state.frame = null;
           return;
         }
-        manageAutoScrollFrame = requestAnimationFrame(manageAutoScrollTick);
+        state.frame = requestAnimationFrame(function () {
+          autoScrollTick(state, draggingId);
+        });
       }
 
-      function updateManageAutoScroll(e) {
-        var list = document.getElementById("template-manage-list");
-        if (!list || !manageDragKey) {
-          stopManageAutoScroll();
+      function updateAutoScroll(e, state, draggingId) {
+        var list = document.getElementById(state.listId);
+        if (!list || !draggingId) {
+          stopAutoScroll(state);
           return;
         }
         var rect = list.getBoundingClientRect();
@@ -1516,12 +1617,30 @@
         } else if (e.clientY > rect.bottom - edge) {
           speed = edgeSpeed(e.clientY - (rect.bottom - edge));
         }
-        manageScrollSpeed = speed;
-        if (speed && manageAutoScrollFrame === null) {
-          manageAutoScrollFrame = requestAnimationFrame(manageAutoScrollTick);
+        state.speed = speed;
+        if (speed && state.frame === null) {
+          state.frame = requestAnimationFrame(function () {
+            autoScrollTick(state, draggingId);
+          });
         } else if (!speed) {
-          stopManageAutoScroll();
+          stopAutoScroll(state);
         }
+      }
+
+      function stopManageAutoScroll() {
+        stopAutoScroll(manageAutoScrollState);
+      }
+
+      function updateManageAutoScroll(e) {
+        updateAutoScroll(e, manageAutoScrollState, manageDragKey);
+      }
+
+      function stopHistoryAutoScroll() {
+        stopAutoScroll(historyAutoScrollState);
+      }
+
+      function updateHistoryAutoScroll(e) {
+        updateAutoScroll(e, historyAutoScrollState, historyManageDraggingId);
       }
 
       function persistTemplateOrder() {
@@ -3618,6 +3737,177 @@
           .catch(function () {
             showToast(t("toast.error_default"), "error");
           });
+      }
+
+      var historyManageDraggingId = null;
+
+      function refreshHistoryManage() {
+        fetch("/api/history?all=1")
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (data) {
+            renderHistoryManage(data);
+          })
+          .catch(function () {
+            showToast(t("toast.error_default"), "error");
+          });
+      }
+
+      function openHistoryManage() {
+        document.getElementById("history-modal").classList.add("hidden");
+        document.getElementById("history-manage-modal").classList.remove("hidden");
+        refreshHistoryManage();
+      }
+
+      function closeHistoryManage() {
+        stopHistoryAutoScroll();
+        document.getElementById("history-manage-modal").classList.add("hidden");
+      }
+
+      function renderHistoryManage(list) {
+        var container = document.getElementById("history-manage-list");
+        container.innerHTML = "";
+        if (!Array.isArray(list) || !list.length) {
+          var empty = document.createElement("p");
+          empty.className = "history-empty";
+          empty.textContent = t("history_manage.empty");
+          container.appendChild(empty);
+          return;
+        }
+        list.forEach(function (item) {
+          var row = document.createElement("div");
+          row.className = "template-manage-item";
+          row.draggable = true;
+          row.dataset.id = String(item.id);
+          var handle = document.createElement("span");
+          handle.className = "template-manage-handle";
+          handle.textContent = "\u2630";
+          row.appendChild(handle);
+          var name = document.createElement("span");
+          name.className = "template-manage-name";
+          name.textContent =
+            (item.topic || "\u2014") +
+            " \u00b7 " +
+            (item.template_name || "") +
+            " \u00b7 " +
+            (item.created_at || "");
+          row.appendChild(name);
+          var del = document.createElement("button");
+          del.type = "button";
+          del.className = "template-manage-delete";
+          del.textContent = "\u2715";
+          del.title = t("history_manage.delete_title");
+          del.addEventListener("click", function (e) {
+            e.stopPropagation();
+            deleteHistoryRecord(item);
+          });
+          row.appendChild(del);
+          container.appendChild(row);
+        });
+      }
+
+      function persistHistoryOrder() {
+        var items = document.querySelectorAll(
+          "#history-manage-list .template-manage-item",
+        );
+        var order = Array.prototype.map.call(items, function (el) {
+          return Number(el.dataset.id);
+        });
+        fetch("/api/history/order", {
+          method: "POST",
+          headers: Object.assign(
+            { "Content-Type": "application/json" },
+            csrfHeaders(),
+          ),
+          body: JSON.stringify({ order: order }),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (resp) {
+            if (!resp || resp.status !== "ok") {
+              showToast(
+                (resp && resp.message) || t("history_manage.order_failed"),
+                "error",
+              );
+              refreshHistoryManage();
+              return;
+            }
+            showToast(t("history_manage.order_saved"), "success");
+          })
+          .catch(function () {
+            showToast(t("history_manage.order_failed"), "error");
+            refreshHistoryManage();
+          });
+      }
+
+      function deleteHistoryRecord(item) {
+        showConfirm({
+          title: t("history_manage.delete_title"),
+          message: t("history_manage.delete_confirm"),
+          confirmText: t("confirm.delete"),
+          danger: true,
+          onConfirm: function () {
+            fetch("/api/history/delete", {
+              method: "POST",
+              headers: Object.assign(
+                { "Content-Type": "application/json" },
+                csrfHeaders(),
+              ),
+              body: JSON.stringify({ id: item.id }),
+            })
+              .then(function (r) {
+                return r.json();
+              })
+              .then(function (resp) {
+                if (!resp || resp.status !== "ok") {
+                  showToast(
+                    (resp && resp.message) || t("history_manage.delete_failed"),
+                    "error",
+                  );
+                  return;
+                }
+                showToast(t("history_manage.delete_ok"), "success");
+                refreshHistoryManage();
+              })
+              .catch(function () {
+                showToast(t("history_manage.delete_failed"), "error");
+              });
+          },
+        });
+      }
+
+      function clearHistory() {
+        showConfirm({
+          title: t("history_manage.clear_title"),
+          message: t("history_manage.clear_confirm"),
+          confirmText: t("confirm.delete"),
+          danger: true,
+          onConfirm: function () {
+            fetch("/api/history/clear", {
+              method: "POST",
+              headers: csrfHeaders(),
+            })
+              .then(function (r) {
+                return r.json();
+              })
+              .then(function (resp) {
+                if (!resp || resp.status !== "ok") {
+                  showToast(
+                    (resp && resp.message) || t("history_manage.clear_failed"),
+                    "error",
+                  );
+                  return;
+                }
+                showToast(t("history_manage.clear_ok"), "success");
+                refreshHistoryManage();
+              })
+              .catch(function () {
+                showToast(t("history_manage.clear_failed"), "error");
+              });
+          },
+        });
       }
 
       function closeHistory() {

@@ -19,7 +19,13 @@ STYLES = ROOT / "static" / "style.css"
 
 @pytest.mark.parametrize(
     "case",
-    ["export", "edit_button", "template_selection", "lexicon_init"],
+    [
+        "export",
+        "edit_button",
+        "template_selection",
+        "lexicon_init",
+        "history_management",
+    ],
 )
 def test_frontend_behavior_in_minimal_dom_harness(case: str) -> None:
     """Execute the inline scripts and assert real DOM behavior for key flows."""

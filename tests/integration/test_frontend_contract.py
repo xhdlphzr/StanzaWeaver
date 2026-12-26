@@ -521,3 +521,34 @@ def test_lexicon_update_prompt_is_wired_below_update_button_and_modal() -> None:
             "lexicon_update_blocked",
         ):
             assert data["update"][key]
+
+
+def test_history_management_modal_and_drag_handlers_are_wired() -> None:
+    """History management reuses drag rows and exposes delete/clear actions."""
+    assert 'id="btn-history-manage"' in HTML
+    assert 'id="history-manage-modal"' in HTML
+    assert 'id="history-manage-list"' in HTML
+    assert 'id="btn-clear-history"' in HTML
+    assert "function openHistoryManage()" in HTML
+    assert "function persistHistoryOrder()" in HTML
+    assert "function deleteHistoryRecord(item)" in HTML
+    assert "function clearHistory()" in HTML
+    assert '"/api/history?all=1"' in HTML
+    assert '"/api/history/order"' in HTML
+    assert '"/api/history/delete"' in HTML
+    assert '"/api/history/clear"' in HTML
+    assert "historyManageDraggingId" in HTML
+    for lang in ("en", "zh"):
+        data = yaml.safe_load(
+            (ROOT / "i18n" / f"{lang}.yaml").read_text(encoding="utf-8")
+        )
+        assert data["history_modal"]["manage"]
+        for key in (
+            "title",
+            "clear",
+            "clear_confirm",
+            "delete_confirm",
+            "order_saved",
+            "order_failed",
+        ):
+            assert data["history_manage"][key]

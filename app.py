@@ -3122,7 +3122,8 @@ def _init_history_db() -> None:
                 created_at TEXT DEFAULT (datetime('now','localtime')),
                 pinned INTEGER NOT NULL DEFAULT 0,
                 centered INTEGER,
-                sequence_json TEXT
+                sequence_json TEXT,
+                sort_order INTEGER
             )"""
             )
             columns = {row[1] for row in conn.execute("PRAGMA table_info(history)")}
@@ -3147,6 +3148,25 @@ def _init_history_db() -> None:
                 except sqlite3.OperationalError as e:
                     if "duplicate column name" not in str(e).lower():
                         raise
+            if "sort_order" not in columns:
+                try:
+                    conn.execute("ALTER TABLE history ADD COLUMN sort_order INTEGER")
+                except sqlite3.OperationalError as e:
+                    if "duplicate column name" not in str(e).lower():
+                        raise
+                legacy_result = conn.execute(
+                    "SELECT id FROM history ORDER BY pinned DESC, id DESC"
+                )
+                legacy_rows = (
+                    legacy_result.fetchall()
+                    if hasattr(legacy_result, "fetchall")
+                    else list(legacy_result)
+                )
+                for index, (record_id,) in enumerate(legacy_rows):
+                    conn.execute(
+                        "UPDATE history SET sort_order = ? WHERE id = ?",
+                        (index, record_id),
+                    )
             conn.commit()
         finally:
             conn.close()
@@ -3211,6 +3231,12 @@ def api_get_history() -> Any:
         _init_history_db()
         hdb = get_history_db_path()
         query = request.args.get("q", "").strip()
+        all_records = request.args.get("all", "") == "1"
+        limit_sql = "" if all_records else " LIMIT 50"
+        order_sql = (
+            "ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END ASC, "
+            "sort_order ASC, pinned DESC, id DESC"
+        )
         conn = sqlite3.connect(str(hdb))
         try:
             if query:
@@ -3222,14 +3248,13 @@ def api_get_history() -> Any:
                     "SELECT id, topic, template_name, poem, created_at, pinned, centered, sequence_json "
                     "FROM history WHERE topic LIKE ? ESCAPE '\\' "
                     "OR template_name LIKE ? ESCAPE '\\' "
-                    "OR poem LIKE ? ESCAPE '\\' "
-                    "ORDER BY pinned DESC, id DESC LIMIT 50",
+                    "OR poem LIKE ? ESCAPE '\\' " + order_sql + limit_sql,
                     (pattern, pattern, pattern),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT id, topic, template_name, poem, created_at, pinned, centered, sequence_json "
-                    "FROM history ORDER BY pinned DESC, id DESC LIMIT 50"
+                    "FROM history " + order_sql + limit_sql
                 ).fetchall()
         finally:
             conn.close()
@@ -3290,10 +3315,20 @@ def api_pin_history() -> Any:
         _init_history_db()
         conn = sqlite3.connect(str(get_history_db_path()))
         try:
-            cursor = conn.execute(
-                "UPDATE history SET pinned = ? WHERE id = ?",
-                (int(pinned), record_id),
-            )
+            if pinned:
+                row = conn.execute(
+                    "SELECT MIN(sort_order) FROM history WHERE sort_order IS NOT NULL"
+                ).fetchone()
+                minimum = row[0] if row and row[0] is not None else 0
+                cursor = conn.execute(
+                    "UPDATE history SET pinned = ?, sort_order = ? WHERE id = ?",
+                    (1, minimum - 1, record_id),
+                )
+            else:
+                cursor = conn.execute(
+                    "UPDATE history SET pinned = ? WHERE id = ?",
+                    (0, record_id),
+                )
             conn.commit()
         finally:
             conn.close()
@@ -3337,15 +3372,20 @@ def api_save_history() -> Any:
                 if isinstance(raw_sequence, list)
                 else None
             )
+            row = conn.execute(
+                "SELECT MIN(sort_order) FROM history WHERE sort_order IS NOT NULL"
+            ).fetchone()
+            minimum = row[0] if row and row[0] is not None else 0
             cursor = conn.execute(
-                "INSERT INTO history (topic, template_name, poem, centered, sequence_json) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO history (topic, template_name, poem, centered, sequence_json, sort_order) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     str(data.get("topic", "")),
                     str(data.get("template_name", "")),
                     str(data.get("poem", "")),
                     int(bool(data.get("centered", True))),
                     sequence_json,
+                    minimum - 1,
                 ),
             )
             history_id = int(cursor.lastrowid or 0)
@@ -3397,6 +3437,97 @@ def api_update_history() -> Any:
     if cursor.rowcount == 0:
         return jsonify({"status": "error", "message": "Record not found"}), 404
     return jsonify({"status": "ok", "id": record_id})
+
+
+@app.route("/api/history/order", methods=["POST"])
+def api_reorder_history() -> Any:
+    """Persist a new display order for all history records."""
+    import sqlite3
+
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("order"), list):
+        return jsonify({"status": "error", "message": "Invalid order format"}), 400
+    order: list[int] = []
+    for raw in data["order"]:
+        if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+            return jsonify({"status": "error", "message": "Invalid record id"}), 400
+        try:
+            order.append(int(raw))
+        except TypeError, ValueError:
+            return jsonify({"status": "error", "message": "Invalid record id"}), 400
+    if len(order) != len(set(order)):
+        return jsonify({"status": "error", "message": "Duplicate record id"}), 400
+    try:
+        _init_history_db()
+        conn = sqlite3.connect(str(get_history_db_path()))
+        try:
+            for index, record_id in enumerate(order):
+                cursor = conn.execute(
+                    "UPDATE history SET sort_order = ? WHERE id = ?",
+                    (index, record_id),
+                )
+                if cursor.rowcount == 0:
+                    conn.rollback()
+                    return jsonify(
+                        {"status": "error", "message": "Record not found"}
+                    ), 404
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    return jsonify({"status": "ok", "order": order})
+
+
+@app.route("/api/history/delete", methods=["POST"])
+def api_delete_history() -> Any:
+    """Delete one history record."""
+    import sqlite3
+
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Invalid request format"}), 400
+    try:
+        record_id = int(str(data.get("id")))
+    except TypeError, ValueError:
+        return jsonify({"status": "error", "message": "Invalid record id"}), 400
+    try:
+        _init_history_db()
+        conn = sqlite3.connect(str(get_history_db_path()))
+        try:
+            cursor = conn.execute("DELETE FROM history WHERE id = ?", (record_id,))
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    if cursor.rowcount == 0:
+        return jsonify({"status": "error", "message": "Record not found"}), 404
+    return jsonify({"status": "ok", "id": record_id})
+
+
+@app.route("/api/history/clear", methods=["POST"])
+def api_clear_history() -> Any:
+    """Delete every history record."""
+    import sqlite3
+
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    try:
+        _init_history_db()
+        conn = sqlite3.connect(str(get_history_db_path()))
+        try:
+            cursor = conn.execute("DELETE FROM history")
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    return jsonify({"status": "ok", "deleted": int(cursor.rowcount or 0)})
 
 
 def start_server() -> None:

@@ -137,12 +137,30 @@ config_modal:
 history_modal:
   title: 历史记录
   search: "搜索"
+  manage: 管理
   search_placeholder: "搜索主题、模板或诗句..."
   pin: "置顶"
   unpin: "取消置顶"
   export_image: "导出图片"
   close: 关闭
   empty: 暂无记录
+
+history_manage:
+  title: 历史记录管理
+  hint: 按住历史记录行上下拖动可调整顺序；删除后不可恢复。
+  clear: 清空历史
+  clear_title: 清空历史
+  clear_confirm: 确定清空全部历史记录吗？此操作不可恢复。
+  clear_ok: 历史记录已清空
+  clear_failed: 清空历史记录失败
+  delete_title: 删除历史记录
+  delete_confirm: 确定删除这条历史记录吗？此操作不可恢复。
+  delete_ok: 历史记录已删除
+  delete_failed: 删除历史记录失败
+  order_saved: 历史记录顺序已保存
+  order_failed: 保存历史记录顺序失败
+  empty: 暂无历史记录
+  close: 关闭
 
 template_modal:
   title: 自定义格律模板
