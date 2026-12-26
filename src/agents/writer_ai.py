@@ -431,6 +431,7 @@ class WriterAI:
                     else:
                         candidate_title = str(args.get("title", "")).strip()
                         provided = args.get("poem")
+                        invalid_poem = provided is not None and not isinstance(provided, list)
                         if isinstance(provided, list) and provided:
                             candidate_poem = [str(ln).strip() for ln in provided]
                         else:
@@ -448,7 +449,9 @@ class WriterAI:
                         punct, punct_err = _parse_punctuation(
                             args.get("punctuation"), lines
                         )
-                        if not candidate_title:
+                        if invalid_poem:
+                            result = {"error": "poem must be a list of strings"}
+                        elif not candidate_title:
                             result = {
                                 "error": (
                                     "Title must not be empty; provide a poem title"
@@ -732,6 +735,7 @@ class WriterAI:
                     candidate_title = current_title
                     candidate_punctuation = list(current_punctuation)
                     provided = args.get("poem")
+                    invalid_poem = provided is not None and not isinstance(provided, list)
                     if isinstance(provided, list) and provided:
                         candidate_poem = [str(ln).strip() for ln in provided]
                     new_title = str(args.get("title", "")).strip()
@@ -740,7 +744,12 @@ class WriterAI:
                     punct, punct_err = _parse_punctuation(
                         args.get("punctuation"), lines
                     )
-                    if punct_err:
+                    if invalid_poem:
+                        result = {"error": "poem must be a list of strings"}
+                        detail_parts.append(
+                            f"[round {round_num}] submit: rejected - poem must be a list of strings"
+                        )
+                    elif punct_err:
                         result = {"error": punct_err}
                         detail_parts.append(
                             f"[round {round_num}] submit: rejected - {punct_err}"
