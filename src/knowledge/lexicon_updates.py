@@ -137,9 +137,23 @@ def _prepare_snapshot(entry: dict[str, Any], raw: bytes) -> bytes | None:
         return gzip.compress(raw, mtime=0)
     if remote_compression == "zip-cmudict" and compression == "gzip":
         try:
-            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-                logical = archive.read("cmudict/cmudict")
-        except zipfile.BadZipFile, KeyError, OSError:
+            with (
+                zipfile.ZipFile(io.BytesIO(raw)) as archive,
+                archive.open("cmudict/cmudict") as member,
+            ):
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    remaining = importer.MAX_DECOMPRESSED_BYTES - total
+                    chunk = member.read(min(64 * 1024, remaining + 1))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > importer.MAX_DECOMPRESSED_BYTES:
+                        return None
+                    chunks.append(chunk)
+                logical = b"".join(chunks)
+        except zipfile.BadZipFile, KeyError, OSError, RuntimeError:
             return None
         return gzip.compress(logical, mtime=0)
     return None

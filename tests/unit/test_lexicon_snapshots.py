@@ -463,6 +463,58 @@ def test_prepare_snapshot_formats() -> None:
     )
 
 
+def test_prepare_snapshot_zip_cmudict_enforces_size_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CMUdict zip members are streamed with a hard decompression limit."""
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w") as archive:
+        archive.writestr("cmudict/cmudict", b"123456")
+    payload = zip_buffer.getvalue()
+    entry = {"remote_compression": "zip-cmudict", "compression": "gzip"}
+    monkeypatch.setattr(importer, "MAX_DECOMPRESSED_BYTES", 5)
+    assert lexicon_updates._prepare_snapshot(entry, payload) is None
+    monkeypatch.setattr(importer, "MAX_DECOMPRESSED_BYTES", 6)
+    prepared = lexicon_updates._prepare_snapshot(entry, payload)
+    assert prepared is not None and gzip.decompress(prepared) == b"123456"
+
+
+def test_oversized_zip_cmudict_update_keeps_previous_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    temp_db: Path,
+) -> None:
+    """An oversized zip update fails before replacing the active snapshot."""
+    root = tmp_path / "bundle"
+    bundled = gzip.compress(b"BASE B EY1 S\n", mtime=0)
+    entry = _entry(
+        "CMUdict",
+        "en/cmudict.txt.gz",
+        bundled,
+        b"BASE B EY1 S\n",
+        remote_compression="zip-cmudict",
+        update_url="https://example.test/cmudict.zip",
+        remote_key="base-key",
+    )
+    _write_bundle(root, {"en": entry}, {"en": bundled})
+    monkeypatch.setattr(importer, "BUNDLED_DATA_DIR", root)
+    old_override = gzip.compress(b"OLD OW1 L D\n", mtime=0)
+    assert importer.save_snapshot_override("en", old_override, "old-key") is True
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w") as archive:
+        archive.writestr("cmudict/cmudict", b"X" * 1024)
+    monkeypatch.setattr(
+        importer, "_download_bytes", lambda *_a, **_k: zip_buffer.getvalue()
+    )
+    monkeypatch.setattr(importer, "MAX_DECOMPRESSED_BYTES", 128)
+    assert lexicon_updates._apply_one("en", {"remote_key": "new-key"}, entry) is False
+    assert importer._load_dataset_raw("en") == old_override
+    assert importer.snapshot_update_key("en") == "old-key"
+    meta = importer._active_snapshot_meta("en")
+    assert meta is not None
+    assert meta["source"] == "update"
+
+
 def test_update_available_lexicon_applies_download_and_reimports(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -85,3 +85,8 @@ SPDX-License-Identifier = "CC-BY-SA-3.0"
 path = ["bundled_data/en/**"]
 SPDX-FileCopyrightText = "Copyright (C) 1993-2008 Carnegie Mellon University. All rights reserved."
 SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = ["static/vendor/html2canvas/**"]
+SPDX-FileCopyrightText = "Copyright (c) 2012 Niklas von Hertzen"
+SPDX-License-Identifier = "MIT"

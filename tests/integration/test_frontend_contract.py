@@ -3,6 +3,7 @@
 
 """Regression checks for frontend error handling in the inline application script."""
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -64,6 +65,19 @@ def test_history_pin_reports_api_error() -> None:
     section = _section("function pinHistory(", "function exportHistoryImage(")
     assert 'resp.status === "ok"' in section
     assert "showToast(" in section
+
+
+def test_tool_status_renders_model_names_as_plain_text() -> None:
+    """Unknown model tool names stay text and known labels remain localized."""
+    section = _section("if (data.last_tool) {", "data.current_detail_step === 3 &&")
+    assert "innerHTML" not in section
+    assert 'document.createElement("span")' in section
+    assert 'label.className = "tool-label"' in section
+    assert "label.textContent = String(toolLabel)" in section
+    assert "result.textContent = String(data.last_tool_result)" in section
+    assert "Object.prototype.hasOwnProperty.call(" in section
+    for key in ("search_words", "modify", "submit", "_thinking"):
+        assert f"{key}: t(" in section
 
 
 def test_export_image_reports_blob_failure() -> None:
@@ -163,7 +177,7 @@ def test_socket_io_authenticates_with_csrf_token() -> None:
 
 
 def test_frontend_google_fonts_are_local_and_domestic_cdns_remain() -> None:
-    """Blocked Google Fonts are bundled locally; working CDNs stay remote."""
+    """Blocked Google Fonts are local; other working CDNs stay remote."""
     assert "https://fonts.googleapis.com" not in HTML
     assert "https://fonts.gstatic.com" not in HTML
     assert '<link rel="stylesheet" href="/static/fonts.css" />' in HTML
@@ -182,7 +196,7 @@ def test_frontend_google_fonts_are_local_and_domestic_cdns_remain() -> None:
     )
     assert (
         "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"
-        in HTML
+        not in HTML
     )
     for name in (
         "socket.io.min.js",
@@ -192,8 +206,10 @@ def test_frontend_google_fonts_are_local_and_domestic_cdns_remain() -> None:
     ):
         assert f"/static/vendor/{name}" not in HTML
         assert not (ROOT / "static" / "vendor" / name).exists()
-        # Local copies of working CDN assets are intentionally not bundled.
-        assert not (ROOT / "static" / "vendor").exists()
+    # Only the offline-required html2canvas copy is vendored.
+    assert sorted(path.name for path in (ROOT / "static" / "vendor").iterdir()) == [
+        "html2canvas"
+    ]
 
     fonts_css = (ROOT / "static" / "fonts.css").read_text(encoding="utf-8")
     assert (
@@ -215,6 +231,28 @@ def test_frontend_google_fonts_are_local_and_domestic_cdns_remain() -> None:
             encoding="utf-8"
         )
         assert holder in license_text
+
+
+def test_html2canvas_is_vendored_with_license() -> None:
+    """Image export uses a pinned local html2canvas 1.4.1 with license metadata."""
+    assert (
+        '<script src="/static/vendor/html2canvas/html2canvas.min.js"></script>' in HTML
+    )
+    assert "cdnjs.cloudflare.com/ajax/libs/html2canvas" not in HTML
+    vendor = ROOT / "static" / "vendor" / "html2canvas"
+    script = (vendor / "html2canvas.min.js").read_bytes()
+    assert b"html2canvas 1.4.1" in script[:200]
+    assert b"Released under MIT License" in script[:200]
+    normalized = script.replace(b"\r\n", b"\n")
+    assert (
+        hashlib.sha256(normalized).hexdigest()
+        == "e87e550794322e574a1fda0c1549a3c70dae5a93d9113417a429016838eab8cb"
+    )
+    license_text = (vendor / "LICENSE").read_text(encoding="utf-8")
+    assert "Copyright (c) 2012 Niklas von Hertzen" in license_text
+    assert "Permission is hereby granted" in license_text
+    reuse = (ROOT / "REUSE.toml").read_text(encoding="utf-8")
+    assert 'path = ["static/vendor/html2canvas/**"]' in reuse
 
 
 def test_context_capacity_is_configurable_in_settings() -> None:
