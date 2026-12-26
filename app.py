@@ -71,6 +71,10 @@ _templates_lock = threading.RLock()
 #: Lock protecting per-session job/state dictionaries.
 _session_lock = threading.RLock()
 
+#: Lock serializing activity checks with their state reservations so that
+#: generation, lexicon updates, and self-update installs cannot both start.
+_activity_lock = threading.RLock()
+
 #: Exact local hostnames accepted in the Host header and Socket.IO Origin.
 _ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
@@ -622,53 +626,54 @@ def api_lexicon_update() -> Any:
     """Start updating available lexicon snapshots from their upstream sources."""
     if not _require_csrf():
         return jsonify({"status": "error", "message": "Missing security token"}), 403
-    if _vocab_importing:
-        return jsonify(
-            {"status": "error", "message": "Vocabulary import is still in progress"}
-        ), 409
-    if _self_update_busy():
-        return jsonify(
-            {
-                "status": "error",
-                "message": "Cannot update vocabulary while a software update is in progress",
-            }
-        ), 409
-    with _session_lock:
-        if _active_jobs:
+    with _activity_lock:
+        if _vocab_importing:
+            return jsonify(
+                {"status": "error", "message": "Vocabulary import is still in progress"}
+            ), 409
+        if _self_update_busy():
             return jsonify(
                 {
                     "status": "error",
-                    "message": "Cannot update vocabulary while generation is in progress",
+                    "message": "Cannot update vocabulary while a software update is in progress",
                 }
             ), 409
-    from src.knowledge import lexicon_updates
+        with _session_lock:
+            if _active_jobs:
+                return jsonify(
+                    {
+                        "status": "error",
+                        "message": "Cannot update vocabulary while generation is in progress",
+                    }
+                ), 409
+        from src.knowledge import lexicon_updates
 
-    before = lexicon_updates.lexicon_update_status()
-    if before["updating"]:
-        return jsonify(
-            {
-                "status": "error",
-                "message": "Lexicon update is already in progress",
-                "state": before,
-            }
-        ), 409
-    if before["checking"]:
-        return jsonify(
-            {
-                "status": "error",
-                "message": "Lexicon update check is still in progress",
-                "state": before,
-            }
-        ), 409
-    if not before["update_available"]:
-        return jsonify(
-            {
-                "status": "error",
-                "message": "No lexicon updates are available",
-                "state": before,
-            }
-        ), 409
-    payload = lexicon_updates.start_lexicon_update()
+        before = lexicon_updates.lexicon_update_status()
+        if before["updating"]:
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "Lexicon update is already in progress",
+                    "state": before,
+                }
+            ), 409
+        if before["checking"]:
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "Lexicon update check is still in progress",
+                    "state": before,
+                }
+            ), 409
+        if not before["update_available"]:
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "No lexicon updates are available",
+                    "state": before,
+                }
+            ), 409
+        payload = lexicon_updates.start_lexicon_update()
     if not payload["updating"] and payload.get("last_error"):
         return jsonify(
             {
@@ -877,40 +882,41 @@ def api_update_install() -> Any:
                 "message": "Update installation is only available in packaged builds",
             }
         ), 400
-    if _vocabulary_busy():
-        return jsonify(
-            {
-                "status": "error",
-                "message": "Vocabulary is being updated; please wait before installing the app update",
-            }
-        ), 409
-    with _update_install_lock:
-        if _update_install_state["status"] == "needs_confirmation":
+    with _activity_lock:
+        if _vocabulary_busy():
             return jsonify(
                 {
-                    "status": "needs_confirmation",
-                    "progress": 100,
-                    "message": _update_install_state["message"],
-                    "version": _update_install_state["version"],
+                    "status": "error",
+                    "message": "Vocabulary is being updated; please wait before installing the app update",
                 }
             ), 409
-        if _update_install_state["status"] in (
-            "downloading",
-            "installing",
-            "restarting",
-        ):
-            return jsonify(
-                {"status": "error", "message": "An update is already in progress"}
-            ), 409
-        _pending_update_prepared = None
-        _update_install_state.update(
-            {
-                "status": "downloading",
-                "progress": 0,
-                "message": "",
-                "version": "",
-            }
-        )
+        with _update_install_lock:
+            if _update_install_state["status"] == "needs_confirmation":
+                return jsonify(
+                    {
+                        "status": "needs_confirmation",
+                        "progress": 100,
+                        "message": _update_install_state["message"],
+                        "version": _update_install_state["version"],
+                    }
+                ), 409
+            if _update_install_state["status"] in (
+                "downloading",
+                "installing",
+                "restarting",
+            ):
+                return jsonify(
+                    {"status": "error", "message": "An update is already in progress"}
+                ), 409
+            _pending_update_prepared = None
+            _update_install_state.update(
+                {
+                    "status": "downloading",
+                    "progress": 0,
+                    "message": "",
+                    "version": "",
+                }
+            )
     try:
         from src.config import get_config
 
@@ -961,27 +967,31 @@ def api_update_install_confirm() -> Any:
 
     if not _require_csrf():
         return jsonify({"status": "error", "message": "Missing security token"}), 403
-    if _vocabulary_busy():
-        return jsonify(
-            {
-                "status": "error",
-                "message": "Vocabulary is being updated; please wait before installing the app update",
-            }
-        ), 409
-    with _update_install_lock:
-        prepared = _pending_update_prepared
-        if _update_install_state["status"] != "needs_confirmation" or prepared is None:
+    with _activity_lock:
+        if _vocabulary_busy():
             return jsonify(
                 {
                     "status": "error",
-                    "message": "No update is awaiting confirmation",
+                    "message": "Vocabulary is being updated; please wait before installing the app update",
                 }
             ), 409
-        waiting_message = str(_update_install_state["message"])
-        _pending_update_prepared = None
-        _update_install_state.update(
-            {"status": "installing", "progress": 100, "message": ""}
-        )
+        with _update_install_lock:
+            prepared = _pending_update_prepared
+            if (
+                _update_install_state["status"] != "needs_confirmation"
+                or prepared is None
+            ):
+                return jsonify(
+                    {
+                        "status": "error",
+                        "message": "No update is awaiting confirmation",
+                    }
+                ), 409
+            waiting_message = str(_update_install_state["message"])
+            _pending_update_prepared = None
+            _update_install_state.update(
+                {"status": "installing", "progress": 100, "message": ""}
+            )
     worker = threading.Thread(
         target=_finish_update_install, args=(prepared,), daemon=True
     )
@@ -1664,37 +1674,38 @@ def handle_generate(data: Any = None) -> None:
     if not isinstance(data, dict):
         emit("error", {"message": "Invalid request payload"})
         return
-    if _vocabulary_busy():
-        emit(
-            "error",
-            {"message": "Vocabulary is being updated; please wait and try again"},
-        )
-        return
-
-    topic = str(data.get("topic", ""))
-    template_key = str(data.get("template_key", ""))
-    session_id = request.sid  # type: ignore[attr-defined]  # socketio
-
-    if not topic or not template_key:
-        emit("error", {"message": "Topic and template must not be empty"})
-        return
-
-    logger.info(
-        "generate started session=%s template=%s topic=%r",
-        session_id,
-        template_key,
-        topic,
-    )
-    pipeline = PoetryPipeline()
-    with _session_lock:
-        if session_id in _active_jobs:
-            emit("error", {"message": "A generation is already in progress"})
+    with _activity_lock:
+        if _vocabulary_busy():
+            emit(
+                "error",
+                {"message": "Vocabulary is being updated; please wait and try again"},
+            )
             return
-        job_token = object()
-        _active_jobs[session_id] = job_token
-        pause_event = threading.Event()
-        _pause_events[session_id] = pause_event
-        _active_states[session_id] = {"paused": False}
+
+        topic = str(data.get("topic", ""))
+        template_key = str(data.get("template_key", ""))
+        session_id = request.sid  # type: ignore[attr-defined]  # socketio
+
+        if not topic or not template_key:
+            emit("error", {"message": "Topic and template must not be empty"})
+            return
+
+        logger.info(
+            "generate started session=%s template=%s topic=%r",
+            session_id,
+            template_key,
+            topic,
+        )
+        pipeline = PoetryPipeline()
+        with _session_lock:
+            if session_id in _active_jobs:
+                emit("error", {"message": "A generation is already in progress"})
+                return
+            job_token = object()
+            _active_jobs[session_id] = job_token
+            pause_event = threading.Event()
+            _pause_events[session_id] = pause_event
+            _active_states[session_id] = {"paused": False}
 
     def _job_is_current() -> bool:
         """Return whether this thread still owns the session job."""
@@ -1883,27 +1894,28 @@ def handle_manual_edit(data: Any = None) -> None:
 def handle_resume_generation() -> None:
     """Resume a paused generation from the edited pipeline state."""
     session_id = request.sid  # type: ignore[attr-defined]
-    if _vocabulary_busy():
-        emit(
-            "error",
-            {"message": "Vocabulary is being updated; please wait and try again"},
-        )
-        return
-    with _session_lock:
-        if session_id in _active_jobs:
-            emit("error", {"message": "A generation is already in progress"})
+    with _activity_lock:
+        if _vocabulary_busy():
+            emit(
+                "error",
+                {"message": "Vocabulary is being updated; please wait and try again"},
+            )
             return
-        entry = _active_states.get(session_id, {})
-        state = entry.get("pipeline_state")
-        if state is None or not entry.get("paused"):
-            emit("error", {"message": "No paused generation to resume"})
-            return
-        job_token = object()
-        _active_jobs[session_id] = job_token
-        event = threading.Event()
-        _pause_events[session_id] = event
-        entry["paused"] = False
-        _active_states[session_id] = entry
+        with _session_lock:
+            if session_id in _active_jobs:
+                emit("error", {"message": "A generation is already in progress"})
+                return
+            entry = _active_states.get(session_id, {})
+            state = entry.get("pipeline_state")
+            if state is None or not entry.get("paused"):
+                emit("error", {"message": "No paused generation to resume"})
+                return
+            job_token = object()
+            _active_jobs[session_id] = job_token
+            event = threading.Event()
+            _pause_events[session_id] = event
+            entry["paused"] = False
+            _active_states[session_id] = entry
     from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
 
     pipeline = PoetryPipeline()
@@ -1984,38 +1996,39 @@ def handle_feedback(data: Any = None) -> None:
     if not isinstance(data, dict):
         emit("error", {"message": "Invalid request payload"})
         return
-    if _vocabulary_busy():
-        emit(
-            "error",
-            {"message": "Vocabulary is being updated; please wait and try again"},
-        )
-        return
-
-    from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
-
-    feedback = str(data.get("feedback", ""))
-    session_id = request.sid  # type: ignore[attr-defined]  # socketio
-
-    with _session_lock:
-        if session_id in _active_jobs:
-            emit("error", {"message": "A generation is already in progress"})
-            return
-        session_data = _active_states.get(session_id, {})
-        pipeline_state = session_data.get("pipeline_state")
-        if pipeline_state is None:
+    with _activity_lock:
+        if _vocabulary_busy():
             emit(
                 "error",
-                {"message": "No active generation session; generate a poem first"},
+                {"message": "Vocabulary is being updated; please wait and try again"},
             )
             return
-        job_token = object()
-        _active_jobs[session_id] = job_token
-        pause_event = threading.Event()
-        _pause_events[session_id] = pause_event
-        _active_states[session_id] = {
-            "pipeline_state": pipeline_state,
-            "paused": False,
-        }
+
+        from src.pipeline.pipeline import GenerationPaused, PoetryPipeline
+
+        feedback = str(data.get("feedback", ""))
+        session_id = request.sid  # type: ignore[attr-defined]  # socketio
+
+        with _session_lock:
+            if session_id in _active_jobs:
+                emit("error", {"message": "A generation is already in progress"})
+                return
+            session_data = _active_states.get(session_id, {})
+            pipeline_state = session_data.get("pipeline_state")
+            if pipeline_state is None:
+                emit(
+                    "error",
+                    {"message": "No active generation session; generate a poem first"},
+                )
+                return
+            job_token = object()
+            _active_jobs[session_id] = job_token
+            pause_event = threading.Event()
+            _pause_events[session_id] = pause_event
+            _active_states[session_id] = {
+                "pipeline_state": pipeline_state,
+                "paused": False,
+            }
 
     pipeline = PoetryPipeline()
 
@@ -2149,38 +2162,39 @@ def handle_generate_sequence(data: Any = None) -> None:
     if not isinstance(data, dict):
         emit("error", {"message": "Invalid request payload"})
         return
-    if _vocabulary_busy():
-        emit(
-            "error",
-            {"message": "Vocabulary is being updated; please wait and try again"},
-        )
-        return
-
-    topic = str(data.get("topic", ""))
-    session_id = request.sid  # type: ignore[attr-defined]  # socketio
-
-    if not topic:
-        emit("error", {"message": "Sequence topic must not be empty"})
-        return
-
-    template_keys: list[str] | None = None
-    if "template_keys" in data:
-        raw = data.get("template_keys")
-        if not isinstance(raw, list) or not raw:
-            emit("error", {"message": "Select a meter for each poem"})
+    with _activity_lock:
+        if _vocabulary_busy():
+            emit(
+                "error",
+                {"message": "Vocabulary is being updated; please wait and try again"},
+            )
             return
-        template_keys = [str(item) for item in raw]
 
-    logger.info("generate_sequence started session=%s topic=%r", session_id, topic)
-    pipeline = PoemSequencePipeline()
-    with _session_lock:
-        if session_id in _active_jobs:
-            emit("error", {"message": "A generation is already in progress"})
+        topic = str(data.get("topic", ""))
+        session_id = request.sid  # type: ignore[attr-defined]  # socketio
+
+        if not topic:
+            emit("error", {"message": "Sequence topic must not be empty"})
             return
-        job_token = object()
-        _active_jobs[session_id] = job_token
-        cancel_event = threading.Event()
-        _sequence_cancel_events[session_id] = cancel_event
+
+        template_keys: list[str] | None = None
+        if "template_keys" in data:
+            raw = data.get("template_keys")
+            if not isinstance(raw, list) or not raw:
+                emit("error", {"message": "Select a meter for each poem"})
+                return
+            template_keys = [str(item) for item in raw]
+
+        logger.info("generate_sequence started session=%s topic=%r", session_id, topic)
+        pipeline = PoemSequencePipeline()
+        with _session_lock:
+            if session_id in _active_jobs:
+                emit("error", {"message": "A generation is already in progress"})
+                return
+            job_token = object()
+            _active_jobs[session_id] = job_token
+            cancel_event = threading.Event()
+            _sequence_cancel_events[session_id] = cancel_event
 
     def _job_is_current() -> bool:
         """Return whether this thread still owns the sequence job."""
@@ -2895,19 +2909,30 @@ def handle_edit_template(data: Any = None) -> None:
         return
 
     job_key = f"template:{session_id}"
-    with _session_lock:
-        if job_key in _active_jobs:
+    with _activity_lock:
+        if _vocabulary_busy():
             socketio.emit(
                 "template_ai_done",
                 {
                     "status": "error",
-                    "message": "Template AI is already in progress",
+                    "message": "Vocabulary is being updated; please wait and try again",
                 },
                 to=session_id,
             )
             return
-        job_token = object()
-        _active_jobs[job_key] = job_token
+        with _session_lock:
+            if job_key in _active_jobs:
+                socketio.emit(
+                    "template_ai_done",
+                    {
+                        "status": "error",
+                        "message": "Template AI is already in progress",
+                    },
+                    to=session_id,
+                )
+                return
+            job_token = object()
+            _active_jobs[job_key] = job_token
 
     logger.info("edit_template started session=%s prompt=%r", session_id, prompt)
 
