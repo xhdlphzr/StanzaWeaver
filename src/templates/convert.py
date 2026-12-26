@@ -513,6 +513,15 @@ def convert_template(
     except TypeError, ValueError:
         raw_lines = 4
     lines = max(1, min(raw_lines, _MAX_LINES))
+    raw_counts = list(source_dict.get("syllables_per_line", []) or [])
+    if not raw_counts or any(
+        not isinstance(item, int) or isinstance(item, bool)
+        for item in raw_counts[:lines]
+    ):
+        return {}, (
+            "This template uses variable or unrestricted syllable counts; "
+            "custom templates require fixed syllable counts per line"
+        )
     syllables = _normalize_syllables(source_dict, lines)
     source_tables = _source_tables(source_dict, lines, syllables)
     source_has_constraints = any(
