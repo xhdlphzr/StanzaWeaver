@@ -544,6 +544,18 @@ def convert_template(
             ]
         )
 
+    target_has_constraints = any(
+        str(value or "").strip()
+        for table in alternatives
+        for row in table
+        for cell in row
+        for value in (
+            cell.get("attributes", {}).values()
+            if isinstance(cell.get("attributes"), dict)
+            else {}
+        )
+    )
+
     raw_scheme = str(source_dict.get("rhyme_scheme", "") or "")
     rhyme_scheme, scheme_error = normalize_rhyme_scheme(raw_scheme, lines)
     if scheme_error:
@@ -581,7 +593,7 @@ def convert_template(
         custom_code,
         structural_rules,
         rule_note,
-        source_has_constraints,
+        target_has_constraints,
     )
     dropped_rules = [str(rule) for rule in (source_dict.get("special_rules") or [])]
     if structural_drop_reason:
