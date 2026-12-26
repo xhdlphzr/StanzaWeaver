@@ -2468,6 +2468,7 @@
               topic: topic,
               template_name: tmplName,
               poem: poemText,
+              centered: data.centered !== false,
             }),
           });
         }
@@ -3248,6 +3249,22 @@
           });
       }
 
+      function historyItemCentered(item) {
+        if (item && typeof item.centered === "boolean") return item.centered;
+        var templateName = String((item && item.template_name) || "");
+        if (templateName && Array.isArray(TEMPLATES)) {
+          for (var i = 0; i < TEMPLATES.length; i++) {
+            if (
+              templateDisplayName(TEMPLATES[i]) === templateName ||
+              templateLocalizedName(TEMPLATES[i]) === templateName
+            ) {
+              return TEMPLATES[i].centered !== false;
+            }
+          }
+        }
+        return true;
+      }
+
       function exportHistoryImage(item) {
         if (typeof html2canvas !== "function") {
           showToast(t("toast.error_default"), "error");
@@ -3284,7 +3301,8 @@
           lines.length > 1
             ? lines[0].trim()
             : String(item.topic || "").trim();
-        renderPoemContent(display, title, poemText, lines, true, true);
+        var centered = historyItemCentered(item);
+        renderPoemContent(display, title, poemText, lines, centered, true);
         document.body.appendChild(clone);
 
         const fontsReady =
