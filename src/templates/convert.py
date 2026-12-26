@@ -524,17 +524,6 @@ def convert_template(
         )
     syllables = _normalize_syllables(source_dict, lines)
     source_tables = _source_tables(source_dict, lines, syllables)
-    source_has_constraints = any(
-        str(value or "").strip()
-        for table in source_tables
-        for row in table
-        for cell in row
-        for value in (
-            cell.get("attributes", {}).values()
-            if isinstance(cell.get("attributes"), dict)
-            else {}
-        )
-    )
     alternatives: list[list[list[dict[str, Any]]]] = []
     for table in source_tables:
         alternatives.append(

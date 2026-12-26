@@ -154,13 +154,21 @@ def test_history_update_endpoint_and_legacy_inference(
     """Update records with CSRF/id checks and infer legacy localized names."""
     assert client.post("/api/history/update", json={}).status_code == 403
     headers = _csrf()
-    assert client.post("/api/history/update", data="x", headers=headers).status_code == 400
-    assert client.post(
-        "/api/history/update", json={"id": "bad"}, headers=headers
-    ).status_code == 400
-    assert client.post(
-        "/api/history/update", json={"id": 9999, "poem": "x"}, headers=headers
-    ).status_code == 404
+    assert (
+        client.post("/api/history/update", data="x", headers=headers).status_code == 400
+    )
+    assert (
+        client.post(
+            "/api/history/update", json={"id": "bad"}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/history/update", json={"id": 9999, "poem": "x"}, headers=headers
+        ).status_code
+        == 404
+    )
     record_id = _insert(isolated_history, "主题", "旧诗句")
     response = client.post(
         "/api/history/update",
@@ -172,7 +180,6 @@ def test_history_update_endpoint_and_legacy_inference(
     rows = client.get("/api/history").get_json()
     assert rows[0]["poem"] == "新诗句"
     assert rows[0]["centered"] is False
-    _insert(isolated_history, "旧", "旧诗", template_name="相见欢（汉语）") if False else None
     conn = sqlite3.connect(str(isolated_history))
     conn.execute(
         "INSERT INTO history (topic, template_name, poem) VALUES (?, ?, ?)",
@@ -193,15 +200,20 @@ def test_history_update_endpoint_and_legacy_inference(
         templates_module.list_dicts = original
 
 
-
-def test_history_update_database_error_and_fallback_empty(client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import sqlite3
+def test_history_update_database_error_and_fallback_empty(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Legacy inference tolerates missing files and history updates surface errors."""
     from app import _infer_history_centered
 
     assert _infer_history_centered("") is True
     monkeypatch.setattr(app_module, "_I18N_DIR", tmp_path)
     assert _infer_history_centered("none") is True
-    monkeypatch.setattr(sqlite3, "connect", lambda *_a, **_k: (_ for _ in ()).throw(sqlite3.OperationalError("locked")))
+    monkeypatch.setattr(
+        sqlite3,
+        "connect",
+        lambda *_a, **_k: (_ for _ in ()).throw(sqlite3.OperationalError("locked")),
+    )
     response = client.post(
         "/api/history/update",
         json={"id": 1, "poem": "x"},

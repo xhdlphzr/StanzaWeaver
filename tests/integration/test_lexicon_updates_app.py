@@ -228,7 +228,8 @@ def test_vocabulary_busy_blocks_generation_handlers(
     app_module.handle_generate({"topic": "t", "template_key": "zh_wujue"})
     app_module.handle_feedback({"feedback": "more"})
     app_module.handle_generate_sequence({"topic": "t"})
-    assert [event for event, _payload in calls] == ["error", "error", "error"]
+    app_module.handle_resume_generation()
+    assert [event for event, _payload in calls] == ["error", "error", "error", "error"]
     assert all("Vocabulary is being updated" in str(payload) for _, payload in calls)
 
 

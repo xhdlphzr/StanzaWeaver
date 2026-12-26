@@ -329,6 +329,10 @@ class MeterValidator:
                 refrain).
             all_syllables: One variant list per line (VariantList).
             language: Language code.
+            constraints: Per-position constraint table, when validating a
+                single constraint set.
+            alternatives: Alternative per-position constraint tables; a
+                combination must satisfy one complete table.
 
         Returns:
             Error list; empty when a valid combination exists.
@@ -375,8 +379,10 @@ class MeterValidator:
             ):
                 if constraint_error is None:
                     constraint_error = [
-                        "No single pronunciation variant satisfies both the "
-                        "positional constraints and the full meter rules"
+                        (
+                            "No single pronunciation variant satisfies both the "
+                            "positional constraints and the full meter rules"
+                        )
                     ]
                 if tried >= MAX_FULL_COMBOS:
                     break

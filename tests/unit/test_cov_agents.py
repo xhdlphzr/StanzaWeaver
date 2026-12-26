@@ -1991,8 +1991,5 @@ def test_submit_poem_non_list_rejected_in_refine_and_draft() -> None:
             ],
         },
     ]
-    draft, _title2, _punct2, _text = writer2.generate_draft(
-        "主题", template, []
-    )
+    draft, _title2, _punct2, _text = writer2.generate_draft("主题", template, [])
     assert draft
-

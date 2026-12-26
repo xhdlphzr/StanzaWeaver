@@ -431,7 +431,9 @@ class WriterAI:
                     else:
                         candidate_title = str(args.get("title", "")).strip()
                         provided = args.get("poem")
-                        invalid_poem = provided is not None and not isinstance(provided, list)
+                        invalid_poem = provided is not None and not isinstance(
+                            provided, list
+                        )
                         if isinstance(provided, list) and provided:
                             candidate_poem = [str(ln).strip() for ln in provided]
                         else:
@@ -735,7 +737,9 @@ class WriterAI:
                     candidate_title = current_title
                     candidate_punctuation = list(current_punctuation)
                     provided = args.get("poem")
-                    invalid_poem = provided is not None and not isinstance(provided, list)
+                    invalid_poem = provided is not None and not isinstance(
+                        provided, list
+                    )
                     if isinstance(provided, list) and provided:
                         candidate_poem = [str(ln).strip() for ln in provided]
                     new_title = str(args.get("title", "")).strip()

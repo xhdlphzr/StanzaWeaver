@@ -1,6 +1,13 @@
 # Copyright (c) 2026 xhdlphzr
 # SPDX-License-Identifier: MIT
 
+"""Regression tests for joint variant validation, logging, and F-020 boundaries."""
+
+import logging
+from pathlib import Path
+
+import pytest
+
 from src.models.syllable import Syllable
 from src.prosody import meter_validator
 from src.prosody.meter_validator import MeterValidator
@@ -24,14 +31,27 @@ class _Template:
         return []
 
 
-def test_variant_consistency_alternatives_search(monkeypatch: object) -> None:
+def test_variant_consistency_alternatives_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Alternative tables only accept a combination satisfying one whole table."""
     validator = MeterValidator()
     p, z = _cell("平"), _cell("仄")
     tables = [[[p], [z]], [[z], [p]]]
     variants = [[[_syl("仄")], [_syl("平")]], [[_syl("仄")], [_syl("平")]]]
-    assert validator._validate_full_variants(_Template(), ["a", "b"], variants, "zh", alternatives=tables) == []
+    assert (
+        validator._validate_full_variants(
+            _Template(), ["a", "b"], variants, "zh", alternatives=tables
+        )
+        == []
+    )
     monkeypatch.setattr(meter_validator, "MAX_FULL_COMBOS", 1)
-    assert validator._validate_full_variants(_Template(), ["a", "b"], variants, "zh", alternatives=tables) != []
+    assert (
+        validator._validate_full_variants(
+            _Template(), ["a", "b"], variants, "zh", alternatives=tables
+        )
+        != []
+    )
 
 
 def test_variant_filters_fall_back_and_cover_second_inconsistent_combo() -> None:
@@ -40,26 +60,35 @@ def test_variant_filters_fall_back_and_cover_second_inconsistent_combo() -> None
     p, z = _cell("平"), _cell("仄")
     # Constraints filter has no match: the original variant list is kept.
     variants = [[[_syl("仄")]]]
-    assert validator._validate_full_variants(
-        _Template(), ["a"], variants, "zh", constraints=[[p]]
-    ) == []
+    assert (
+        validator._validate_full_variants(
+            _Template(), ["a"], variants, "zh", constraints=[[p]]
+        )
+        == []
+    )
     # Alternatives filter has no match for a line beyond the table length.
     two_lines = [[[_syl("仄")]], [[_syl("仄")]]]
-    assert validator._validate_full_variants(
-        _Template(), ["a", "b"], two_lines, "zh", alternatives=[[[p]]]
-    ) != []
+    assert (
+        validator._validate_full_variants(
+            _Template(), ["a", "b"], two_lines, "zh", alternatives=[[[p]]]
+        )
+        != []
+    )
     # Three lines: first two combos are inconsistent, third matches table 2.
     three = [[[_syl("仄")], [_syl("平")]]] * 3
     tables = [[[p], [z], [p]], [[z], [p], [z]]]
-    assert validator._validate_full_variants(
-        _Template(), ["a", "b", "c"], three, "zh", alternatives=tables
-    ) == []
+    assert (
+        validator._validate_full_variants(
+            _Template(), ["a", "b", "c"], three, "zh", alternatives=tables
+        )
+        == []
+    )
 
 
-def test_setup_logging_success_debug_branch(tmp_path: object, monkeypatch: object) -> None:
+def test_setup_logging_success_debug_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Cover the successful logging initialization branch with mock permissions."""
-    import logging
-    from pathlib import Path
     from src import logging_setup
 
     root = logging.getLogger()

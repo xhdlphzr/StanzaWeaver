@@ -2364,6 +2364,7 @@ def _build_custom_template_code(
             skeleton / three-ping-tails / isolated-ping).
         rule_note: User-written template rule description (given to the
             writer AI as a prompt).
+        centered: Whether custom poems are displayed centered by default.
 
     Returns:
         Source text that can be written directly to
@@ -2533,6 +2534,7 @@ def _create_custom_template(
         structural_rules: Materialized structural rules (optional).
         rule_note: User-written template rule description (optional; prompt
             for the writer AI).
+        centered: Whether custom poems are displayed centered by default.
 
     Returns:
         (HTTP status code, response payload); success includes the key.
@@ -3121,6 +3123,7 @@ def _infer_history_centered(template_name: str) -> bool:
         return True
     try:
         import yaml
+
         from src.templates import list_dicts
 
         dictionaries = []
@@ -3133,13 +3136,28 @@ def _infer_history_centered(template_name: str) -> bool:
             key = str(item.get("key", ""))
             names = {str(item.get("name", ""))}
             for data in dictionaries:
-                translated = str((data.get("template_names") or {}).get(key) or item.get("name", ""))
-                lang_label = str((data.get("template_modal") or {}).get("lang_" + str(item.get("language", "")), item.get("language", "")))
-                fmt = str((data.get("template") or {}).get("name_format", "{name} · {lang}"))
-                names.update((translated, fmt.format(name=translated, lang=lang_label), fmt.format(name=item.get("name", ""), lang=lang_label)))
+                translated = str(
+                    (data.get("template_names") or {}).get(key) or item.get("name", "")
+                )
+                lang_label = str(
+                    (data.get("template_modal") or {}).get(
+                        "lang_" + str(item.get("language", "")),
+                        item.get("language", ""),
+                    )
+                )
+                fmt = str(
+                    (data.get("template") or {}).get("name_format", "{name} · {lang}")
+                )
+                names.update(
+                    (
+                        translated,
+                        fmt.format(name=translated, lang=lang_label),
+                        fmt.format(name=item.get("name", ""), lang=lang_label),
+                    )
+                )
             if template_name in names:
                 return bool(item.get("centered", True))
-    except Exception:
+    except Exception:  # noqa: BLE001 - legacy inference must never break history reads
         return True
     return True
 

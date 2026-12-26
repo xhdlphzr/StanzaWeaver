@@ -1243,7 +1243,6 @@ def test_template_tool_rejects_stale_rhyme_scheme() -> None:
     assert "error" in result
 
 
-
 def test_template_tool_allows_matching_rhyme_after_line_change() -> None:
     """A matching scheme still validates after changing the line count."""
     draft = tools.TemplateDraft(language="zh", lines=4)
