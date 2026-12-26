@@ -826,6 +826,7 @@
       let LEXICON_UPDATING = false;
       let lastPoem = [];
       let lastFormatted = "";
+      let ACTIVE_TEMPLATE_KEY = "";
       let currentStep = "";
       let TEMPLATES = [];
       var manageDragKey = null;
@@ -1775,10 +1776,11 @@
           return;
         }
 
-        isGenerating = true;
-        isSequenceGenerating = false;
-        isPaused = false;
-        lastTitle = "";
+          isGenerating = true;
+          isSequenceGenerating = false;
+          isPaused = false;
+          lastTitle = "";
+          ACTIVE_TEMPLATE_KEY = templateKey;
         lastPoem = [];
         lastFormatted = "";
         applyButtonStates();
@@ -2060,6 +2062,10 @@
         return !entry || entry.centered !== false;
       }
 
+      function activeTemplateKey() {
+        return ACTIVE_TEMPLATE_KEY || getSelectedTemplate();
+      }
+
       function applyRoundSnapshot(round) {
         if (isGenerating && !isPaused) {
           showToast(t("steps.pause_before_apply"), "warning");
@@ -2073,7 +2079,7 @@
           lastTitle,
           "",
           round.poem,
-          templateCentered(getSelectedTemplate()),
+          templateCentered(activeTemplateKey()),
           true,
         );
         socket.emit("manual_edit", {
@@ -3407,7 +3413,7 @@
       }
 
       function validatePoemDraft() {
-        const key = getSelectedTemplate();
+        const key = activeTemplateKey();
         const lines = document
           .getElementById("poem-editor-lines")
           .value.split("\n")
