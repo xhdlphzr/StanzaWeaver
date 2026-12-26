@@ -611,16 +611,12 @@ def test_execute_set_from_template_auto_fallback_value() -> None:
 
 
 def test_execute_set_from_template_interval_and_free() -> None:
-    """A range takes the midpoint; free source templates stay unconstrained."""
+    """Variable or unrestricted syllable counts cannot be converted faithfully."""
     draft = tools.TemplateDraft(language="zh", lines=1)
     draft.normalize()
     result = tools.execute_set_from_template(draft, {"template_key": "fr_rondeau"})
-    assert result["status"] == "ok"
-    assert draft.lines == 15
-    assert draft.syllables_per_line == [9] * 15
-    assert all(
-        value == "" for table in draft.alternatives for row in table for value in row
-    )
+    assert "error" in result
+    assert draft.lines == 1
 
 
 def test_execute_set_from_template_errors() -> None:

@@ -252,13 +252,13 @@ def test_pause_transition_prevents_duplicate_resume_and_pause_submits() -> None:
         "if (!isGenerating || pauseTransitioning || isSequenceGenerating) return;"
         in HTML
     )
-    assert "pause.disabled = pauseTransitioning;" in HTML
+    assert "pause.disabled = pauseTransitioning || busy;" in HTML
 
 
 def test_refine_snapshots_use_template_centering_and_manual_status() -> None:
     """Applying a round honors template alignment and renders manual rounds local."""
     assert "function templateCentered(" in HTML
-    assert "templateCentered(getSelectedTemplate())" in HTML
+    assert "templateCentered(activeTemplateKey())" in HTML
     assert 'round.status === "manual"\n            ? "success"' in HTML
     assert '? t("steps.manual_edit_label")\n            : round.content' in HTML
 
@@ -269,7 +269,7 @@ def test_unsigned_prompt_keeps_confirmation_state_across_modal_render() -> None:
     assert "if (!keepConfirmation) UPDATE_NEEDS_CONFIRM = false;" in HTML
     assert "renderUpdateInfo(UPDATE_INFO, true)" in HTML
     updates = _section("function checkUpdates(silent)", "function initUpdateUI()")
-    assert "if (UPDATE_NEEDS_CONFIRM) return;" in updates
+    assert "if (UPDATE_NEEDS_CONFIRM || UPDATE_POLLING) return;" in updates
 
 
 def test_cancel_before_reinstall_is_serialized() -> None:
