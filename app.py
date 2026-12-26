@@ -1334,6 +1334,7 @@ def _template_source_code(base_key: str, template: Any) -> str:
                 rhyme_distinct=bool(data.get("rhyme_distinct", False)),
                 structural_rules=data.get("structural_rules"),
                 rule_note=str(data.get("rule_note", "")),
+                centered=bool(data.get("centered", True)),
             )
         except Exception as e:  # noqa: BLE001 - source rebuild: AI reference only
             logger.warning(
@@ -2340,6 +2341,7 @@ def _build_custom_template_code(
     rhyme_distinct: bool = False,
     structural_rules: dict[str, Any] | None = None,
     rule_note: str = "",
+    centered: bool = True,
 ) -> str:
     """Generate Python source for a custom template (written to disk).
 
@@ -2435,6 +2437,7 @@ def _build_custom_template_code(
         f"    syllables_per_line = {syllables_per_line}\n"
         f"    rhyme_scheme = {json.dumps(rhyme_scheme, ensure_ascii=False)}\n"
         f"    rhyme_distinct = {rhyme_distinct!r}\n"
+        f"    centered = {centered!r}\n"
         f"    custom_code = {json.dumps(custom_code, ensure_ascii=False)}\n"
         f"    structural_rules = {structural_rules!r}\n"
         f"    rule_note = {json.dumps(rule_note, ensure_ascii=False)}\n"
@@ -2514,6 +2517,7 @@ def _create_custom_template(
     rhyme_distinct: bool = False,
     structural_rules: dict[str, Any] | None = None,
     rule_note: str = "",
+    centered: bool = True,
 ) -> tuple[int, dict[str, Any]]:
     """Persist a custom template and hot-register it.
 
@@ -2618,6 +2622,7 @@ def _create_custom_template(
         rhyme_distinct=rhyme_distinct,
         structural_rules=structural,
         rule_note=rule_note,
+        centered=centered,
     )
 
     try:
@@ -2713,6 +2718,7 @@ def _create_custom_template_from_draft(
             dict(draft.structural_rules) if draft.structural_rules else None
         ),
         rule_note=str(draft.rule_note),
+        centered=bool(getattr(draft, "centered", True)),
     )
 
 
@@ -2831,6 +2837,7 @@ def api_create_custom_template() -> Any:
         rhyme_distinct=rhyme_distinct,
         structural_rules=structural_rules,
         rule_note=rule_note,
+        centered=bool(data.get("centered", True)),
     )
     return jsonify(payload), status
 

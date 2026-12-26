@@ -3694,6 +3694,7 @@
         alternatives: [],
         rhymeScheme: "",
         rhymeDistinct: false,
+        centered: true,
         baseTemplateKey: "",
         mapping: {},
         // Data-driven structural rules carried by conversion (e.g. regulated-verse
@@ -4304,6 +4305,7 @@
         TPL_STATE.rhymeScheme = rhymeScheme.trim()
           ? buildRhymeScheme(parseRhymeScheme(rhymeScheme, lines))
           : "";
+        TPL_STATE.centered = spec.centered !== false;
         document.getElementById("tmpl-rhyme-scheme").value =
           TPL_STATE.rhymeScheme;
         TPL_STATE.rhymeDistinct = !!spec.rhyme_distinct;
@@ -4702,6 +4704,7 @@
       }
 
       function openTemplateModal() {
+        TPL_STATE.centered = true;
         document.getElementById("template-modal").classList.remove("hidden");
         renderBaseTemplateOptions();
         if (!TEMPLATES.length) {
@@ -4797,6 +4800,7 @@
             alternatives: alternatives,
             rhyme_scheme: rhyme_scheme,
             rhyme_distinct: rhyme_distinct,
+            centered: TPL_STATE.centered !== false,
             code: code,
             rule_note: document
               .getElementById("tmpl-rule-note")

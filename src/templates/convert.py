@@ -628,6 +628,7 @@ def convert_template(
         "carried_rules": carried_rules,
         "dropped_rules": dropped_rules,
         "mapped": normalized_mapping,
+        "centered": bool(source_dict.get("centered", True)),
     }
     return spec, None
 
