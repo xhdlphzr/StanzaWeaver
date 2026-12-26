@@ -3228,7 +3228,7 @@ def api_save_history() -> Any:
         hdb = get_history_db_path()
         conn = sqlite3.connect(str(hdb))
         try:
-            conn.execute(
+            cursor = conn.execute(
                 "INSERT INTO history (topic, template_name, poem, centered) "
                 "VALUES (?, ?, ?, ?)",
                 (
@@ -3238,6 +3238,7 @@ def api_save_history() -> Any:
                     int(bool(data.get("centered", True))),
                 ),
             )
+            history_id = int(cursor.lastrowid or 0)
             conn.commit()
         finally:
             conn.close()
@@ -3249,7 +3250,43 @@ def api_save_history() -> Any:
         data.get("template_name", ""),
         data.get("topic", ""),
     )
-    return jsonify({"status": "ok"})
+    return jsonify({"status": "ok", "id": history_id})
+
+
+@app.route("/api/history/update", methods=["POST"])
+def api_update_history() -> Any:
+    """Update an existing history record after a manual poem edit."""
+    import sqlite3
+
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Invalid request format"}), 400
+    try:
+        record_id = int(str(data.get("id")))
+    except TypeError, ValueError:
+        return jsonify({"status": "error", "message": "Invalid record id"}), 400
+    try:
+        _init_history_db()
+        conn = sqlite3.connect(str(get_history_db_path()))
+        try:
+            cursor = conn.execute(
+                "UPDATE history SET poem = ?, centered = ? WHERE id = ?",
+                (
+                    str(data.get("poem", "")),
+                    int(bool(data.get("centered", True))),
+                    record_id,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    if cursor.rowcount == 0:
+        return jsonify({"status": "error", "message": "Record not found"}), 404
+    return jsonify({"status": "ok", "id": record_id})
 
 
 def start_server() -> None:

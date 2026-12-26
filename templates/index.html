@@ -827,6 +827,7 @@
       let lastPoem = [];
       let lastFormatted = "";
       let ACTIVE_TEMPLATE_KEY = "";
+      let CURRENT_HISTORY_ID = null;
       let currentStep = "";
       let TEMPLATES = [];
       var manageDragKey = null;
@@ -1781,6 +1782,7 @@
           isPaused = false;
           lastTitle = "";
           ACTIVE_TEMPLATE_KEY = templateKey;
+        CURRENT_HISTORY_ID = null;
         lastPoem = [];
         lastFormatted = "";
         applyButtonStates();
@@ -2480,7 +2482,13 @@
               poem: poemText,
               centered: data.centered !== false,
             }),
-          });
+          })
+            .then(function (r) {
+              return r.json();
+            })
+            .then(function (resp) {
+              if (resp && resp.id) CURRENT_HISTORY_ID = resp.id;
+            });
         }
       }
 
@@ -3479,6 +3487,22 @@
             data.centered !== false,
             true,
           );
+        }
+        document.getElementById("checker-inline").classList.add("hidden");
+        document.getElementById("feedback-section").classList.add("hidden");
+        if (CURRENT_HISTORY_ID !== null) {
+          fetch("/api/history/update", {
+            method: "POST",
+            headers: Object.assign(
+              { "Content-Type": "application/json" },
+              csrfHeaders(),
+            ),
+            body: JSON.stringify({
+              id: CURRENT_HISTORY_ID,
+              poem: data.formatted_poem || lastPoem.join("\n"),
+              centered: data.centered !== false,
+            }),
+          });
         }
         closePoemEditor();
         showToast(t("editor.saved"), "success");
