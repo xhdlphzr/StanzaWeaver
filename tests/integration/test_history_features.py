@@ -192,3 +192,19 @@ def test_history_update_endpoint_and_legacy_inference(
     finally:
         templates_module.list_dicts = original
 
+
+
+def test_history_update_database_error_and_fallback_empty(client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import sqlite3
+    from app import _infer_history_centered
+
+    assert _infer_history_centered("") is True
+    monkeypatch.setattr(app_module, "_I18N_DIR", tmp_path)
+    assert _infer_history_centered("none") is True
+    monkeypatch.setattr(sqlite3, "connect", lambda *_a, **_k: (_ for _ in ()).throw(sqlite3.OperationalError("locked")))
+    response = client.post(
+        "/api/history/update",
+        json={"id": 1, "poem": "x"},
+        headers=_csrf(),
+    )
+    assert response.status_code == 500

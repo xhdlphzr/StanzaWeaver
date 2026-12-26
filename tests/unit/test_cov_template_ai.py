@@ -1236,8 +1236,18 @@ def test_template_tool_rejects_stale_rhyme_scheme() -> None:
     draft.rhyme_scheme = "ABAB"
     result = tools.execute_set_template_info(draft, {"lines": 8})
     assert "error" in result
+    draft.name = "T"
     draft.rhyme_scheme = "ABAB"
     draft.lines = 8
     result = tools.execute_template_tool(draft, "submit_template", {})
     assert "error" in result
 
+
+
+def test_template_tool_allows_matching_rhyme_after_line_change() -> None:
+    """A matching scheme still validates after changing the line count."""
+    draft = tools.TemplateDraft(language="zh", lines=4)
+    draft.normalize()
+    draft.rhyme_scheme = "AABB"
+    result = tools.execute_set_template_info(draft, {"lines": 4})
+    assert result["status"] == "ok"
