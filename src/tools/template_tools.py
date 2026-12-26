@@ -537,6 +537,12 @@ def execute_set_template_info(
     lines = draft.lines
     if "lines" in arguments:
         lines = _clamp_int(arguments.get("lines"), draft.lines, 1, 30)
+    if draft.rhyme_scheme:
+        from ..templates.rhyme import normalize_rhyme_scheme
+
+        _cleaned, rhyme_error = normalize_rhyme_scheme(draft.rhyme_scheme, lines)
+        if rhyme_error:
+            return {"error": rhyme_error}
     draft.name = name
     draft.language = language
     draft.lines = lines
@@ -824,6 +830,11 @@ def execute_template_tool(
     if name == "submit_template":
         if not draft.name:
             return {"error": "Set the template name with set_template_info first"}
+        from ..templates.rhyme import normalize_rhyme_scheme
+
+        _cleaned, rhyme_error = normalize_rhyme_scheme(draft.rhyme_scheme, draft.lines)
+        if rhyme_error:
+            return {"error": rhyme_error}
         draft.normalize()
         draft.submitted = True
         return {
