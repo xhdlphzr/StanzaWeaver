@@ -3061,9 +3061,10 @@
             })
             .then(function (info) {
               APP_VERSION = info.version || "";
-              if (!info.update_supported) return;
-              document.getElementById("btn-update").classList.remove("hidden");
-              checkUpdates(true);
+              if (info.update_supported) {
+                document.getElementById("btn-update").classList.remove("hidden");
+                checkUpdates(true);
+              }
               checkLexiconUpdates(false);
             })
             .catch(function () {
