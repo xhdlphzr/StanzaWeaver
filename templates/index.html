@@ -2061,6 +2061,10 @@
       }
 
       function applyRoundSnapshot(round) {
+        if (isGenerating && !isPaused) {
+          showToast(t("steps.pause_before_apply"), "warning");
+          return;
+        }
         if (!round || !Array.isArray(round.poem) || !round.poem.length) return;
         lastTitle = round.title || "";
         lastPoem = lastTitle ? [lastTitle].concat(round.poem) : round.poem.slice();
