@@ -2997,7 +2997,7 @@
             }
           })
           .catch(function () {
-            LEXICON_STATUS_POLLING = false;
+            LEXICON_STATUS_TIMER = setTimeout(pollLexiconStatus, 1000);
           });
       }
 
@@ -3049,6 +3049,8 @@
           })
           .catch(function () {
             button.disabled = false;
+            LEXICON_WAS_UPDATING = false;
+            scheduleLexiconPoll(500);
           });
       }
 
