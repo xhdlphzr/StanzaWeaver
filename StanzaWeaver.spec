@@ -4,6 +4,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import json
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -95,10 +96,14 @@ coll = COLLECT(
 
 
 if sys.platform == "darwin":
+    _macos_deployment_target = os.environ.get('MACOSX_DEPLOYMENT_TARGET') or '14.0'
     app = BUNDLE(
         coll,
         name="StanzaWeaver.app",
         icon="assets/Franx.icns",
         bundle_identifier="com.stanzaweaver.app",
         version=_version,
+        info_plist={
+            'LSMinimumSystemVersion': _macos_deployment_target,
+        },
     )

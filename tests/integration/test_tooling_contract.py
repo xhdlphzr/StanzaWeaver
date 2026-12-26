@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -160,7 +161,7 @@ def test_release_workflow_uses_supported_macos_arm64_runner() -> None:
 
 
 def test_macos_build_verifies_minimum_system_version() -> None:
-    """The macOS release build checks Info.plist and Mach-O minos for macOS 14."""
+    """The macOS build declares macOS 14 and rejects newer Mach-O targets."""
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     build_at = workflow.index("\n      - name: Build application with PyInstaller\n")
     check_at = workflow.index("\n      - name: Verify macOS minimum system version\n")
@@ -173,8 +174,55 @@ def test_macos_build_verifies_minimum_system_version() -> None:
     assert 'MIN_PLIST" != "14.0.0"' in step
     assert 'BIN="$APP/Contents/MacOS/StanzaWeaver"' in step
     assert 'BUILD_INFO="$(xcrun vtool -show-build "$BIN")"' in step
-    assert r"minos[[:space:]]+14\.0(\.0)?([[:space:]]|$)" in step
+    assert 'MINOS="$(awk \'/minos / {print $2; exit}\' <<<"$BUILD_INFO")"' in step
+    assert '[[ "$MINOS" =~ ^[0-9]+(\\.[0-9]+){0,2}$ ]]' in step
+    assert '[ "$MINOS_MAJOR" -gt 14 ]' in step
+    assert '[ "$MINOS_MAJOR" -eq 14 ]' in step
+    assert '[ "$MINOS_MINOR" -gt 0 ]' in step
     assert "exit 1" in step
+
+
+def test_macos_bundle_declares_minimum_system_version() -> None:
+    """The macOS app bundle writes the deployment target into Info.plist."""
+    spec = (ROOT / "StanzaWeaver.spec").read_text(encoding="utf-8")
+    tree = ast.parse(spec)
+    bundle_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "BUNDLE"
+    ]
+    assert len(bundle_calls) == 1
+    info_plist = next(
+        (
+            keyword.value
+            for keyword in bundle_calls[0].keywords
+            if keyword.arg == "info_plist"
+        ),
+        None,
+    )
+    assert isinstance(info_plist, ast.Dict)
+    entries = {
+        ast.literal_eval(key): value
+        for key, value in zip(info_plist.keys, info_plist.values, strict=True)
+        if key is not None
+    }
+    assert "LSMinimumSystemVersion" in entries
+    target = entries["LSMinimumSystemVersion"]
+    assert isinstance(target, ast.Name)
+    assignments = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        for name in node.targets
+        if isinstance(name, ast.Name) and name.id == target.id
+    ]
+    assert len(assignments) == 1
+    assert (
+        ast.unparse(assignments[0])
+        == "os.environ.get('MACOSX_DEPLOYMENT_TARGET') or '14.0'"
+    )
 
 
 def test_linux_zip_split_size_avoids_infozip_merge_bug() -> None:

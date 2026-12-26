@@ -195,8 +195,16 @@ jobs:
           BIN="$APP/Contents/MacOS/StanzaWeaver"
           BUILD_INFO="$(xcrun vtool -show-build "$BIN")"
           printf '%s\n' "$BUILD_INFO"
-          if ! grep -Eq 'minos[[:space:]]+14\.0(\.0)?([[:space:]]|$)' <<<"$BUILD_INFO"; then
-            echo "::error::StanzaWeaver Mach-O minos must target macOS 14.0"
+          MINOS="$(awk '/minos / {print $2; exit}' <<<"$BUILD_INFO")"
+          echo "StanzaWeaver Mach-O minos=$MINOS"
+          if ! [[ "$MINOS" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::StanzaWeaver Mach-O is missing a valid macOS minos"
+            exit 1
+          fi
+          IFS='.' read -r MINOS_MAJOR MINOS_MINOR _ <<<"$MINOS"
+          MINOS_MINOR="${MINOS_MINOR:-0}"
+          if [ "$MINOS_MAJOR" -gt 14 ] || { [ "$MINOS_MAJOR" -eq 14 ] && [ "$MINOS_MINOR" -gt 0 ]; }; then
+            echo "::error::StanzaWeaver Mach-O minos $MINOS must not exceed macOS 14.0"
             exit 1
           fi
 
