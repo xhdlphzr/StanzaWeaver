@@ -180,6 +180,26 @@ jobs:
       - name: Build application with PyInstaller
         run: uv run pyinstaller StanzaWeaver.spec --clean
 
+      - name: Verify macOS minimum system version
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          APP="dist/StanzaWeaver.app"
+          PLIST="$APP/Contents/Info.plist"
+          MIN_PLIST="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
+          echo "Info.plist LSMinimumSystemVersion=$MIN_PLIST"
+          if [ "$MIN_PLIST" != "14.0" ] && [ "$MIN_PLIST" != "14.0.0" ]; then
+            echo "::error::LSMinimumSystemVersion must target macOS 14.0, got '$MIN_PLIST'"
+            exit 1
+          fi
+          BIN="$APP/Contents/MacOS/StanzaWeaver"
+          BUILD_INFO="$(xcrun vtool -show-build "$BIN")"
+          printf '%s\n' "$BUILD_INFO"
+          if ! grep -Eq 'minos[[:space:]]+14\.0(\.0)?([[:space:]]|$)' <<<"$BUILD_INFO"; then
+            echo "::error::StanzaWeaver Mach-O minos must target macOS 14.0"
+            exit 1
+          fi
+
       - name: Build uninstaller
         if: runner.os == 'Linux'
         run: uv run python scripts/build_uninstaller.py

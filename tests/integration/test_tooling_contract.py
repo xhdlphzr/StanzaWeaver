@@ -159,6 +159,24 @@ def test_release_workflow_uses_supported_macos_arm64_runner() -> None:
     assert 'MACOSX_DEPLOYMENT_TARGET: "14.0"' in workflow
 
 
+def test_macos_build_verifies_minimum_system_version() -> None:
+    """The macOS release build checks Info.plist and Mach-O minos for macOS 14."""
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    build_at = workflow.index("\n      - name: Build application with PyInstaller\n")
+    check_at = workflow.index("\n      - name: Verify macOS minimum system version\n")
+    uninstaller_at = workflow.index("\n      - name: Build uninstaller\n")
+    assert build_at < check_at < uninstaller_at
+    step = workflow[check_at:uninstaller_at]
+    assert "if: runner.os == 'macOS'" in step
+    assert "PlistBuddy -c 'Print :LSMinimumSystemVersion'" in step
+    assert 'MIN_PLIST" != "14.0"' in step
+    assert 'MIN_PLIST" != "14.0.0"' in step
+    assert 'BIN="$APP/Contents/MacOS/StanzaWeaver"' in step
+    assert 'BUILD_INFO="$(xcrun vtool -show-build "$BIN")"' in step
+    assert r"minos[[:space:]]+14\.0(\.0)?([[:space:]]|$)" in step
+    assert "exit 1" in step
+
+
 def test_linux_zip_split_size_avoids_infozip_merge_bug() -> None:
     """Info-ZIP 3.0 corrupts merges for power-of-two split sizes; use 1000m."""
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
