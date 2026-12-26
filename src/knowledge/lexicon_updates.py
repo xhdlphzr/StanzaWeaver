@@ -185,6 +185,7 @@ def _apply_one(lang: str, info: dict[str, Any], entry: dict[str, Any]) -> bool:
         old_sidecar = None
     remote_key = str(info.get("remote_key", ""))
     if not importer.save_snapshot_override(lang, prepared, remote_key):
+        _restore_override(lang, entry, old_data, old_sidecar)
         return False
     try:
         ok = importer.reload_language(lang)
