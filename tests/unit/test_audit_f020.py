@@ -54,3 +54,21 @@ def test_variant_filters_fall_back_and_cover_second_inconsistent_combo() -> None
     assert validator._validate_full_variants(
         _Template(), ["a", "b", "c"], three, "zh", alternatives=tables
     ) == []
+
+
+def test_setup_logging_success_debug_branch(tmp_path: object, monkeypatch: object) -> None:
+    """Cover the successful logging initialization branch with mock permissions."""
+    import logging
+    from pathlib import Path
+    from src import logging_setup
+
+    root = logging.getLogger()
+    old_handlers = list(root.handlers)
+    monkeypatch.setattr(logging_setup, "_configured", False)
+    monkeypatch.setattr(logging_setup, "_set_mode", lambda *_a: True)
+    try:
+        logger = logging_setup.setup_logging(Path(tmp_path), level=logging.DEBUG)
+        assert logger.name == "stanzaweaver"
+    finally:
+        root.handlers[:] = old_handlers
+        logging_setup._configured = False
