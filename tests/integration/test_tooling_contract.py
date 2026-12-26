@@ -146,14 +146,17 @@ def test_uninstaller_is_linux_only_in_release_workflow() -> None:
 
 
 def test_release_workflow_uses_supported_macos_arm64_runner() -> None:
-    """macOS-14 hosted images are retired; build on the macOS-15 arm64 runner."""
+    """Release builds use the macOS 26 arm64 runner with a macOS 14+ target."""
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     matrix = workflow.split("matrix:", 1)[1].split("env:", 1)[0]
     os_line = next(line for line in matrix.splitlines() if "os:" in line)
     assert "windows-2022" in os_line
-    assert "macos-15" in os_line
+    assert "macos-26" in os_line
     assert "ubuntu-24.04" in os_line
+    assert "macos-15" not in os_line
     assert "macos-14" not in os_line
+    assert "macos-26-intel" not in os_line
+    assert 'MACOSX_DEPLOYMENT_TARGET: "14.0"' in workflow
 
 
 def test_linux_zip_split_size_avoids_infozip_merge_bug() -> None:

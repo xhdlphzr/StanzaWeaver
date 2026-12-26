@@ -109,8 +109,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-15 is GitHub's supported arm64 hosted image; macos-14 is retired.
-        os: [windows-2022, macos-15, ubuntu-24.04]
+        # macos-26 is GitHub's arm64 hosted image; macOS 15 runners are deprecated.
+        os: [windows-2022, macos-26, ubuntu-24.04]
     env:
       WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
       WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
@@ -121,6 +121,8 @@ jobs:
       MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
       MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
       MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+      # Keep the arm64 bundle compatible with macOS 14+ while building on macOS 26.
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
