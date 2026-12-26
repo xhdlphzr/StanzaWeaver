@@ -14,6 +14,7 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -137,6 +138,19 @@ def _read_sidecar(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _remove_file(path: Path) -> None:
+    """Remove one cache file, ignoring absence or deletion errors."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _replace_path(source: Path, destination: Path) -> None:
+    """Atomically replace destination with source on the same filesystem."""
+    os.replace(source, destination)
+
+
 def _active_snapshot_meta(lang: str) -> dict[str, Any] | None:
     """Describe the active bundled or user-updated snapshot without reading data."""
     entry = _read_manifest().get(lang)
@@ -144,24 +158,25 @@ def _active_snapshot_meta(lang: str) -> dict[str, Any] | None:
         return None
     data_path, sidecar_path = _override_paths(lang, entry)
     sidecar = _read_sidecar(sidecar_path)
-    if (
-        sidecar is not None
-        and sidecar.get("base_sha256") == entry.get("sha256")
-        and data_path.is_file()
-    ):
+    if sidecar is not None and sidecar.get("base_sha256") == entry.get("sha256"):
         file_sha = sidecar.get("file_sha256")
         if isinstance(file_sha, str) and file_sha:
-            try:
-                actual_sha = hashlib.sha256(data_path.read_bytes()).hexdigest()
-            except OSError:
-                actual_sha = ""
-            if actual_sha == file_sha:
-                return {
-                    "path": data_path,
-                    "file_sha256": file_sha,
-                    "remote_key": sidecar.get("remote_key"),
-                    "source": "update",
-                }
+            candidates = (
+                data_path,
+                data_path.with_name(data_path.name + ".bak"),
+            )
+            for candidate in candidates:
+                try:
+                    actual_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                except OSError:
+                    continue
+                if actual_sha == file_sha:
+                    return {
+                        "path": candidate,
+                        "file_sha256": file_sha,
+                        "remote_key": sidecar.get("remote_key"),
+                        "source": "update",
+                    }
     bundled = BUNDLED_DATA_DIR / str(entry.get("file", ""))
     if not bundled.is_file():
         return None
@@ -209,26 +224,56 @@ def snapshot_update_key(lang: str) -> str | None:
 
 
 def save_snapshot_override(lang: str, raw: bytes, remote_key: str) -> bool:
-    """Atomically store an updated snapshot in user data and record its sidecar."""
+    """Atomically store an updated snapshot and sidecar, rolling back on failure."""
     entry = _read_manifest().get(lang)
     if not isinstance(entry, dict):
         return False
     data_path, sidecar_path = _override_paths(lang, entry)
+    data_tmp = data_path.with_name(data_path.name + ".tmp")
+    sidecar_tmp = sidecar_path.with_name(sidecar_path.name + ".tmp")
+    data_backup = data_path.with_name(data_path.name + ".bak")
+    sidecar = {
+        "base_sha256": entry.get("sha256"),
+        "file_sha256": hashlib.sha256(raw).hexdigest(),
+        "remote_key": remote_key,
+        "updated_at": datetime.now(UTC).isoformat(),
+    }
+    data_replaced = False
+    had_old_data = False
     try:
         data_path.parent.mkdir(parents=True, exist_ok=True)
-        data_path.write_bytes(raw)
-        sidecar = {
-            "base_sha256": entry.get("sha256"),
-            "file_sha256": hashlib.sha256(raw).hexdigest(),
-            "remote_key": remote_key,
-            "updated_at": datetime.now(UTC).isoformat(),
-        }
-        sidecar_path.write_text(
+        data_tmp.write_bytes(raw)
+        sidecar_tmp.write_text(
             json.dumps(sidecar, ensure_ascii=False), encoding="utf-8"
         )
+        had_old_data = data_path.is_file()
+        active = _active_snapshot_meta(lang)
+        backup_is_active = (
+            active is not None
+            and active.get("source") == "update"
+            and active.get("path") == data_backup
+        )
+        if had_old_data and not backup_is_active:
+            _replace_path(data_path, data_backup)
+        _replace_path(data_tmp, data_path)
+        data_replaced = True
+        _replace_path(sidecar_tmp, sidecar_path)
     except OSError as exc:
         logger.warning("[%s] Unable to save snapshot update: %s", lang, exc)
+        if data_replaced:
+            try:
+                if had_old_data:
+                    _replace_path(data_backup, data_path)
+                else:
+                    data_path.unlink(missing_ok=True)
+            except OSError as rollback_exc:
+                logger.warning(
+                    "[%s] Unable to roll back snapshot update: %s", lang, rollback_exc
+                )
+        _remove_file(data_tmp)
+        _remove_file(sidecar_tmp)
         return False
+    _remove_file(data_backup)
     return True
 
 
@@ -238,11 +283,14 @@ def remove_snapshot_override(lang: str) -> None:
     if not isinstance(entry, dict):
         return
     data_path, sidecar_path = _override_paths(lang, entry)
-    for path in (sidecar_path, data_path):
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
+    for path in (
+        sidecar_path,
+        sidecar_path.with_name(sidecar_path.name + ".tmp"),
+        data_path,
+        data_path.with_name(data_path.name + ".bak"),
+        data_path.with_name(data_path.name + ".tmp"),
+    ):
+        _remove_file(path)
 
 
 def reload_language(lang: str) -> bool:

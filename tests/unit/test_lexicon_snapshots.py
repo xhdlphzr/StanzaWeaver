@@ -924,3 +924,162 @@ def test_start_check_background_and_failure_branches(
     failed = lexicon_updates.start_lexicon_check(force=True)
     assert failed["checking"] is False
     assert "start boom" in failed["last_error"]
+
+
+def _override_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[dict[str, Any], bytes]:
+    """Write and select a minimal bundle for snapshot override failure tests."""
+    root = tmp_path / "bundle"
+    raw = b"old-snapshot"
+    entry = _entry(
+        "CC-CEDICT",
+        "zh/cedict.txt.gz",
+        raw,
+        raw,
+        update_url="https://example.test/zh.gz",
+        remote_key="old-key",
+    )
+    _write_bundle(root, {"zh": entry}, {"zh": raw})
+    monkeypatch.setattr(importer, "BUNDLED_DATA_DIR", root)
+    return entry, raw
+
+
+def test_snapshot_save_rolls_back_when_sidecar_replace_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    temp_db: Path,
+) -> None:
+    """A failed sidecar replace restores the previous working override."""
+    entry, old = _override_bundle(tmp_path, monkeypatch)
+    data_path, sidecar_path = importer._override_paths("zh", entry)
+    assert importer.save_snapshot_override("zh", old, "old-key") is True
+    real_replace = importer._replace_path
+
+    def _fail_sidecar(source: Path, destination: Path) -> None:
+        if destination == sidecar_path:
+            raise OSError("sidecar replace failed")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(importer, "_replace_path", _fail_sidecar)
+    assert importer.save_snapshot_override("zh", b"new-data", "new-key") is False
+    assert data_path.read_bytes() == old
+    assert importer._load_dataset_raw("zh") == old
+    assert importer.snapshot_update_key("zh") == "old-key"
+    backup = data_path.with_name(data_path.name + ".bak")
+    sidecar_tmp = sidecar_path.with_name(sidecar_path.name + ".tmp")
+    assert not backup.exists()
+    assert not sidecar_tmp.exists()
+
+
+def test_snapshot_save_keeps_backup_when_rollback_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    temp_db: Path,
+) -> None:
+    """An interrupted commit fallback can still read the previous override."""
+    entry, old = _override_bundle(tmp_path, monkeypatch)
+    data_path, _sidecar_path = importer._override_paths("zh", entry)
+    assert importer.save_snapshot_override("zh", old, "old-key") is True
+    real_replace = importer._replace_path
+    attempts = [0]
+
+    def _fail_sidecar_and_rollback(source: Path, destination: Path) -> None:
+        attempts[0] += 1
+        if attempts[0] == 3:
+            raise OSError("sidecar replace failed")
+        if attempts[0] == 4:
+            raise OSError("rollback failed")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(importer, "_replace_path", _fail_sidecar_and_rollback)
+    assert importer.save_snapshot_override("zh", b"new-data", "new-key") is False
+    backup = data_path.with_name(data_path.name + ".bak")
+    assert backup.is_file()
+    meta = importer._active_snapshot_meta("zh")
+    assert meta is not None
+    assert meta["path"] == backup
+    assert meta["source"] == "update"
+    assert importer._load_dataset_raw("zh") == old
+    assert importer.snapshot_update_key("zh") == "old-key"
+    # Retrying after the interrupted commit still commits a new override.
+    assert importer.save_snapshot_override("zh", b"retry-data", "retry-key") is True
+    assert importer._load_dataset_raw("zh") == b"retry-data"
+    assert importer.snapshot_update_key("zh") == "retry-key"
+
+
+def test_snapshot_save_removes_partial_file_without_previous_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    temp_db: Path,
+) -> None:
+    """A first save failing at sidecar replace removes the uncommitted data."""
+    entry, old = _override_bundle(tmp_path, monkeypatch)
+    data_path, sidecar_path = importer._override_paths("zh", entry)
+    real_replace = importer._replace_path
+
+    def _fail_sidecar(source: Path, destination: Path) -> None:
+        if destination == sidecar_path:
+            raise OSError("sidecar replace failed")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(importer, "_replace_path", _fail_sidecar)
+    assert importer.save_snapshot_override("zh", b"new-data", "new-key") is False
+    assert not data_path.exists()
+    assert not sidecar_path.exists()
+    assert importer._load_dataset_raw("zh") == old
+    meta = importer._active_snapshot_meta("zh")
+    assert meta is not None
+    assert meta["source"] == "bundled"
+
+
+def test_snapshot_save_works_without_bundled_payload(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    temp_db: Path,
+) -> None:
+    """Saving an override does not require an active bundled snapshot file."""
+    root = tmp_path / "bundle"
+    raw = b"bundled-missing"
+    entry = _entry(
+        "CC-CEDICT",
+        "zh/missing.gz",
+        raw,
+        raw,
+        update_url="https://example.test/zh.gz",
+        remote_key="old-key",
+    )
+    _write_bundle(root, {"zh": entry}, {})
+    monkeypatch.setattr(importer, "BUNDLED_DATA_DIR", root)
+    assert importer._active_snapshot_meta("zh") is None
+    assert importer.save_snapshot_override("zh", b"override", "new-key") is True
+    meta = importer._active_snapshot_meta("zh")
+    assert meta is not None
+    assert meta["source"] == "update"
+    assert importer._load_dataset_raw("zh") == b"override"
+
+
+def test_apply_one_restores_override_when_snapshot_save_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    temp_db: Path,
+) -> None:
+    """A failed save that changed cache files is rolled back by the updater."""
+    entry, old = _override_bundle(tmp_path, monkeypatch)
+    assert importer.save_snapshot_override("zh", old, "old-key") is True
+    data_path, sidecar_path = importer._override_paths("zh", entry)
+
+    def _partial_save(lang: str, prepared: bytes, remote_key: str) -> bool:
+        data_path.write_bytes(b"partial new data")
+        sidecar_path.write_text("{", encoding="utf-8")
+        return False
+
+    monkeypatch.setattr(importer, "save_snapshot_override", _partial_save)
+    monkeypatch.setattr(importer, "_download_bytes", lambda *_a, **_k: b"new-data")
+    assert lexicon_updates._apply_one("zh", {"remote_key": "new-key"}, entry) is False
+    assert data_path.read_bytes() == old
+    assert importer._load_dataset_raw("zh") == old
+    assert importer.snapshot_update_key("zh") == "old-key"
+    meta = importer._active_snapshot_meta("zh")
+    assert meta is not None
+    assert meta["source"] == "update"

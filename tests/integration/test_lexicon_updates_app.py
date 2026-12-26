@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -279,3 +281,199 @@ def test_software_update_routes_reject_while_vocabulary_busy(
         response = client.post(endpoint, headers=_csrf())
         assert response.status_code == 409
         assert "Vocabulary is being updated" in response.get_json()["message"]
+
+
+def _threaded_post(endpoint: str) -> tuple[threading.Thread, dict[str, Any]]:
+    """Start a POST against a fresh Flask test client and capture the response."""
+    result: dict[str, Any] = {}
+
+    def _run() -> None:
+        with app_module.app.test_client() as client:
+            response = client.post(endpoint, headers=_csrf())
+            result["status"] = response.status_code
+            result["body"] = response.get_json()
+
+    thread = threading.Thread(target=_run)
+    thread.start()
+    return thread, result
+
+
+def test_lexicon_update_reservation_blocks_concurrent_generation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An idle lexicon check and its update start form one generation barrier."""
+    checked = threading.Event()
+    release = threading.Event()
+    started = [False]
+    starts: list[bool] = []
+
+    def _status() -> dict[str, Any]:
+        if not checked.is_set():
+            checked.set()
+            assert release.wait(3)
+        return _state(updating=started[0])
+
+    def _start() -> dict[str, Any]:
+        started[0] = True
+        starts.append(True)
+        return _state(updating=True)
+
+    monkeypatch.setattr(lexicon_updates, "lexicon_update_status", _status)
+    monkeypatch.setattr(lexicon_updates, "start_lexicon_update", _start)
+    import src.pipeline.pipeline as pipeline_module
+
+    generation_started = threading.Event()
+
+    class _Pipeline:
+        def run(self, **_kwargs: Any) -> Any:
+            generation_started.set()
+            raise RuntimeError("generation should have been rejected")
+
+    monkeypatch.setattr(pipeline_module, "PoetryPipeline", _Pipeline)
+    calls: list[tuple[str, Any]] = []
+    monkeypatch.setattr(
+        app_module, "emit", lambda event, payload: calls.append((event, payload))
+    )
+    update_thread, update_result = _threaded_post("/api/lexicon/update")
+    assert checked.wait(3)
+    monkeypatch.setattr(app_module, "request", SimpleNamespace(sid="race-generation"))
+    try:
+        generation_thread = threading.Thread(
+            target=app_module.handle_generate,
+            args=({"topic": "t", "template_key": "zh_wujue"},),
+        )
+        generation_thread.start()
+        try:
+            time.sleep(0.2)
+            release.set()
+            update_thread.join(5)
+            generation_thread.join(5)
+            assert not update_thread.is_alive()
+            assert not generation_thread.is_alive()
+        finally:
+            release.set()
+    finally:
+        app_module._active_jobs.pop("race-generation", None)
+    assert update_result["status"] == 202
+    assert update_result["body"]["updating"] is True
+    assert starts == [True]
+    assert not generation_started.is_set()
+    assert calls and "Vocabulary is being updated" in str(calls[0][1])
+
+
+def test_lexicon_update_reservation_blocks_software_update_install(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Software update install checks vocabulary activity under the same lock."""
+    checked = threading.Event()
+    release = threading.Event()
+    started = [False]
+
+    def _status() -> dict[str, Any]:
+        if not checked.is_set():
+            checked.set()
+            assert release.wait(3)
+        return _state(updating=started[0])
+
+    def _start() -> dict[str, Any]:
+        started[0] = True
+        return _state(updating=True)
+
+    monkeypatch.setattr(lexicon_updates, "lexicon_update_status", _status)
+    monkeypatch.setattr(lexicon_updates, "start_lexicon_update", _start)
+    monkeypatch.setattr(app_module, "_update_supported", lambda: True)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: {"available": False}
+    )
+    update_thread, update_result = _threaded_post("/api/lexicon/update")
+    assert checked.wait(3)
+    install_thread, install_result = _threaded_post("/api/update/install")
+    try:
+        time.sleep(0.2)
+        release.set()
+        update_thread.join(5)
+        install_thread.join(5)
+        assert not update_thread.is_alive()
+        assert not install_thread.is_alive()
+    finally:
+        release.set()
+    assert update_result["status"] == 202
+    assert install_result["status"] == 409
+    assert "Vocabulary is being updated" in install_result["body"]["message"]
+    assert app_module._update_install_state["status"] == "idle"
+
+
+def test_software_update_reservation_blocks_concurrent_lexicon_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A software install reservation blocks a lexicon update from starting."""
+    checked = threading.Event()
+    release = threading.Event()
+    starts: list[bool] = []
+    real_busy = app_module._vocabulary_busy
+    paused = [False]
+
+    def _busy() -> bool:
+        value = real_busy()
+        if not paused[0]:
+            paused[0] = True
+            checked.set()
+            assert release.wait(3)
+        return value
+
+    def _start() -> dict[str, Any]:
+        starts.append(True)
+        return _state(updating=True)
+
+    monkeypatch.setattr(app_module, "_vocabulary_busy", _busy)
+    monkeypatch.setattr(lexicon_updates, "lexicon_update_status", lambda: _state())
+    monkeypatch.setattr(lexicon_updates, "start_lexicon_update", _start)
+    monkeypatch.setattr(app_module, "_update_supported", lambda: True)
+    monkeypatch.setattr(
+        app_module, "check_for_update", lambda *_a, **_k: {"available": False}
+    )
+    install_thread, install_result = _threaded_post("/api/update/install")
+    assert checked.wait(3)
+    update_thread, update_result = _threaded_post("/api/lexicon/update")
+    try:
+        time.sleep(0.2)
+        release.set()
+        install_thread.join(5)
+        update_thread.join(5)
+        assert not install_thread.is_alive()
+        assert not update_thread.is_alive()
+    finally:
+        release.set()
+    assert install_result["status"] == 400
+    assert update_result["status"] == 409
+    assert "software update is in progress" in update_result["body"]["message"]
+    assert starts == []
+
+
+def test_template_ai_is_rejected_while_vocabulary_is_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Template-AI jobs also respect the shared vocabulary activity guard."""
+    from src import config as config_module
+
+    emitted: list[tuple[str, Any, Any]] = []
+    monkeypatch.setattr(
+        app_module,
+        "socketio",
+        SimpleNamespace(
+            emit=lambda event, payload, to=None: emitted.append((event, payload, to))
+        ),
+    )
+    monkeypatch.setattr(app_module, "request", SimpleNamespace(sid="template-busy"))
+    monkeypatch.setattr(
+        config_module,
+        "get_config",
+        lambda: SimpleNamespace(editor={"api_key": "k", "model": "m", "base_url": "u"}),
+    )
+    monkeypatch.setattr(app_module, "_vocab_importing", True)
+    app_module.handle_edit_template({"prompt": "写一个模板"})
+    assert len(emitted) == 1
+    assert emitted[0][0] == "template_ai_done"
+    assert emitted[0][2] == "template-busy"
+    assert "Vocabulary is being updated" in emitted[0][1]["message"]
+    assert "template:template-busy" not in app_module._active_jobs
