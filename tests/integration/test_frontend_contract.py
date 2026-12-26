@@ -72,7 +72,12 @@ def test_export_image_reports_blob_failure() -> None:
     assert "if (!blob)" in section
     assert 'showToast(t("toast.error_default"), "error")' in section
     assert "html2canvas(clone" in section
-    assert "renderPoemContent(display, title, poemText, lines, true, true)" in section
+    assert (
+        "renderPoemContent(display, title, poemText, lines, centered, true)" in section
+    )
+    assert "historyItemCentered(item)" in section
+    assert 'typeof item.centered === "boolean"' in HTML
+    assert "centered: data.centered !== false," in HTML
     assert "sourceSection.cloneNode(true)" in section
     assert "ctx.fillText" not in section
     assert "clone.remove()" in section

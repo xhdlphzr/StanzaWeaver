@@ -73,8 +73,31 @@ def test_history_migration_adds_pinned(tmp_path: Path) -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(history)")}
         conn.close()
         assert "pinned" in columns
+        assert "centered" in columns
     finally:
         app_module.set_history_db_path(old)  # type: ignore[arg-type]
+
+
+def test_history_persists_centered_flag(
+    client: FlaskClient, isolated_history: Path
+) -> None:
+    """New records persist ci left alignment; legacy rows keep unknown state."""
+    response = client.post(
+        "/api/history",
+        json={
+            "topic": "主题",
+            "template_name": "词牌",
+            "poem": "诗句",
+            "centered": False,
+        },
+        headers=_csrf(),
+    )
+    assert response.status_code == 200
+    rows = client.get("/api/history").get_json()
+    assert rows[0]["centered"] is False
+    _insert(isolated_history, "旧主题", "旧诗句")
+    legacy = client.get("/api/history").get_json()
+    assert legacy[0]["centered"] is None
 
 
 def test_history_search_and_pin_order(
