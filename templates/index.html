@@ -3256,6 +3256,7 @@
         const sourceSection = document.getElementById("poem-section");
         const clone = sourceSection.cloneNode(true);
         clone.classList.remove("hidden");
+        clone.classList.add("poem-export-capture");
         clone.removeAttribute("id");
         clone.style.position = "fixed";
         clone.style.left = "-10000px";

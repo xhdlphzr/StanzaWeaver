@@ -76,6 +76,9 @@ def test_export_image_reports_blob_failure() -> None:
     assert "sourceSection.cloneNode(true)" in section
     assert "ctx.fillText" not in section
     assert "clone.remove()" in section
+    assert 'clone.classList.add("poem-export-capture")' in section
+    styles = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+    assert ".poem-export-capture .section-header-row" in styles
 
 
 def test_update_modal_uses_one_self_update_button() -> None:
