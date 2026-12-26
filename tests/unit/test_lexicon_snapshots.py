@@ -908,6 +908,87 @@ def test_background_check_publishes_hits_incrementally(
     assert [item["code"] for item in status["languages"]] == ["zh"]
 
 
+def test_slow_remote_check_keeps_status_responsive_and_publishes_progress(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    temp_db: Path,
+    update_state: dict[str, Any],
+) -> None:
+    """A blocked upstream HEAD does not freeze status reads or hide earlier hits."""
+    root = tmp_path / "bundle"
+    raw = gzip.compress(b"data", mtime=0)
+    entries = {
+        "zh": _entry(
+            "CC-CEDICT",
+            "zh/a.gz",
+            raw,
+            b"data",
+            update_url="https://example.test/zh",
+            remote_key="old-zh",
+        ),
+        "fr": _entry(
+            "Lexique382",
+            "fr/a.gz",
+            raw,
+            b"data",
+            update_url="https://example.test/fr",
+            remote_key="old-fr",
+        ),
+    }
+    _write_bundle(root, entries, {"zh": raw, "fr": raw})
+    monkeypatch.setattr(importer, "BUNDLED_DATA_DIR", root)
+    zh_seen = threading.Event()
+    fr_started = threading.Event()
+    release_fr = threading.Event()
+    calls: list[str] = []
+
+    def _remote(url: str) -> str:
+        calls.append(url)
+        if url.endswith("/zh"):
+            zh_seen.set()
+            return "new-zh"
+        if url.endswith("/fr"):
+            fr_started.set()
+            assert release_fr.wait(5)
+            return "old-fr"
+        return "unexpected"
+
+    monkeypatch.setattr(lexicon_updates, "_remote_key", _remote)
+    try:
+        started = lexicon_updates.start_lexicon_check(force=True)
+        assert started["checking"] is True
+        assert zh_seen.wait(2)
+        assert fr_started.wait(2)
+        result: dict[str, Any] = {}
+        read_done = threading.Event()
+
+        def _read_status() -> None:
+            result["status"] = lexicon_updates.lexicon_update_status()
+            read_done.set()
+
+        reader = threading.Thread(target=_read_status)
+        reader.start()
+        assert read_done.wait(1.0)
+        reader.join(1)
+        status = result["status"]
+        assert status["checking"] is True
+        assert [item["code"] for item in status["languages"]] == ["zh"]
+    finally:
+        release_fr.set()
+    deadline = time.time() + 5
+    while update_state["checking"] and time.time() < deadline:
+        time.sleep(0.01)
+    assert update_state["checking"] is False
+    final = lexicon_updates.lexicon_update_status()
+    assert final["checking"] is False
+    assert final["checked"] is True
+    assert [item["code"] for item in final["languages"]] == ["zh"]
+    before = len(calls)
+    cached = lexicon_updates.check_lexicon_updates(force=False)
+    assert len(calls) == before
+    assert [item["code"] for item in cached["languages"]] == ["zh"]
+
+
 def test_start_check_background_and_failure_branches(
     monkeypatch: pytest.MonkeyPatch, update_state: dict[str, Any]
 ) -> None:
