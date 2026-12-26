@@ -41,15 +41,18 @@ _ACCENTED_VOWELS: set[str] = set("àèéìòóù")
 _APOSTROPHE_RE = re.compile(r"['’]")
 _UNSTRESSED_CONSONANT_MONOSYLLABLES: frozenset[str] = frozenset(
     {
+        "ad",
         "al",
         "col",
         "con",
         "dal",
         "del",
+        "ed",
         "il",
         "in",
         "nel",
         "non",
+        "od",
         "per",
         "sul",
         "un",
