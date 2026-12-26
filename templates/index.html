@@ -2657,7 +2657,7 @@
           false,
         );
         open.classList.remove("hidden");
-        open.disabled = VOCAB_BUSY || LEXICON_UPDATING;
+        open.disabled = VOCAB_BUSY || LEXICON_UPDATING || UPDATE_POLLING;
         open.textContent = t("update.install");
       }
 
@@ -2911,7 +2911,7 @@
               }
               return;
             }
-            if (UPDATE_NEEDS_CONFIRM) return;
+            if (UPDATE_NEEDS_CONFIRM || UPDATE_POLLING) return;
             renderUpdateInfo(data);
           })
           .catch(function () {
