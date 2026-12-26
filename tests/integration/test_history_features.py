@@ -63,6 +63,12 @@ def test_history_migration_adds_pinned(tmp_path: Path) -> None:
         "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT, "
         "template_name TEXT, poem TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
     )
+    conn.execute(
+        "INSERT INTO history (topic, template_name, poem) VALUES ('a', 't', 'p')"
+    )
+    conn.execute(
+        "INSERT INTO history (topic, template_name, poem) VALUES ('b', 't', 'p')"
+    )
     conn.commit()
     conn.close()
     old = app_module._HISTORY_DB_PATH
@@ -74,6 +80,13 @@ def test_history_migration_adds_pinned(tmp_path: Path) -> None:
         conn.close()
         assert "pinned" in columns
         assert "centered" in columns
+        assert "sort_order" in columns
+        conn = sqlite3.connect(str(db))
+        orders = conn.execute(
+            "SELECT id, sort_order FROM history ORDER BY id"
+        ).fetchall()
+        conn.close()
+        assert orders == [(1, 1), (2, 0)]
     finally:
         app_module.set_history_db_path(old)  # type: ignore[arg-type]
 
@@ -97,7 +110,7 @@ def test_history_persists_centered_flag(
     assert rows[0]["centered"] is False
     _insert(isolated_history, "旧主题", "旧诗句")
     legacy = client.get("/api/history").get_json()
-    assert legacy[0]["centered"] is True
+    assert legacy[-1]["centered"] is True
 
 
 def test_history_search_and_pin_order(
@@ -111,6 +124,161 @@ def test_history_search_and_pin_order(
     all_rows = client.get("/api/history").get_json()
     assert [row["id"] for row in all_rows] == [second, first]
     assert all_rows[0]["pinned"] is True
+
+
+def test_history_management_order_delete_clear(
+    client: FlaskClient, isolated_history: Path
+) -> None:
+    """History management supports reorder, delete, and clear with validation."""
+    first = _insert(isolated_history, "春夜", "床前明月光")
+    second = _insert(isolated_history, "秋思", "疑是地上霜")
+    third = _insert(isolated_history, "夏意", "绿树阴浓夏日长")
+    headers = _csrf()
+
+    all_rows = client.get("/api/history?all=1").get_json()
+    assert [row["id"] for row in all_rows] == [third, second, first]
+
+    assert client.post("/api/history/order", json={"order": []}).status_code == 403
+    assert (
+        client.post("/api/history/order", data="x", headers=headers).status_code == 400
+    )
+    assert (
+        client.post(
+            "/api/history/order", json={"order": "x"}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/history/order", json={"order": [True]}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/history/order", json={"order": [{}]}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/history/order", json={"order": ["bad"]}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/history/order", json={"order": [first, first]}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/history/order", json={"order": [99999]}, headers=headers
+        ).status_code
+        == 404
+    )
+    reordered = client.post(
+        "/api/history/order",
+        json={"order": [first, third, second]},
+        headers=headers,
+    )
+    assert reordered.status_code == 200
+    assert reordered.get_json()["order"] == [first, third, second]
+    assert [row["id"] for row in client.get("/api/history?all=1").get_json()] == [
+        first,
+        third,
+        second,
+    ]
+
+    # Pin moves an explicitly ordered record to the top.
+    pinned = client.post(
+        "/api/history/pin",
+        json={"id": second, "pinned": True},
+        headers=headers,
+    )
+    assert pinned.status_code == 200
+    assert [row["id"] for row in client.get("/api/history?all=1").get_json()] == [
+        second,
+        first,
+        third,
+    ]
+    unpinned = client.post(
+        "/api/history/pin",
+        json={"id": second, "pinned": False},
+        headers=headers,
+    )
+    assert unpinned.status_code == 200
+    assert [row["id"] for row in client.get("/api/history?all=1").get_json()] == [
+        second,
+        first,
+        third,
+    ]
+
+    # Save a new record: it is placed above explicitly ordered rows.
+    saved = client.post(
+        "/api/history",
+        json={"topic": "新主题", "template_name": "tmpl", "poem": "新诗句"},
+        headers=headers,
+    )
+    assert saved.status_code == 200
+    new_id = saved.get_json()["id"]
+    assert client.get("/api/history?all=1").get_json()[0]["id"] == new_id
+
+    assert client.post("/api/history/delete", json={"id": first}).status_code == 403
+    assert (
+        client.post("/api/history/delete", data="x", headers=headers).status_code == 400
+    )
+    assert (
+        client.post(
+            "/api/history/delete", json={"id": "bad"}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/history/delete", json={"id": 99999}, headers=headers
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/history/delete", json={"id": first}, headers=headers
+        ).status_code
+        == 200
+    )
+    assert [row["id"] for row in client.get("/api/history?all=1").get_json()] == [
+        new_id,
+        second,
+        third,
+    ]
+    assert client.post("/api/history/clear").status_code == 403
+    cleared = client.post("/api/history/clear", headers=headers)
+    assert cleared.status_code == 200
+    assert cleared.get_json()["deleted"] == 3
+    assert client.get("/api/history?all=1").get_json() == []
+
+
+def test_history_management_reports_storage_errors(
+    client: FlaskClient,
+    isolated_history: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Order, delete, and clear endpoints surface database failures as 500."""
+    headers = _csrf()
+    monkeypatch.setattr(
+        sqlite3,
+        "connect",
+        lambda *_a, **_k: (_ for _ in ()).throw(sqlite3.OperationalError("locked")),
+    )
+    for path, body in (
+        ("/api/history/order", {"order": [1]}),
+        ("/api/history/delete", {"id": 1}),
+        ("/api/history/clear", None),
+    ):
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 500
+        assert response.get_json()["status"] == "error"
 
 
 def test_history_pin_requires_csrf(client: FlaskClient, isolated_history: Path) -> None:

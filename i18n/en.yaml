@@ -137,12 +137,30 @@ config_modal:
 history_modal:
   title: History
   search: "Search"
+  manage: Manage
   search_placeholder: "Search topic, template, or poem..."
   pin: "Pin"
   unpin: "Unpin"
   export_image: "Export image"
   close: Close
   empty: No records yet
+
+history_manage:
+  title: Manage History
+  hint: Drag history rows up or down to reorder them; deleted records cannot be recovered.
+  clear: Clear history
+  clear_title: Clear history
+  clear_confirm: Delete all history records? This cannot be undone.
+  clear_ok: History cleared
+  clear_failed: Failed to clear history
+  delete_title: Delete history record
+  delete_confirm: "Delete this history record? This cannot be undone."
+  delete_ok: History record deleted
+  delete_failed: Failed to delete history record
+  order_saved: History order saved
+  order_failed: Failed to save history order
+  empty: No history records
+  close: Close
 
 template_modal:
   title: Custom Meter Template

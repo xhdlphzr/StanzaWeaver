@@ -60,6 +60,20 @@ class ClassList {
 }
 
 function matchesSimpleSelector(element, selector) {
+  const parts = selector.trim().split(/\s+/);
+  if (parts.length > 1) {
+    if (!matchesSimpleSelector(element, parts[parts.length - 1])) return false;
+    let ancestor = element.parentNode;
+    for (let index = parts.length - 2; index >= 0; index -= 1) {
+      while (ancestor && !matchesSimpleSelector(ancestor, parts[index])) {
+        ancestor = ancestor.parentNode;
+      }
+      if (!ancestor) return false;
+      ancestor = ancestor.parentNode;
+    }
+    return true;
+  }
+  if (!element || !element.tagName) return false;
   if (selector === "[id]") return Boolean(element.id);
   if (selector.startsWith("#")) {
     return element.id === selector.slice(1);
@@ -127,6 +141,25 @@ class Element {
     return child;
   }
 
+  insertBefore(child, reference) {
+    if (child.parentNode) child.remove();
+    child.parentNode = this;
+    if (reference === null || reference === undefined) {
+      this.children.push(child);
+      return child;
+    }
+    const index = this.children.indexOf(reference);
+    if (index === -1) throw new Error("reference node is not a child");
+    this.children.splice(index, 0, child);
+    return child;
+  }
+
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const index = this.parentNode.children.indexOf(this);
+    return this.parentNode.children[index + 1] || null;
+  }
+
   remove() {
     if (!this.parentNode) return;
     this.parentNode.children = this.parentNode.children.filter(
@@ -156,12 +189,23 @@ class Element {
     (this.listeners[type] ||= []).push(handler);
   }
 
+  closest(selector) {
+    let current = this;
+    while (current) {
+      if (matchesSimpleSelector(current, selector)) return current;
+      current = current.parentNode;
+    }
+    return null;
+  }
+
   click() {
     for (const handler of this.listeners.click || []) {
-      handler({ target: this });
+      handler({ target: this, stopPropagation() {}, preventDefault() {} });
     }
     this.ownerDocument._clicks.push(this);
   }
+
+  focus() {}
 
   cloneNode(deep = true) {
     const clone = new Element(this.tagName, this.ownerDocument);
@@ -551,11 +595,135 @@ async function casePackagedFlagStillChecksLexicon(document, env) {
   );
 }
 
+async function caseHistoryManagementReordersDeletesAndClears(document, env) {
+  let history = [
+    { id: 1, topic: "春夜", template_name: "五绝", created_at: "2026-01-01" },
+    { id: 2, topic: "秋思", template_name: "七绝", created_at: "2026-01-02" },
+    { id: 3, topic: "夏意", template_name: "五律", created_at: "2026-01-03" },
+  ];
+  env.setFetch((url, options = {}) => {
+    const method = String(options.method || "GET").toUpperCase();
+    if (url === "/api/history?all=1" && method === "GET") {
+      return {
+        json: async () => history.map((item) => ({ ...item })),
+      };
+    }
+    if (url === "/api/history/order" && method === "POST") {
+      const body = JSON.parse(options.body);
+      const byId = new Map(history.map((item) => [String(item.id), item]));
+      history = body.order.map((id) => byId.get(String(id))).filter(Boolean);
+      return { json: async () => ({ status: "ok", order: body.order }) };
+    }
+    if (url === "/api/history/delete" && method === "POST") {
+      const body = JSON.parse(options.body);
+      history = history.filter((item) => item.id !== body.id);
+      return { json: async () => ({ status: "ok", id: body.id }) };
+    }
+    if (url === "/api/history/clear" && method === "POST") {
+      const deleted = history.length;
+      history = [];
+      return { json: async () => ({ status: "ok", deleted }) };
+    }
+    return { json: async () => ({ status: "error" }) };
+  });
+
+  const historyModal = document.getElementById("history-modal");
+  historyModal.classList.remove("hidden");
+  env.eval("openHistoryManage();");
+  assert.equal(historyModal.classList.contains("hidden"), true);
+  assert.equal(
+    document
+      .getElementById("history-manage-modal")
+      .classList.contains("hidden"),
+    false,
+  );
+  assert.equal(
+    env.fetchCalls.some((call) => call.url === "/api/history?all=1"),
+    true,
+  );
+  await flush();
+
+  const list = document.getElementById("history-manage-list");
+  document.body.appendChild(list);
+  let rows = Array.from(list.children);
+  assert.deepEqual(
+    rows.map((row) => row.dataset.id),
+    ["1", "2", "3"],
+  );
+  assert.equal(rows[0].draggable, true);
+  env.eval(`
+    var historyRows = document.querySelectorAll(
+      "#history-manage-list .template-manage-item",
+    );
+    moveManageItem(
+      document.getElementById("history-manage-list"),
+      historyRows[0],
+      historyRows[2],
+      false,
+    );
+  `);
+  assert.deepEqual(
+    list.children.map((row) => row.dataset.id),
+    ["2", "3", "1"],
+    "moving a row below the last row puts it at the bottom",
+  );
+  env.eval("persistHistoryOrder();");
+  await flush();
+  const orderCall = env.fetchCalls.find(
+    (call) => call.url === "/api/history/order",
+  );
+  assert.ok(orderCall);
+  assert.equal(orderCall.options.method, "POST");
+  assert.ok(orderCall.options.headers["X-CSRF-Token"]);
+  assert.deepEqual(JSON.parse(orderCall.options.body), { order: [2, 3, 1] });
+  assert.deepEqual(
+    history.map((item) => item.id),
+    [2, 3, 1],
+  );
+
+  rows = Array.from(list.children);
+  rows[0].querySelector(".template-manage-delete").click();
+  assert.equal(env.eval("Boolean(confirmState)"), true);
+  assert.equal(confirmMessage(document), "history_manage.delete_confirm");
+  env.eval("runConfirm();");
+  await flush();
+  const deleteCall = env.fetchCalls.find(
+    (call) => call.url === "/api/history/delete",
+  );
+  assert.ok(deleteCall);
+  assert.equal(deleteCall.options.method, "POST");
+  assert.deepEqual(JSON.parse(deleteCall.options.body), { id: 2 });
+  assert.deepEqual(
+    list.children.map((row) => row.dataset.id),
+    ["3", "1"],
+  );
+
+  env.eval("clearHistory();");
+  assert.equal(env.eval("Boolean(confirmState)"), true);
+  assert.equal(confirmMessage(document), "history_manage.clear_confirm");
+  env.eval("runConfirm();");
+  await flush();
+  const clearCall = env.fetchCalls.find(
+    (call) => call.url === "/api/history/clear",
+  );
+  assert.ok(clearCall);
+  assert.equal(clearCall.options.method, "POST");
+  assert.ok(clearCall.options.headers["X-CSRF-Token"]);
+  assert.equal(history.length, 0);
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0].classList.contains("history-empty"), true);
+}
+
+function confirmMessage(document) {
+  return document.getElementById("confirm-message").textContent;
+}
+
 const cases = {
   export: caseExportDoesNotLeakControls,
   edit_button: caseEditButtonFollowsLastPoem,
   template_selection: caseSelectedTemplateValidation,
   lexicon_init: casePackagedFlagStillChecksLexicon,
+  history_management: caseHistoryManagementReordersDeletesAndClears,
 };
 
 async function main() {
