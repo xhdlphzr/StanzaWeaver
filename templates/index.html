@@ -2586,8 +2586,18 @@
         document.getElementById("feedback-section").classList.add("hidden");
         if (data.ok) {
           const topic = REQUEST_TOPIC;
-          const parts = (data.poems || []).map(function (p) {
-            return formatPoemBookTitle(p.title || "") + "\n" + (p.formatted_poem || "");
+          const sequencePoems = (data.poems || []).map(function (p) {
+            return {
+              title: p.title || p.planned_title || "",
+              formatted_poem: p.formatted_poem || "",
+              centered: p.centered !== false,
+            };
+          });
+          const parts = sequencePoems.map(function (p) {
+            return (
+              p.formatted_poem ||
+              formatPoemBookTitle(p.title || "") + "\n" + (p.title || "")
+            );
           });
           const poemText =
             formatPoemBookTitle(data.title || "") + "\n\n" + parts.join("\n\n");
@@ -2601,6 +2611,10 @@
               topic: topic,
               template_name: t("sequence.history_label"),
               poem: poemText,
+              centered: sequencePoems.every(function (p) {
+                return p.centered !== false;
+              }),
+              sequence: sequencePoems,
             }),
           });
         }
@@ -3328,7 +3342,25 @@
             ? lines[0].trim()
             : String(item.topic || "").trim();
         var centered = historyItemCentered(item);
-        renderPoemContent(display, title, poemText, lines, centered, true);
+        if (Array.isArray(item.sequence) && item.sequence.length) {
+          display.appendChild(buildPoemTitle(lines[0].trim() || item.topic || "", true));
+          item.sequence.forEach(function (poem) {
+            var wrap = document.createElement("div");
+            wrap.className = "sequence-poem";
+            var poetry = String(poem.formatted_poem || "");
+            var poemTitle = String(poem.title || "");
+            var parts = splitFormattedTitle(poetry, poemTitle);
+            if (poemTitle) {
+              wrap.appendChild(
+                buildPoemTitle(formatPoemBookTitle(poemTitle), poem.centered !== false),
+              );
+            }
+            wrap.appendChild(buildPoemBody(parts.body || poetry, poem.centered !== false));
+            display.appendChild(wrap);
+          });
+        } else {
+          renderPoemContent(display, title, poemText, lines, centered, true);
+        }
         document.body.appendChild(clone);
 
         const fontsReady =

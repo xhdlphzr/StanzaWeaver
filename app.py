@@ -3077,7 +3077,8 @@ def _init_history_db() -> None:
                 poem TEXT,
                 created_at TEXT DEFAULT (datetime('now','localtime')),
                 pinned INTEGER NOT NULL DEFAULT 0,
-                centered INTEGER
+                centered INTEGER,
+                sequence_json TEXT
             )"""
             )
             columns = {row[1] for row in conn.execute("PRAGMA table_info(history)")}
@@ -3093,6 +3094,12 @@ def _init_history_db() -> None:
             if "centered" not in columns:
                 try:
                     conn.execute("ALTER TABLE history ADD COLUMN centered INTEGER")
+                except sqlite3.OperationalError as e:
+                    if "duplicate column name" not in str(e).lower():
+                        raise
+            if "sequence_json" not in columns:
+                try:
+                    conn.execute("ALTER TABLE history ADD COLUMN sequence_json TEXT")
                 except sqlite3.OperationalError as e:
                     if "duplicate column name" not in str(e).lower():
                         raise
@@ -3123,7 +3130,7 @@ def api_get_history() -> Any:
                 )
                 pattern = f"%{escaped}%"
                 rows = conn.execute(
-                    "SELECT id, topic, template_name, poem, created_at, pinned, centered "
+                    "SELECT id, topic, template_name, poem, created_at, pinned, centered, sequence_json "
                     "FROM history WHERE topic LIKE ? ESCAPE '\\' "
                     "OR template_name LIKE ? ESCAPE '\\' "
                     "OR poem LIKE ? ESCAPE '\\' "
@@ -3132,7 +3139,7 @@ def api_get_history() -> Any:
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT id, topic, template_name, poem, created_at, pinned, centered "
+                    "SELECT id, topic, template_name, poem, created_at, pinned, centered, sequence_json "
                     "FROM history ORDER BY pinned DESC, id DESC LIMIT 50"
                 ).fetchall()
         finally:
@@ -3150,6 +3157,9 @@ def api_get_history() -> Any:
                 "created_at": r[4],
                 "pinned": bool(r[5]),
                 "centered": None if r[6] is None else bool(r[6]),
+                "sequence": (
+                    json.loads(r[7]) if isinstance(r[7], str) and r[7] else None
+                ),
             }
             for r in rows
         ]
@@ -3228,14 +3238,21 @@ def api_save_history() -> Any:
         hdb = get_history_db_path()
         conn = sqlite3.connect(str(hdb))
         try:
+            raw_sequence = data.get("sequence")
+            sequence_json = (
+                json.dumps(raw_sequence, ensure_ascii=False)
+                if isinstance(raw_sequence, list)
+                else None
+            )
             cursor = conn.execute(
-                "INSERT INTO history (topic, template_name, poem, centered) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO history (topic, template_name, poem, centered, sequence_json) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (
                     str(data.get("topic", "")),
                     str(data.get("template_name", "")),
                     str(data.get("poem", "")),
                     int(bool(data.get("centered", True))),
+                    sequence_json,
                 ),
             )
             history_id = int(cursor.lastrowid or 0)
