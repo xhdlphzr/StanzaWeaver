@@ -1166,6 +1166,59 @@ def test_route_create_rejects_oversized_syllables_and_alternatives(
     assert "alternative" in too_many.get_json()["message"].lower()
 
 
+def test_route_create_syllable_limit_boundary(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The route accepts 100 syllables per line and rejects 101."""
+    _patch_write(monkeypatch)
+    calls: list[str] = []
+    _patch_register(monkeypatch, calls)
+    monkeypatch.setattr(app_module.socketio, "emit", lambda *a, **k: None)
+    too_many = client.post(
+        "/api/templates/custom",
+        json={
+            "name": "超限音节",
+            "language": "zh",
+            "lines": 1,
+            "syllables_per_line": [101],
+            "constraints": [],
+        },
+        headers=_csrf_headers(),
+    )
+    assert too_many.status_code == 400
+    assert (
+        "Syllables per line must be between 1 and 100" in too_many.get_json()["message"]
+    )
+    ok = client.post(
+        "/api/templates/custom",
+        json={
+            "name": "边界音节",
+            "language": "zh",
+            "lines": 1,
+            "syllables_per_line": [100],
+            "constraints": [],
+        },
+        headers=_csrf_headers(),
+    )
+    assert ok.status_code == 200
+    assert ok.get_json()["status"] == "ok"
+    assert calls
+
+
+def test_create_custom_template_rejects_unbounded_syllables_directly() -> None:
+    """The internal creation helper keeps its own syllable-count guard."""
+    status, payload = app_module._create_custom_template(
+        name="直接超限",
+        language="zh",
+        lines=1,
+        syllables_per_line=[101],
+        alternatives=[[]],
+        custom_code="",
+    )
+    assert status == 400
+    assert "Syllables per line must be between 1 and 100" in payload["message"]
+
+
 def test_route_create_handles_nonfinite_numbers(client: FlaskClient) -> None:
     """Non-finite numeric fields return a JSON 400 instead of HTML 500."""
     bad_number = client.post(
