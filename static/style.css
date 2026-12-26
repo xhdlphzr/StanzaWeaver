@@ -1296,6 +1296,10 @@ input[type="password"]::-ms-clear {
   flex: 1;
 }
 
+.poem-export-capture .section-header-row {
+  display: none;
+}
+
 .btn-copy {
   background: rgba(255, 255, 255, 0.4);
   border: 1px solid rgba(180, 150, 120, 0.3);
