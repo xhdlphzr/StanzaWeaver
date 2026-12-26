@@ -207,16 +207,20 @@ class DistichonTemplate(PoetryTemplate):
         if total < 6:
             return False
         split = total - 6
+        words = [
+            w.strip(".,;:!?\"'()[]{}")
+            for w in line.split()
+            if w.strip(".,;:!?\"'()[]{}")
+        ]
         cum = 0
-        for w in line.split():
-            w_clean = w.strip(".,;:!?\"'()[]{}")
-            if not w_clean:
-                continue
-            n = len(_LATIN.analyze_word(w_clean))
-            if cum + n == split:
+        for word in words:
+            cum += len(_LATIN.analyze_word(word))
+            if cum == split:
                 return True
-            cum += n
-        return False
+        return any(
+            len(_LATIN.analyze_line(" ".join(words[:index]))) == split
+            for index in range(1, len(words))
+        )
 
     def validate_full(
         self, poem: list[str], syllables: list[list[Syllable]]
@@ -353,17 +357,23 @@ class HendecasyllabusTemplate(PoetryTemplate):
 
         if poem:
             line = poem[0]
+            words = [
+                w.strip(".,;:!?\"'()[]{}")
+                for w in line.split()
+                if w.strip(".,;:!?\"'()[]{}")
+            ]
             cum = 0
             boundary_ok = False
-            for w in line.split():
-                w_clean = w.strip(".,;:!?\"'()[]{}")
-                if not w_clean:
-                    continue
-                n = len(_LATIN.analyze_word(w_clean))
-                if cum + n == 5:
+            for word in words:
+                cum += len(_LATIN.analyze_word(word))
+                if cum == 5:
                     boundary_ok = True
                     break
-                cum += n
+            if not boundary_ok:
+                boundary_ok = any(
+                    len(_LATIN.analyze_line(" ".join(words[:index]))) == 5
+                    for index in range(1, len(words))
+                )
             if not boundary_ok:
                 errors.append(
                     "Syllables 5 and 6 must be separated by a foot boundary "

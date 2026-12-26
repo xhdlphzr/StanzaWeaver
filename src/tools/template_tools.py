@@ -339,6 +339,7 @@ class TemplateDraft:
     )
     rhyme_scheme: str = ""
     rhyme_distinct: bool = False
+    centered: bool = True
     code: str = ""
     #: Materialized structural rules (e.g. regulated-verse tone skeleton,
     #: three-level ending, solitary level); copied along with conversions.
@@ -402,6 +403,7 @@ class TemplateDraft:
             ],
             "rhyme_scheme": self.rhyme_scheme,
             "rhyme_distinct": self.rhyme_distinct,
+            "centered": self.centered,
             "code": self.code,
             "structural_rules": (
                 dict(self.structural_rules) if self.structural_rules else None
@@ -457,6 +459,7 @@ def draft_from_payload(payload: dict[str, Any]) -> TemplateDraft:
     draft.code = _as_text(payload.get("code"))
     draft.rhyme_scheme = _as_text(payload.get("rhyme_scheme")).strip()
     draft.rhyme_distinct = bool(payload.get("rhyme_distinct", False))
+    draft.centered = bool(payload.get("centered", True))
     try:
         draft.lines = int(payload.get("lines", 4))
     except TypeError, ValueError, OverflowError:
@@ -537,6 +540,12 @@ def execute_set_template_info(
     lines = draft.lines
     if "lines" in arguments:
         lines = _clamp_int(arguments.get("lines"), draft.lines, 1, 30)
+    if draft.rhyme_scheme:
+        from ..templates.rhyme import normalize_rhyme_scheme
+
+        _cleaned, rhyme_error = normalize_rhyme_scheme(draft.rhyme_scheme, lines)
+        if rhyme_error:
+            return {"error": rhyme_error}
     draft.name = name
     draft.language = language
     draft.lines = lines
@@ -625,7 +634,7 @@ def execute_set_constraints(
     draft.normalize()
     try:
         alternative_index = int(arguments.get("alternative", 0))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return {"error": "alternative must be an integer"}
     if alternative_index < 0 or alternative_index >= len(draft.alternatives):
         return {
@@ -712,6 +721,7 @@ def execute_set_from_template(
     )
     draft.rhyme_scheme = str(spec["rhyme_scheme"])
     draft.rhyme_distinct = bool(spec["rhyme_distinct"])
+    draft.centered = bool(spec.get("centered", True))
     draft.code = str(spec["code"])
     raw_rules = spec.get("structural_rules")
     draft.structural_rules = raw_rules if isinstance(raw_rules, dict) else None
@@ -824,6 +834,11 @@ def execute_template_tool(
     if name == "submit_template":
         if not draft.name:
             return {"error": "Set the template name with set_template_info first"}
+        from ..templates.rhyme import normalize_rhyme_scheme
+
+        _cleaned, rhyme_error = normalize_rhyme_scheme(draft.rhyme_scheme, draft.lines)
+        if rhyme_error:
+            return {"error": rhyme_error}
         draft.normalize()
         draft.submitted = True
         return {

@@ -611,16 +611,12 @@ def test_execute_set_from_template_auto_fallback_value() -> None:
 
 
 def test_execute_set_from_template_interval_and_free() -> None:
-    """A range takes the midpoint; free source templates stay unconstrained."""
+    """Variable or unrestricted syllable counts cannot be converted faithfully."""
     draft = tools.TemplateDraft(language="zh", lines=1)
     draft.normalize()
     result = tools.execute_set_from_template(draft, {"template_key": "fr_rondeau"})
-    assert result["status"] == "ok"
-    assert draft.lines == 15
-    assert draft.syllables_per_line == [9] * 15
-    assert all(
-        value == "" for table in draft.alternatives for row in table for value in row
-    )
+    assert "error" in result
+    assert draft.lines == 1
 
 
 def test_execute_set_from_template_errors() -> None:
@@ -1231,3 +1227,26 @@ def test_template_tools_handle_nonfinite_numbers() -> None:
     assert tools.draft_from_payload({"lines": float("inf")}).lines == 4
     assert convert_module.convert_syllable_count(float("inf")) == 7
     assert convert_module.convert_syllable_count((float("inf"), 4)) == 7
+
+
+def test_template_tool_rejects_stale_rhyme_scheme() -> None:
+    """Changing lines must not leave a stale rhyme scheme accepted."""
+    draft = tools.TemplateDraft(language="zh", lines=4)
+    draft.normalize()
+    draft.rhyme_scheme = "ABAB"
+    result = tools.execute_set_template_info(draft, {"lines": 8})
+    assert "error" in result
+    draft.name = "T"
+    draft.rhyme_scheme = "ABAB"
+    draft.lines = 8
+    result = tools.execute_template_tool(draft, "submit_template", {})
+    assert "error" in result
+
+
+def test_template_tool_allows_matching_rhyme_after_line_change() -> None:
+    """A matching scheme still validates after changing the line count."""
+    draft = tools.TemplateDraft(language="zh", lines=4)
+    draft.normalize()
+    draft.rhyme_scheme = "AABB"
+    result = tools.execute_set_template_info(draft, {"lines": 4})
+    assert result["status"] == "ok"

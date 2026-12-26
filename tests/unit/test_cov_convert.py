@@ -582,7 +582,9 @@ def test_convert_multi_kinds_carried_codes() -> None:
 
     register("test_convert_multi", _Multi())
     try:
-        spec, error = conv.convert_template("test_convert_multi", "en")
+        spec, error = conv.convert_template(
+            "test_convert_multi", "en", {"平": "light", "仄": "heavy"}
+        )
         assert error is None
         assert "multiple_kinds" in spec["carried_rules"]
         assert "custom_code" in spec["carried_rules"]

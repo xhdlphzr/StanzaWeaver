@@ -513,19 +513,17 @@ def convert_template(
     except TypeError, ValueError:
         raw_lines = 4
     lines = max(1, min(raw_lines, _MAX_LINES))
+    raw_counts = list(source_dict.get("syllables_per_line", []) or [])
+    if not raw_counts or any(
+        not isinstance(item, int) or isinstance(item, bool)
+        for item in raw_counts[:lines]
+    ):
+        return {}, (
+            "This template uses variable or unrestricted syllable counts; "
+            "custom templates require fixed syllable counts per line"
+        )
     syllables = _normalize_syllables(source_dict, lines)
     source_tables = _source_tables(source_dict, lines, syllables)
-    source_has_constraints = any(
-        str(value or "").strip()
-        for table in source_tables
-        for row in table
-        for cell in row
-        for value in (
-            cell.get("attributes", {}).values()
-            if isinstance(cell.get("attributes"), dict)
-            else {}
-        )
-    )
     alternatives: list[list[list[dict[str, Any]]]] = []
     for table in source_tables:
         alternatives.append(
@@ -543,6 +541,18 @@ def convert_template(
                 for row in table
             ]
         )
+
+    target_has_constraints = any(
+        str(value or "").strip()
+        for table in alternatives
+        for row in table
+        for cell in row
+        for value in (
+            cell.get("attributes", {}).values()
+            if isinstance(cell.get("attributes"), dict)
+            else {}
+        )
+    )
 
     raw_scheme = str(source_dict.get("rhyme_scheme", "") or "")
     rhyme_scheme, scheme_error = normalize_rhyme_scheme(raw_scheme, lines)
@@ -581,7 +591,7 @@ def convert_template(
         custom_code,
         structural_rules,
         rule_note,
-        source_has_constraints,
+        target_has_constraints,
     )
     dropped_rules = [str(rule) for rule in (source_dict.get("special_rules") or [])]
     if structural_drop_reason:
@@ -607,6 +617,7 @@ def convert_template(
         "carried_rules": carried_rules,
         "dropped_rules": dropped_rules,
         "mapped": normalized_mapping,
+        "centered": bool(source_dict.get("centered", True)),
     }
     return spec, None
 

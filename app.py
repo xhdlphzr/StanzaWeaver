@@ -1334,6 +1334,7 @@ def _template_source_code(base_key: str, template: Any) -> str:
                 rhyme_distinct=bool(data.get("rhyme_distinct", False)),
                 structural_rules=data.get("structural_rules"),
                 rule_note=str(data.get("rule_note", "")),
+                centered=bool(data.get("centered", True)),
             )
         except Exception as e:  # noqa: BLE001 - source rebuild: AI reference only
             logger.warning(
@@ -1882,6 +1883,12 @@ def handle_manual_edit(data: Any = None) -> None:
 def handle_resume_generation() -> None:
     """Resume a paused generation from the edited pipeline state."""
     session_id = request.sid  # type: ignore[attr-defined]
+    if _vocabulary_busy():
+        emit(
+            "error",
+            {"message": "Vocabulary is being updated; please wait and try again"},
+        )
+        return
     with _session_lock:
         if session_id in _active_jobs:
             emit("error", {"message": "A generation is already in progress"})
@@ -2334,6 +2341,7 @@ def _build_custom_template_code(
     rhyme_distinct: bool = False,
     structural_rules: dict[str, Any] | None = None,
     rule_note: str = "",
+    centered: bool = True,
 ) -> str:
     """Generate Python source for a custom template (written to disk).
 
@@ -2356,6 +2364,7 @@ def _build_custom_template_code(
             skeleton / three-ping-tails / isolated-ping).
         rule_note: User-written template rule description (given to the
             writer AI as a prompt).
+        centered: Whether custom poems are displayed centered by default.
 
     Returns:
         Source text that can be written directly to
@@ -2429,6 +2438,7 @@ def _build_custom_template_code(
         f"    syllables_per_line = {syllables_per_line}\n"
         f"    rhyme_scheme = {json.dumps(rhyme_scheme, ensure_ascii=False)}\n"
         f"    rhyme_distinct = {rhyme_distinct!r}\n"
+        f"    centered = {centered!r}\n"
         f"    custom_code = {json.dumps(custom_code, ensure_ascii=False)}\n"
         f"    structural_rules = {structural_rules!r}\n"
         f"    rule_note = {json.dumps(rule_note, ensure_ascii=False)}\n"
@@ -2508,6 +2518,7 @@ def _create_custom_template(
     rhyme_distinct: bool = False,
     structural_rules: dict[str, Any] | None = None,
     rule_note: str = "",
+    centered: bool = True,
 ) -> tuple[int, dict[str, Any]]:
     """Persist a custom template and hot-register it.
 
@@ -2523,6 +2534,7 @@ def _create_custom_template(
         structural_rules: Materialized structural rules (optional).
         rule_note: User-written template rule description (optional; prompt
             for the writer AI).
+        centered: Whether custom poems are displayed centered by default.
 
     Returns:
         (HTTP status code, response payload); success includes the key.
@@ -2612,6 +2624,7 @@ def _create_custom_template(
         rhyme_distinct=rhyme_distinct,
         structural_rules=structural,
         rule_note=rule_note,
+        centered=centered,
     )
 
     try:
@@ -2707,6 +2720,7 @@ def _create_custom_template_from_draft(
             dict(draft.structural_rules) if draft.structural_rules else None
         ),
         rule_note=str(draft.rule_note),
+        centered=bool(getattr(draft, "centered", True)),
     )
 
 
@@ -2825,6 +2839,7 @@ def api_create_custom_template() -> Any:
         rhyme_distinct=rhyme_distinct,
         structural_rules=structural_rules,
         rule_note=rule_note,
+        centered=bool(data.get("centered", True)),
     )
     return jsonify(payload), status
 
@@ -3071,7 +3086,8 @@ def _init_history_db() -> None:
                 poem TEXT,
                 created_at TEXT DEFAULT (datetime('now','localtime')),
                 pinned INTEGER NOT NULL DEFAULT 0,
-                centered INTEGER
+                centered INTEGER,
+                sequence_json TEXT
             )"""
             )
             columns = {row[1] for row in conn.execute("PRAGMA table_info(history)")}
@@ -3090,9 +3106,60 @@ def _init_history_db() -> None:
                 except sqlite3.OperationalError as e:
                     if "duplicate column name" not in str(e).lower():
                         raise
+            if "sequence_json" not in columns:
+                try:
+                    conn.execute("ALTER TABLE history ADD COLUMN sequence_json TEXT")
+                except sqlite3.OperationalError as e:
+                    if "duplicate column name" not in str(e).lower():
+                        raise
             conn.commit()
         finally:
             conn.close()
+
+
+def _infer_history_centered(template_name: str) -> bool:
+    """Infer alignment for legacy history rows saved before centered existed."""
+    if not template_name:
+        return True
+    try:
+        import yaml
+
+        from src.templates import list_dicts
+
+        dictionaries = []
+        for lang in ("zh", "en"):
+            path = _I18N_DIR / f"{lang}.yaml"
+            if path.exists():
+                with open(path, encoding="utf-8") as handle:
+                    dictionaries.append(yaml.safe_load(handle) or {})
+        for item in list_dicts():
+            key = str(item.get("key", ""))
+            names = {str(item.get("name", ""))}
+            for data in dictionaries:
+                translated = str(
+                    (data.get("template_names") or {}).get(key) or item.get("name", "")
+                )
+                lang_label = str(
+                    (data.get("template_modal") or {}).get(
+                        "lang_" + str(item.get("language", "")),
+                        item.get("language", ""),
+                    )
+                )
+                fmt = str(
+                    (data.get("template") or {}).get("name_format", "{name} · {lang}")
+                )
+                names.update(
+                    (
+                        translated,
+                        fmt.format(name=translated, lang=lang_label),
+                        fmt.format(name=item.get("name", ""), lang=lang_label),
+                    )
+                )
+            if template_name in names:
+                return bool(item.get("centered", True))
+    except Exception:  # noqa: BLE001 - legacy inference must never break history reads
+        return True
+    return True
 
 
 @app.route("/api/history", methods=["GET"])
@@ -3117,7 +3184,7 @@ def api_get_history() -> Any:
                 )
                 pattern = f"%{escaped}%"
                 rows = conn.execute(
-                    "SELECT id, topic, template_name, poem, created_at, pinned, centered "
+                    "SELECT id, topic, template_name, poem, created_at, pinned, centered, sequence_json "
                     "FROM history WHERE topic LIKE ? ESCAPE '\\' "
                     "OR template_name LIKE ? ESCAPE '\\' "
                     "OR poem LIKE ? ESCAPE '\\' "
@@ -3126,7 +3193,7 @@ def api_get_history() -> Any:
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT id, topic, template_name, poem, created_at, pinned, centered "
+                    "SELECT id, topic, template_name, poem, created_at, pinned, centered, sequence_json "
                     "FROM history ORDER BY pinned DESC, id DESC LIMIT 50"
                 ).fetchall()
         finally:
@@ -3143,7 +3210,14 @@ def api_get_history() -> Any:
                 "poem": r[3],
                 "created_at": r[4],
                 "pinned": bool(r[5]),
-                "centered": None if r[6] is None else bool(r[6]),
+                "centered": (
+                    _infer_history_centered(str(r[2] or ""))
+                    if r[6] is None
+                    else bool(r[6])
+                ),
+                "sequence": (
+                    json.loads(r[7]) if isinstance(r[7], str) and r[7] else None
+                ),
             }
             for r in rows
         ]
@@ -3222,16 +3296,24 @@ def api_save_history() -> Any:
         hdb = get_history_db_path()
         conn = sqlite3.connect(str(hdb))
         try:
-            conn.execute(
-                "INSERT INTO history (topic, template_name, poem, centered) "
-                "VALUES (?, ?, ?, ?)",
+            raw_sequence = data.get("sequence")
+            sequence_json = (
+                json.dumps(raw_sequence, ensure_ascii=False)
+                if isinstance(raw_sequence, list)
+                else None
+            )
+            cursor = conn.execute(
+                "INSERT INTO history (topic, template_name, poem, centered, sequence_json) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (
                     str(data.get("topic", "")),
                     str(data.get("template_name", "")),
                     str(data.get("poem", "")),
                     int(bool(data.get("centered", True))),
+                    sequence_json,
                 ),
             )
+            history_id = int(cursor.lastrowid or 0)
             conn.commit()
         finally:
             conn.close()
@@ -3243,7 +3325,43 @@ def api_save_history() -> Any:
         data.get("template_name", ""),
         data.get("topic", ""),
     )
-    return jsonify({"status": "ok"})
+    return jsonify({"status": "ok", "id": history_id})
+
+
+@app.route("/api/history/update", methods=["POST"])
+def api_update_history() -> Any:
+    """Update an existing history record after a manual poem edit."""
+    import sqlite3
+
+    if not _require_csrf():
+        return jsonify({"status": "error", "message": "Missing security token"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Invalid request format"}), 400
+    try:
+        record_id = int(str(data.get("id")))
+    except TypeError, ValueError:
+        return jsonify({"status": "error", "message": "Invalid record id"}), 400
+    try:
+        _init_history_db()
+        conn = sqlite3.connect(str(get_history_db_path()))
+        try:
+            cursor = conn.execute(
+                "UPDATE history SET poem = ?, centered = ? WHERE id = ?",
+                (
+                    str(data.get("poem", "")),
+                    int(bool(data.get("centered", True))),
+                    record_id,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    if cursor.rowcount == 0:
+        return jsonify({"status": "error", "message": "Record not found"}), 404
+    return jsonify({"status": "ok", "id": record_id})
 
 
 def start_server() -> None:

@@ -480,3 +480,28 @@ def test_main_uses_local_window_url_for_wildcard_and_ipv6(
     monkeypatch.setenv("STANZAWEAVER_PORT", "6000")
     app_module.main()
     assert urls[-1] == "http://[::1]:6000"
+
+
+def test_history_sequence_migration_reraises_non_duplicate_errors(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-duplicate error while adding sequence_json is re-raised."""
+    monkeypatch.setattr(app_module, "_HISTORY_DB_PATH", tmp_path / "h.db")
+
+    class _Conn:
+        def execute(self, sql: str, *_a: Any) -> Any:
+            if sql.upper().lstrip().startswith("PRAGMA"):
+                return [(0, "pinned"), (0, "centered")]
+            if sql.upper().lstrip().startswith("ALTER"):
+                raise sqlite3.OperationalError("database is locked")
+            return []
+
+        def commit(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *_a, **_k: _Conn())
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        app_module._init_history_db()

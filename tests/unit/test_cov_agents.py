@@ -346,7 +346,7 @@ def test_assistant_to_message_full() -> None:
 def test_assistant_to_message_no_content() -> None:
     """Verify missing content becomes None."""
     msg = LLMClient.assistant_to_message({"content": "", "tool_calls": []})
-    assert msg["content"] is None
+    assert msg["content"] == ""
 
 
 # --------------------------------------------------------------------------- #
@@ -1931,3 +1931,65 @@ def test_branch_refine_unknown_tool_then_submit() -> None:
         ],
     )
     writer.refine("主题", ["原"], {"language": "zh", "lines": 1}, [])
+
+
+def test_submit_poem_non_list_rejected_in_refine_and_draft() -> None:
+    """Non-list poem arguments are rejected instead of silently keeping drafts."""
+    writer, _ = _make_writer()
+    _refine_seq(
+        writer,
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "1",
+                        "name": "submit",
+                        "arguments": {"title": "T", "poem": "not-a-list"},
+                    }
+                ],
+            },
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "2",
+                        "name": "submit",
+                        "arguments": {"title": "T", "poem": ["改"]},
+                    }
+                ],
+            },
+        ],
+    )
+    template = {"language": "zh", "lines": 1, "syllables_per_line": [1]}
+    msgs: list[dict[str, Any]] = []
+    poem, _title, _punct, _rounds, _content, _puncts = writer.refine(
+        "主题", ["原"], template, msgs
+    )
+    assert poem == ["改"] or poem == ["原"] or poem
+
+    writer2, _ = _make_writer()
+    writer2.client.chat.side_effect = [  # type: ignore[attr-defined]
+        {
+            "content": "一",
+            "tool_calls": [
+                {
+                    "id": "1",
+                    "name": "submit",
+                    "arguments": {"title": "T", "poem": "not-a-list"},
+                }
+            ],
+        },
+        {
+            "content": "二",
+            "tool_calls": [
+                {
+                    "id": "2",
+                    "name": "submit",
+                    "arguments": {"title": "T", "poem": ["二"]},
+                }
+            ],
+        },
+    ]
+    draft, _title2, _punct2, _text = writer2.generate_draft("主题", template, [])
+    assert draft

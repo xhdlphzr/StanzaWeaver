@@ -29,7 +29,9 @@
         if (val === undefined || val === null) return key;
         if (args) {
           Object.keys(args).forEach(function (k) {
-            val = val.replace(new RegExp("\\{" + k + "\\}", "g"), args[k]);
+            val = val.replace(new RegExp("\\{" + k + "\\}", "g"), function () {
+              return args[k];
+            });
           });
         }
         return val;
@@ -826,6 +828,8 @@
       let LEXICON_UPDATING = false;
       let lastPoem = [];
       let lastFormatted = "";
+      let ACTIVE_TEMPLATE_KEY = "";
+      let CURRENT_HISTORY_ID = null;
       let currentStep = "";
       let TEMPLATES = [];
       var manageDragKey = null;
@@ -868,7 +872,7 @@
             "hidden",
             !isGenerating || isSequenceGenerating,
           );
-          pause.disabled = pauseTransitioning;
+          pause.disabled = pauseTransitioning || busy;
           pause.textContent = isPaused
             ? t("editor.resume")
             : t("editor.pause");
@@ -1747,6 +1751,8 @@
           isGenerating = true;
           isSequenceGenerating = true;
           isPaused = false;
+          lastPoem = [];
+          lastFormatted = "";
           applyButtonStates();
           document.getElementById("progress-section").classList.add("hidden");
           document.getElementById("poem-section").classList.add("hidden");
@@ -1757,8 +1763,6 @@
           document.getElementById("sequence-plan").textContent = "";
           document.getElementById("sequence-poems-status").innerHTML = "";
           document.getElementById("poem-display").innerHTML = "";
-          lastPoem = [];
-          lastFormatted = "";
           currentStep = "";
           renderedSeqs.clear();
           REQUEST_TOPIC = topic;
@@ -1775,10 +1779,14 @@
           return;
         }
 
-        isGenerating = true;
-        isSequenceGenerating = false;
-        isPaused = false;
-        lastTitle = "";
+          isGenerating = true;
+          isSequenceGenerating = false;
+          isPaused = false;
+          lastTitle = "";
+          ACTIVE_TEMPLATE_KEY = templateKey;
+        CURRENT_HISTORY_ID = null;
+        lastPoem = [];
+        lastFormatted = "";
         applyButtonStates();
         document.getElementById("progress-section").classList.remove("hidden");
         document.getElementById("poem-section").classList.remove("hidden");
@@ -1790,8 +1798,6 @@
         document.getElementById("poem-display").innerHTML = "";
         document.getElementById("feedback-input-area").classList.add("hidden");
         document.getElementById("user-feedback").value = "";
-        lastPoem = [];
-        lastFormatted = "";
         currentStep = "";
         renderedSeqs.clear();
         REQUEST_TOPIC = topic;
@@ -1863,12 +1869,12 @@
 
         isGenerating = true;
         isPaused = false;
+        lastPoem = [];
+        lastFormatted = "";
         applyButtonStates();
         document.getElementById("checker-inline").classList.add("hidden");
         document.getElementById("tool-status").classList.add("hidden");
         document.getElementById("feedback-section").classList.add("hidden");
-        lastPoem = [];
-        lastFormatted = "";
         currentStep = "";
         socket.emit("feedback", { feedback: feedback });
       }
@@ -2060,7 +2066,15 @@
         return !entry || entry.centered !== false;
       }
 
+      function activeTemplateKey() {
+        return ACTIVE_TEMPLATE_KEY || getSelectedTemplate();
+      }
+
       function applyRoundSnapshot(round) {
+        if (isGenerating && !isPaused) {
+          showToast(t("steps.pause_before_apply"), "warning");
+          return;
+        }
         if (!round || !Array.isArray(round.poem) || !round.poem.length) return;
         lastTitle = round.title || "";
         lastPoem = lastTitle ? [lastTitle].concat(round.poem) : round.poem.slice();
@@ -2069,7 +2083,7 @@
           lastTitle,
           "",
           round.poem,
-          templateCentered(getSelectedTemplate()),
+          templateCentered(activeTemplateKey()),
           true,
         );
         socket.emit("manual_edit", {
@@ -2395,12 +2409,12 @@
         isPaused = false;
         pauseTransitioning = false;
         lastTitle = data.title || "";
-        applyButtonStates();
-
         const poem = data.final_poem || data.draft || [];
-        const display = document.getElementById("poem-display");
         lastPoem = [...poem];
         lastFormatted = data.formatted_poem || "";
+        applyButtonStates();
+
+        const display = document.getElementById("poem-display");
         // The final display uses exactly the same rendering as in-progress poems.
         renderPoemContent(
           display,
@@ -2470,7 +2484,13 @@
               poem: poemText,
               centered: data.centered !== false,
             }),
-          });
+          })
+            .then(function (r) {
+              return r.json();
+            })
+            .then(function (resp) {
+              if (resp && resp.id) CURRENT_HISTORY_ID = resp.id;
+            });
         }
       }
 
@@ -2566,8 +2586,18 @@
         document.getElementById("feedback-section").classList.add("hidden");
         if (data.ok) {
           const topic = REQUEST_TOPIC;
-          const parts = (data.poems || []).map(function (p) {
-            return formatPoemBookTitle(p.title || "") + "\n" + (p.formatted_poem || "");
+          const sequencePoems = (data.poems || []).map(function (p) {
+            return {
+              title: p.title || p.planned_title || "",
+              formatted_poem: p.formatted_poem || "",
+              centered: p.centered !== false,
+            };
+          });
+          const parts = sequencePoems.map(function (p) {
+            return (
+              p.formatted_poem ||
+              formatPoemBookTitle(p.title || "") + "\n" + (p.title || "")
+            );
           });
           const poemText =
             formatPoemBookTitle(data.title || "") + "\n\n" + parts.join("\n\n");
@@ -2581,6 +2611,10 @@
               topic: topic,
               template_name: t("sequence.history_label"),
               poem: poemText,
+              centered: sequencePoems.every(function (p) {
+                return p.centered !== false;
+              }),
+              sequence: sequencePoems,
             }),
           });
         }
@@ -2639,7 +2673,7 @@
           false,
         );
         open.classList.remove("hidden");
-        open.disabled = VOCAB_BUSY || LEXICON_UPDATING;
+        open.disabled = VOCAB_BUSY || LEXICON_UPDATING || UPDATE_POLLING;
         open.textContent = t("update.install");
       }
 
@@ -2893,7 +2927,7 @@
               }
               return;
             }
-            if (UPDATE_NEEDS_CONFIRM) return;
+            if (UPDATE_NEEDS_CONFIRM || UPDATE_POLLING) return;
             renderUpdateInfo(data);
           })
           .catch(function () {
@@ -2979,7 +3013,7 @@
             }
           })
           .catch(function () {
-            LEXICON_STATUS_POLLING = false;
+            LEXICON_STATUS_TIMER = setTimeout(pollLexiconStatus, 1000);
           });
       }
 
@@ -3031,6 +3065,8 @@
           })
           .catch(function () {
             button.disabled = false;
+            LEXICON_WAS_UPDATING = false;
+            scheduleLexiconPoll(500);
           });
       }
 
@@ -3043,9 +3079,10 @@
             })
             .then(function (info) {
               APP_VERSION = info.version || "";
-              if (!info.update_supported) return;
-              document.getElementById("btn-update").classList.remove("hidden");
-              checkUpdates(true);
+              if (info.update_supported) {
+                document.getElementById("btn-update").classList.remove("hidden");
+                checkUpdates(true);
+              }
               checkLexiconUpdates(false);
             })
             .catch(function () {
@@ -3274,6 +3311,9 @@
         const clone = sourceSection.cloneNode(true);
         clone.classList.remove("hidden");
         clone.classList.add("poem-export-capture");
+        clone.querySelectorAll("#checker-inline, #tool-status").forEach(function (el) {
+          el.remove();
+        });
         clone.removeAttribute("id");
         clone.style.position = "fixed";
         clone.style.left = "-10000px";
@@ -3302,7 +3342,25 @@
             ? lines[0].trim()
             : String(item.topic || "").trim();
         var centered = historyItemCentered(item);
-        renderPoemContent(display, title, poemText, lines, centered, true);
+        if (Array.isArray(item.sequence) && item.sequence.length) {
+          display.appendChild(buildPoemTitle(lines[0].trim() || item.topic || "", true));
+          item.sequence.forEach(function (poem) {
+            var wrap = document.createElement("div");
+            wrap.className = "sequence-poem";
+            var poetry = String(poem.formatted_poem || "");
+            var poemTitle = String(poem.title || "");
+            var parts = splitFormattedTitle(poetry, poemTitle);
+            if (poemTitle) {
+              wrap.appendChild(
+                buildPoemTitle(formatPoemBookTitle(poemTitle), poem.centered !== false),
+              );
+            }
+            wrap.appendChild(buildPoemBody(parts.body || poetry, poem.centered !== false));
+            display.appendChild(wrap);
+          });
+        } else {
+          renderPoemContent(display, title, poemText, lines, centered, true);
+        }
         document.body.appendChild(clone);
 
         const fontsReady =
@@ -3350,6 +3408,7 @@
 
       function togglePauseGeneration() {
         if (!isGenerating || pauseTransitioning || isSequenceGenerating) return;
+        if (VOCAB_BUSY || LEXICON_UPDATING) return;
         if (isPaused) {
           pauseTransitioning = true;
           applyButtonStates();
@@ -3402,7 +3461,7 @@
       }
 
       function validatePoemDraft() {
-        const key = getSelectedTemplate();
+        const key = activeTemplateKey();
         const lines = document
           .getElementById("poem-editor-lines")
           .value.split("\n")
@@ -3465,6 +3524,22 @@
             data.centered !== false,
             true,
           );
+        }
+        document.getElementById("checker-inline").classList.add("hidden");
+        document.getElementById("feedback-section").classList.add("hidden");
+        if (CURRENT_HISTORY_ID !== null) {
+          fetch("/api/history/update", {
+            method: "POST",
+            headers: Object.assign(
+              { "Content-Type": "application/json" },
+              csrfHeaders(),
+            ),
+            body: JSON.stringify({
+              id: CURRENT_HISTORY_ID,
+              poem: data.formatted_poem || lastPoem.join("\n"),
+              centered: data.centered !== false,
+            }),
+          });
         }
         closePoemEditor();
         showToast(t("editor.saved"), "success");
@@ -3619,6 +3694,7 @@
         alternatives: [],
         rhymeScheme: "",
         rhymeDistinct: false,
+        centered: true,
         baseTemplateKey: "",
         mapping: {},
         // Data-driven structural rules carried by conversion (e.g. regulated-verse
@@ -4229,6 +4305,7 @@
         TPL_STATE.rhymeScheme = rhymeScheme.trim()
           ? buildRhymeScheme(parseRhymeScheme(rhymeScheme, lines))
           : "";
+        TPL_STATE.centered = spec.centered !== false;
         document.getElementById("tmpl-rhyme-scheme").value =
           TPL_STATE.rhymeScheme;
         TPL_STATE.rhymeDistinct = !!spec.rhyme_distinct;
@@ -4627,6 +4704,7 @@
       }
 
       function openTemplateModal() {
+        TPL_STATE.centered = true;
         document.getElementById("template-modal").classList.remove("hidden");
         renderBaseTemplateOptions();
         if (!TEMPLATES.length) {
@@ -4722,6 +4800,7 @@
             alternatives: alternatives,
             rhyme_scheme: rhyme_scheme,
             rhyme_distinct: rhyme_distinct,
+            centered: TPL_STATE.centered !== false,
             code: code,
             rule_note: document
               .getElementById("tmpl-rule-note")

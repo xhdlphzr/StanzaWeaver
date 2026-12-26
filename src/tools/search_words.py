@@ -43,7 +43,7 @@ def execute_search_words(
     length = _text(arguments, "length")
     try:
         limit = max(1, min(int(arguments.get("limit", 20)), 50))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         limit = 20
 
     from ..config import get_config

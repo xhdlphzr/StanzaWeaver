@@ -877,6 +877,10 @@ html[lang="en"] .slogan {
   }
 }
 
+.stream-text.poem-left {
+  text-align: left;
+}
+
 .stream-text {
   font-size: 24px;
   line-height: 2.3;

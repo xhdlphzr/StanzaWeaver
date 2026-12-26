@@ -81,7 +81,11 @@ def _set_mode(path: Path, mode: int) -> bool:
         ]
         try:
             completed = subprocess.run(
-                command, capture_output=True, text=True, check=False
+                command,
+                capture_output=True,
+                text=True,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except OSError:
             return False

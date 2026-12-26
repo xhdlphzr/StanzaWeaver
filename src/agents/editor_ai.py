@@ -419,6 +419,22 @@ def _build_rewrite_system(
     )
 
 
+def _append_code_retry(
+    messages: list[Message], response: dict[str, Any], error: str
+) -> None:
+    """Append an assistant tool-call turn and matching tool responses."""
+    messages.append(LLMClient.assistant_to_message(response))
+    for tool_call in response.get("tool_calls") or []:
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": str(tool_call.get("id", "")),
+                "content": json.dumps({"error": error}, ensure_ascii=False),
+            }
+        )
+    messages.append({"role": "user", "content": error})
+
+
 class TemplateCodeRewriter:
     """Rewrite source template validation code into the target language.
 
@@ -501,14 +517,10 @@ class TemplateCodeRewriter:
                 code = str(arguments.get("code", "") or "").strip()
                 notes = str(arguments.get("notes", "") or "")
                 if not code:
-                    messages.append(LLMClient.assistant_to_message(response))
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": (
-                                "The submitted code is empty; call submit_code again."
-                            ),
-                        }
+                    _append_code_retry(
+                        messages,
+                        response,
+                        "The submitted code is empty; call submit_code again.",
                     )
                     continue
                 try:
@@ -520,27 +532,18 @@ class TemplateCodeRewriter:
                         "exec",
                     )
                 except SyntaxError as e:
-                    messages.append(LLMClient.assistant_to_message(response))
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": (
-                                f"The code has a syntax error ({e}); fix it and "
-                                "call submit_code again to submit."
-                            ),
-                        }
+                    _append_code_retry(
+                        messages,
+                        response,
+                        f"The code has a syntax error ({e}); fix it and "
+                        "call submit_code again to submit.",
                     )
                     continue
                 return {"status": "ok", "code": code, "notes": notes}
-            messages.append(LLMClient.assistant_to_message(response))
-            messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        "Be sure to call the submit_code tool to submit the "
-                        "rewritten code."
-                    ),
-                }
+            _append_code_retry(
+                messages,
+                response,
+                "Be sure to call the submit_code tool to submit the rewritten code.",
             )
         return {
             "status": "error",
