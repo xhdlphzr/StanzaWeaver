@@ -66,6 +66,19 @@ def test_history_pin_reports_api_error() -> None:
     assert "showToast(" in section
 
 
+def test_tool_status_renders_model_names_as_plain_text() -> None:
+    """Unknown model tool names stay text and known labels remain localized."""
+    section = _section("if (data.last_tool) {", "data.current_detail_step === 3 &&")
+    assert "innerHTML" not in section
+    assert 'document.createElement("span")' in section
+    assert 'label.className = "tool-label"' in section
+    assert "label.textContent = String(toolLabel)" in section
+    assert "result.textContent = String(data.last_tool_result)" in section
+    assert "Object.prototype.hasOwnProperty.call(" in section
+    for key in ("search_words", "modify", "submit", "_thinking"):
+        assert f"{key}: t(" in section
+
+
 def test_export_image_reports_blob_failure() -> None:
     """Canvas toBlob returning null should surface an error toast."""
     section = _section("function exportHistoryImage(", "let manualEditTimer")

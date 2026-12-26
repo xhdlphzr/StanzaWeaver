@@ -2257,15 +2257,22 @@
             submit: t("tools.submit"),
             _thinking: t("tools.thinking"),
           };
-          ts.innerHTML =
-            '<span class="tool-label">' +
-            (toolNames[data.last_tool] || data.last_tool) +
-            "</span>";
+          const toolLabel = Object.prototype.hasOwnProperty.call(
+            toolNames,
+            data.last_tool,
+          )
+            ? toolNames[data.last_tool]
+            : String(data.last_tool);
+          ts.textContent = "";
+          const label = document.createElement("span");
+          label.className = "tool-label";
+          label.textContent = String(toolLabel);
+          ts.appendChild(label);
           if (data.last_tool_result) {
-            ts.innerHTML +=
-              '<span class="tool-result">' +
-              escapeHtml(String(data.last_tool_result).substring(0, 200)) +
-              "</span>";
+            const result = document.createElement("span");
+            result.className = "tool-result";
+            result.textContent = String(data.last_tool_result).substring(0, 200);
+            ts.appendChild(result);
           }
         }
 
