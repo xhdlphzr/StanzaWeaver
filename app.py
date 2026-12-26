@@ -1882,6 +1882,12 @@ def handle_manual_edit(data: Any = None) -> None:
 def handle_resume_generation() -> None:
     """Resume a paused generation from the edited pipeline state."""
     session_id = request.sid  # type: ignore[attr-defined]
+    if _vocabulary_busy():
+        emit(
+            "error",
+            {"message": "Vocabulary is being updated; please wait and try again"},
+        )
+        return
     with _session_lock:
         if session_id in _active_jobs:
             emit("error", {"message": "A generation is already in progress"})

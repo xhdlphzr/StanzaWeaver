@@ -868,7 +868,7 @@
             "hidden",
             !isGenerating || isSequenceGenerating,
           );
-          pause.disabled = pauseTransitioning;
+          pause.disabled = pauseTransitioning || busy;
           pause.textContent = isPaused
             ? t("editor.resume")
             : t("editor.pause");
@@ -3350,6 +3350,7 @@
 
       function togglePauseGeneration() {
         if (!isGenerating || pauseTransitioning || isSequenceGenerating) return;
+        if (VOCAB_BUSY || LEXICON_UPDATING) return;
         if (isPaused) {
           pauseTransitioning = true;
           applyButtonStates();
