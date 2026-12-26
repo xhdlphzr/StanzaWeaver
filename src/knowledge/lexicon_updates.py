@@ -24,6 +24,8 @@ CHECK_INTERVAL_SECONDS = 6 * 60 * 60
 REMOTE_TIMEOUT_SECONDS = 10
 
 _STATE_LOCK = threading.RLock()
+#: Serializes upstream checks without blocking status readers on ``_STATE_LOCK``.
+_CHECK_LOCK = threading.RLock()
 _LEXICON_STATE: dict[str, Any] = {
     "updating": False,
     "checking": False,
@@ -83,27 +85,28 @@ def _remote_key(url: str) -> str | None:
 
 def check_lexicon_updates(force: bool = False) -> dict[str, Any]:
     """Compare upstream headers with the active snapshot and cache the result."""
-    with _STATE_LOCK:
-        now = time.time()
-        if (
-            not force
-            and _LEXICON_STATE["checked_at"]
-            and now - float(_LEXICON_STATE["checked_at"]) < CHECK_INTERVAL_SECONDS
-        ):
-            return _status_unlocked()
-        previous = dict(_LEXICON_STATE["available"])
+    with _CHECK_LOCK:
+        with _STATE_LOCK:
+            now = time.time()
+            if (
+                not force
+                and _LEXICON_STATE["checked_at"]
+                and now - float(_LEXICON_STATE["checked_at"]) < CHECK_INTERVAL_SECONDS
+            ):
+                return _status_unlocked()
         manifest = importer._read_manifest()
-        available: dict[str, dict[str, str]] = {}
         for lang, entry in manifest.items():
             if not isinstance(entry, dict):
+                with _STATE_LOCK:
+                    _LEXICON_STATE["available"].pop(lang, None)
                 continue
             update_url = entry.get("update_url")
             if not isinstance(update_url, str) or not update_url:
+                with _STATE_LOCK:
+                    _LEXICON_STATE["available"].pop(lang, None)
                 continue
             remote = _remote_key(update_url)
             if remote is None:
-                if lang in previous:
-                    available[lang] = previous[lang]
                 continue
             current = importer.snapshot_update_key(lang) or entry.get("remote_key")
             if current and remote != current:
@@ -113,7 +116,6 @@ def check_lexicon_updates(force: bool = False) -> dict[str, Any]:
                     "version": str(entry.get("version", "")),
                     "remote_key": remote,
                 }
-                available[lang] = info
                 # Publish each hit immediately so the UI can show its red prompt
                 # without waiting for the remaining upstreams to respond.
                 with _STATE_LOCK:
@@ -121,10 +123,10 @@ def check_lexicon_updates(force: bool = False) -> dict[str, Any]:
             else:
                 with _STATE_LOCK:
                     _LEXICON_STATE["available"].pop(lang, None)
-        _LEXICON_STATE["available"] = available
-        _LEXICON_STATE["checked_at"] = time.time()
-        _LEXICON_STATE["last_error"] = ""
-        return _status_unlocked()
+        with _STATE_LOCK:
+            _LEXICON_STATE["checked_at"] = time.time()
+            _LEXICON_STATE["last_error"] = ""
+            return _status_unlocked()
 
 
 def _prepare_snapshot(entry: dict[str, Any], raw: bytes) -> bytes | None:

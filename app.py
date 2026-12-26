@@ -2790,6 +2790,16 @@ def api_create_custom_template() -> Any:
         return jsonify(
             {"status": "error", "message": "Invalid syllables-per-line format"}
         ), 400
+    if any(count > MAX_CUSTOM_TEMPLATE_SYLLABLES for count in syllables_per_line):
+        return jsonify(
+            {
+                "status": "error",
+                "message": (
+                    "Syllables per line must be between 1 and "
+                    f"{MAX_CUSTOM_TEMPLATE_SYLLABLES}"
+                ),
+            }
+        ), 400
     if len(syllables_per_line) != lines:
         return jsonify(
             {

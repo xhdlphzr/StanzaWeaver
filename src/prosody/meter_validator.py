@@ -368,6 +368,9 @@ class MeterValidator:
         best: list[str] | None = None
         best_len: int | None = None
         constraint_error: list[str] | None = None
+        rhyme_cache: dict[str, tuple[str, ...] | None] | None = (
+            {} if getattr(template_obj, "supports_rhyme_cache", False) else None
+        )
         for tried, combo in enumerate(itertools.product(*line_variants), start=1):
             if alternatives is not None and not any(
                 all(
@@ -387,7 +390,10 @@ class MeterValidator:
                 if tried >= MAX_FULL_COMBOS:
                     break
                 continue
-            errs = template_obj.validate_full(poem, list(combo))
+            if rhyme_cache is not None:
+                errs = template_obj.validate_full(poem, list(combo), rhyme_cache)
+            else:
+                errs = template_obj.validate_full(poem, list(combo))
             if not errs:
                 return []
             if best_len is None or len(errs) < best_len:

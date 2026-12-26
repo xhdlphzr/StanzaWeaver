@@ -80,6 +80,21 @@ def test_tool_status_renders_model_names_as_plain_text() -> None:
         assert f"{key}: t(" in section
 
 
+def test_custom_template_syllable_inputs_are_capped() -> None:
+    """Frontend syllable inputs share the backend's 100-syllable upper bound."""
+    assert "var MAX_TPL_SYLLABLES = 100;" in HTML
+    clamp = _section("function clampSylCount(", "function clampKindCount()")
+    assert "return Math.min(n, MAX_TPL_SYLLABLES);" in clamp
+    raw = _section("function parseSylCountsRaw()", "function currentSylCounts(")
+    assert "return clampSylCount(s.trim());" in raw
+    converted = _section(
+        "function applyConvertedSpec(", "function applyTemplateConversion("
+    )
+    assert "return clampSylCount(count);" in converted
+    draft = _section("function applyDraftToForm(", "function openTemplateModal(")
+    assert "return clampSylCount(count);" in draft
+
+
 def test_export_image_reports_blob_failure() -> None:
     """Canvas toBlob returning null should surface an error toast."""
     section = _section("function exportHistoryImage(", "let manualEditTimer")

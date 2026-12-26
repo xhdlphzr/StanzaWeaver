@@ -3736,6 +3736,14 @@
         return Math.max(1, Math.min(n, 30));
       }
 
+      var MAX_TPL_SYLLABLES = 100;
+
+      function clampSylCount(value) {
+        var n = parseInt(value, 10);
+        if (isNaN(n) || n < 1) return 7;
+        return Math.min(n, MAX_TPL_SYLLABLES);
+      }
+
       function clampKindCount() {
         var el = document.getElementById("tmpl-kind-count");
         var n = parseInt(el.value, 10);
@@ -3749,8 +3757,7 @@
         var raw = document.getElementById("tmpl-syl-per-line").value.trim();
         if (!raw) return [];
         return raw.split(",").map(function (s) {
-          var n = parseInt(s.trim(), 10);
-          return isNaN(n) || n < 1 ? 7 : n;
+          return clampSylCount(s.trim());
         });
       }
 
@@ -4272,8 +4279,7 @@
         var counts = (spec.syllables_per_line || [])
           .slice(0, lines)
           .map(function (count) {
-            var n = parseInt(count, 10);
-            return isNaN(n) || n < 1 ? 7 : n;
+            return clampSylCount(count);
           });
         if (!counts.length) counts = [7];
         while (counts.length < lines) counts.push(counts[counts.length - 1]);
@@ -4634,8 +4640,7 @@
         var counts = (draft.syllables_per_line || [])
           .slice(0, lines)
           .map(function (count) {
-            var n = parseInt(count, 10);
-            return isNaN(n) || n < 1 ? 7 : n;
+            return clampSylCount(count);
           });
         if (!counts.length) counts = [7];
         while (counts.length < lines) counts.push(counts[counts.length - 1]);

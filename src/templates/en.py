@@ -59,6 +59,17 @@ def _en_rhyme_key(line_text: str) -> tuple[str, ...] | None:
     return tuple(sorted(set(tails)))
 
 
+def _cached_rhyme_key(
+    line_text: str, rhyme_cache: dict[str, tuple[str, ...] | None] | None
+) -> tuple[str, ...] | None:
+    """Return a strict rhyme key, reusing lookups within one validation."""
+    if rhyme_cache is None:
+        return _en_rhyme_key(line_text)
+    if line_text not in rhyme_cache:
+        rhyme_cache[line_text] = _en_rhyme_key(line_text)
+    return rhyme_cache[line_text]
+
+
 def _check_stress_count(
     poem: list[str], syllables: list[list[Syllable]], min_stress: int, errors: list[str]
 ) -> None:
@@ -80,7 +91,11 @@ def _check_stress_count(
 
 
 def _check_rhyme_group(
-    poem: list[str], indices: list[int], label: str, errors: list[str]
+    poem: list[str],
+    indices: list[int],
+    label: str,
+    errors: list[str],
+    rhyme_cache: dict[str, tuple[str, ...] | None] | None = None,
 ) -> None:
     """Check that a set of lines rhyme strictly by stress (shared tails).
 
@@ -89,13 +104,14 @@ def _check_rhyme_group(
         indices: Line numbers participating in this rhyme group (0-based).
         label: Rhyme group name (A/B/AA, ...).
         errors: Error list (appended in place).
+        rhyme_cache: Optional validation-scoped cache of per-line rhyme keys.
 
     """
     keys: list[tuple[int, tuple[str, ...]]] = []
     for idx in indices:
         if idx >= len(poem):
             continue
-        k = _en_rhyme_key(poem[idx])
+        k = _cached_rhyme_key(poem[idx], rhyme_cache)
         if k is None:
             errors.append(
                 f"Line {idx + 1} rhyme does not fall on a primary or secondary "
@@ -129,6 +145,7 @@ class ShakespeareSonnetTemplate(PoetryTemplate):
         "Within each quatrain the A and B rhymes must differ",
     )
     rhyme_scheme = "ABABCDCDEFEFGG"
+    supports_rhyme_cache = True
     syllables_per_line: ClassVar[list[int]] = [10] * 14
     rule_description = (
         "Rules: each line is iambic pentameter (10 syllables, with stress on "
@@ -151,13 +168,17 @@ class ShakespeareSonnetTemplate(PoetryTemplate):
         return [line for _ in range(14)]
 
     def validate_full(
-        self, poem: list[str], syllables: list[list[Syllable]]
+        self,
+        poem: list[str],
+        syllables: list[list[Syllable]],
+        rhyme_cache: dict[str, tuple[str, ...] | None] | None = None,
     ) -> list[str]:
         """Full check: stress minimum, ABAB CDCD EFEF GG scheme, distinct A/B.
 
         Args:
             poem: List of poem lines.
             syllables: Syllables per line.
+            rhyme_cache: Optional shared cache of per-line rhyme keys.
 
         Returns:
             List of error messages (empty means pass).
@@ -179,10 +200,12 @@ class ShakespeareSonnetTemplate(PoetryTemplate):
         for letter, indices, q_idx in rhyme_groups:
             if q_idx not in quatrain_rhymes:
                 quatrain_rhymes[q_idx] = {}
-            _check_rhyme_group(poem, indices, letter, errors)
+            _check_rhyme_group(poem, indices, letter, errors, rhyme_cache)
             for idx in indices:
                 if idx < len(poem):
-                    quatrain_rhymes[q_idx][letter] = _en_rhyme_key(poem[idx])
+                    quatrain_rhymes[q_idx][letter] = _cached_rhyme_key(
+                        poem[idx], rhyme_cache
+                    )
 
         for q_idx in range(3):
             values = quatrain_rhymes.get(q_idx, {})
@@ -212,6 +235,7 @@ class VillanelleTemplate(PoetryTemplate):
         "The A and B rhymes must differ",
     )
     rhyme_scheme = "ABAABAABAABAABAABAA"
+    supports_rhyme_cache = True
     syllables_per_line: ClassVar[list[int | tuple[int, int]]] = []
     rule_description = (
         "Rules: 19 lines in total (5 tercets + 1 quatrain); rhyme scheme "
@@ -238,13 +262,17 @@ class VillanelleTemplate(PoetryTemplate):
         return None
 
     def validate_full(
-        self, poem: list[str], syllables: list[list[Syllable]]
+        self,
+        poem: list[str],
+        syllables: list[list[Syllable]],
+        rhyme_cache: dict[str, tuple[str, ...] | None] | None = None,
     ) -> list[str]:
         """Full check: stress minimum, verbatim refrains, A/B rhymes and distinctness.
 
         Args:
             poem: List of poem lines.
             syllables: Syllables per line.
+            rhyme_cache: Optional shared cache of per-line rhyme keys.
 
         Returns:
             List of error messages (empty means pass).
@@ -270,11 +298,11 @@ class VillanelleTemplate(PoetryTemplate):
                         f"texts differ"
                     )
 
-        _check_rhyme_group(poem, self._rhyme_a, "A", errors)
-        _check_rhyme_group(poem, self._rhyme_b, "B", errors)
+        _check_rhyme_group(poem, self._rhyme_a, "A", errors, rhyme_cache)
+        _check_rhyme_group(poem, self._rhyme_b, "B", errors, rhyme_cache)
 
-        a_key = _en_rhyme_key(poem[0]) if poem else None
-        b_key = _en_rhyme_key(poem[1]) if len(poem) > 1 else None
+        a_key = _cached_rhyme_key(poem[0], rhyme_cache) if poem else None
+        b_key = _cached_rhyme_key(poem[1], rhyme_cache) if len(poem) > 1 else None
         if a_key and b_key and not set(a_key).isdisjoint(b_key):
             errors.append(
                 f"A/B rhymes should differ but share the tail {set(a_key) & set(b_key)}"
@@ -307,6 +335,7 @@ class HeroicCoupletTemplate(PoetryTemplate):
     lines = 2
     special_rules = ("Each line has at least 4 stressed syllables",)
     rhyme_scheme = "AA"
+    supports_rhyme_cache = True
     syllables_per_line: ClassVar[list[int]] = [10, 10]
     rule_description = (
         "Rules: each line is iambic pentameter (10 syllables), with at least "
@@ -329,13 +358,17 @@ class HeroicCoupletTemplate(PoetryTemplate):
         return [line, line]
 
     def validate_full(
-        self, poem: list[str], syllables: list[list[Syllable]]
+        self,
+        poem: list[str],
+        syllables: list[list[Syllable]],
+        rhyme_cache: dict[str, tuple[str, ...] | None] | None = None,
     ) -> list[str]:
         """Full check: stress minimum + AA rhyme.
 
         Args:
             poem: List of poem lines.
             syllables: Syllables per line.
+            rhyme_cache: Optional shared cache of per-line rhyme keys.
 
         Returns:
             List of error messages (empty means pass).
@@ -343,7 +376,7 @@ class HeroicCoupletTemplate(PoetryTemplate):
         """
         errors: list[str] = []
         _check_stress_count(poem, syllables, 4, errors)
-        _check_rhyme_group(poem, [0, 1], "AA", errors)
+        _check_rhyme_group(poem, [0, 1], "AA", errors, rhyme_cache)
         return errors
 
 

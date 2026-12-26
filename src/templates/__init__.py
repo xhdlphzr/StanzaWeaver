@@ -186,6 +186,8 @@ class PoetryTemplate(ABC):
     #: Whether to center when displaying (poems are centered; long-line forms
     #: such as ci may override to False for left alignment).
     centered: ClassVar[bool] = True
+    #: Whether ``validate_full`` accepts a validation-scoped rhyme cache.
+    supports_rhyme_cache: ClassVar[bool] = False
 
     def get_syllable_constraints(self) -> ConstraintTable | None:
         """Return the per-position syllable constraint table (one list per line).
