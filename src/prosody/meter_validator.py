@@ -153,7 +153,12 @@ class MeterValidator:
 
         if template_obj is not None and hasattr(template_obj, "validate_full"):
             full_errors = self._validate_full_variants(
-                template_obj, poem, all_syllables, language
+                template_obj,
+                poem,
+                all_syllables,
+                language,
+                constraints=None if alternatives else (constraints or None),
+                alternatives=alternatives or None,
             )
             for err in full_errors:
                 result.add_error(err)
@@ -304,6 +309,8 @@ class MeterValidator:
         poem: list[str],
         all_syllables: list[list[list[Syllable]]],
         language: str,
+        constraints: ConstraintTable | None = None,
+        alternatives: list[ConstraintTable] | None = None,
     ) -> list[str]:
         """Search combinations of all pronunciation/division variants per line.
 
@@ -335,7 +342,34 @@ class MeterValidator:
                 line_variants.append([[]])
         best: list[str] | None = None
         best_len: int | None = None
+        constraint_only_error: list[str] | None = None
         for tried, combo in enumerate(itertools.product(*line_variants), start=1):
+            if constraints is not None:
+                consistent = all(
+                    index >= len(constraints)
+                    or self._line_matches_variant(combo[index], constraints[index])
+                    for index in range(len(combo))
+                )
+            elif alternatives is not None:
+                consistent = any(
+                    all(
+                        index >= len(table)
+                        or self._line_matches_variant(combo[index], table[index])
+                        for index in range(len(combo))
+                    )
+                    for table in alternatives
+                )
+            else:
+                consistent = True
+            if not consistent:
+                if constraint_only_error is None:
+                    constraint_only_error = [
+                        "No single pronunciation variant satisfies both the "
+                        "positional constraints and the full meter rules"
+                    ]
+                if tried >= MAX_FULL_COMBOS:
+                    break
+                continue
             errs = template_obj.validate_full(poem, list(combo))
             if not errs:
                 return []
@@ -344,7 +378,7 @@ class MeterValidator:
                 best = errs
             if tried >= MAX_FULL_COMBOS:
                 break
-        return best if best is not None else []
+        return best if best is not None else (constraint_only_error or [])
 
     def validate_count_only(
         self,
