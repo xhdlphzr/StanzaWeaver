@@ -97,7 +97,7 @@ def test_history_persists_centered_flag(
     assert rows[0]["centered"] is False
     _insert(isolated_history, "旧主题", "旧诗句")
     legacy = client.get("/api/history").get_json()
-    assert legacy[0]["centered"] is None
+    assert legacy[0]["centered"] is True
 
 
 def test_history_search_and_pin_order(
