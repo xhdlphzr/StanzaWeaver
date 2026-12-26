@@ -1,20 +1,20 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-20",
+  "generated_at": "2026-12-26",
   "datasets": {
     "zh": {
       "name": "CC-CEDICT",
       "file": "zh/cedict.txt.gz",
       "compression": "gzip",
-      "sha256": "ecba87f22082508c3df08bfb74089b8691127fc8688cdf4ba0149af6870551a0",
-      "size": 3991755,
-      "content_sha256": "0c65b032b3caa00b53e167c106e3f1d5928e30d653e391ef0df6e9d02bac70c9",
-      "content_size": 9894069,
+      "sha256": "e48e7cde9b2f2b267d16c3fd6aa3082879cfd56314776ef4cfc865515252e4d5",
+      "size": 3993759,
+      "content_sha256": "dc4c1df37f4a5feabf44aaa3c51d6fc6e36087b9771222c34e2bd662fe9a8b30",
+      "content_size": 9899164,
       "source_url": "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
       "update_url": "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
       "remote_compression": "gzip",
-      "remote_key": "\"6b264b55-3ce8cb\"|Sat, 19 Dec 2026 09:16:05 GMT|3991755",
-      "version": "snapshot-2026-12-20",
+      "remote_key": "\"6b2e3455-3cf09f\"|Fri, 25 Dec 2026 09:16:05 GMT|3993759",
+      "version": "snapshot-2026-12-26",
       "license": "CC-BY-SA-4.0"
     },
     "en": {
