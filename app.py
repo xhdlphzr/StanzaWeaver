@@ -3108,6 +3108,35 @@ def _init_history_db() -> None:
             conn.close()
 
 
+def _infer_history_centered(template_name: str) -> bool:
+    """Infer alignment for legacy history rows saved before centered existed."""
+    if not template_name:
+        return True
+    try:
+        import yaml
+        from src.templates import list_dicts
+
+        dictionaries = []
+        for lang in ("zh", "en"):
+            path = _I18N_DIR / f"{lang}.yaml"
+            if path.exists():
+                with open(path, encoding="utf-8") as handle:
+                    dictionaries.append(yaml.safe_load(handle) or {})
+        for item in list_dicts():
+            key = str(item.get("key", ""))
+            names = {str(item.get("name", ""))}
+            for data in dictionaries:
+                translated = str((data.get("template_names") or {}).get(key) or item.get("name", ""))
+                lang_label = str((data.get("template_modal") or {}).get("lang_" + str(item.get("language", "")), item.get("language", "")))
+                fmt = str((data.get("template") or {}).get("name_format", "{name} · {lang}"))
+                names.update((translated, fmt.format(name=translated, lang=lang_label), fmt.format(name=item.get("name", ""), lang=lang_label)))
+            if template_name in names:
+                return bool(item.get("centered", True))
+    except Exception:
+        return True
+    return True
+
+
 @app.route("/api/history", methods=["GET"])
 def api_get_history() -> Any:
     """Read history records, optionally filtered by a search query.
@@ -3156,7 +3185,11 @@ def api_get_history() -> Any:
                 "poem": r[3],
                 "created_at": r[4],
                 "pinned": bool(r[5]),
-                "centered": None if r[6] is None else bool(r[6]),
+                "centered": (
+                    _infer_history_centered(str(r[2] or ""))
+                    if r[6] is None
+                    else bool(r[6])
+                ),
                 "sequence": (
                     json.loads(r[7]) if isinstance(r[7], str) and r[7] else None
                 ),
