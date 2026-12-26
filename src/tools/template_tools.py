@@ -631,7 +631,7 @@ def execute_set_constraints(
     draft.normalize()
     try:
         alternative_index = int(arguments.get("alternative", 0))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return {"error": "alternative must be an integer"}
     if alternative_index < 0 or alternative_index >= len(draft.alternatives):
         return {
