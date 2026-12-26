@@ -176,6 +176,7 @@ class LLMClient:
                 }
                 if parse_error:
                     entry["parse_error"] = parse_error
+                    entry["raw_arguments"] = tc.function.arguments
                 result["tool_calls"].append(entry)
 
         return result
@@ -274,7 +275,9 @@ class LLMClient:
                     "type": "function",
                     "function": {
                         "name": tc["name"],
-                        "arguments": json.dumps(tc["arguments"], ensure_ascii=False),
+                        "arguments": tc.get("raw_arguments")
+                        if tc.get("raw_arguments") is not None
+                        else json.dumps(tc["arguments"], ensure_ascii=False),
                     },
                 }
                 for tc in response["tool_calls"]
