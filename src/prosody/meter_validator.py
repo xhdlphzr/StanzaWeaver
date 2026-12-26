@@ -363,6 +363,7 @@ class MeterValidator:
                 line_variants.append([[]])
         best: list[str] | None = None
         best_len: int | None = None
+        constraint_error: list[str] | None = None
         for tried, combo in enumerate(itertools.product(*line_variants), start=1):
             if alternatives is not None and not any(
                 all(
@@ -372,6 +373,11 @@ class MeterValidator:
                 )
                 for table in alternatives
             ):
+                if constraint_error is None:
+                    constraint_error = [
+                        "No single pronunciation variant satisfies both the "
+                        "positional constraints and the full meter rules"
+                    ]
                 if tried >= MAX_FULL_COMBOS:
                     break
                 continue
@@ -383,7 +389,7 @@ class MeterValidator:
                 best = errs
             if tried >= MAX_FULL_COMBOS:
                 break
-        return best if best is not None else []
+        return best if best is not None else (constraint_error or [])
 
     def validate_count_only(
         self,
