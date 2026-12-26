@@ -309,8 +309,9 @@ def test_pause_transition_prevents_duplicate_resume_and_pause_submits() -> None:
 
 
 def test_refine_snapshots_use_template_centering_and_manual_status() -> None:
-    """Applying a round honors template alignment and renders manual rounds local."""
+    """Round rendering uses the active generation template, not a wrong source."""
     assert "function templateCentered(" in HTML
+    assert "templateCentered(getSelectedTemplate())" not in HTML
     assert "templateCentered(activeTemplateKey())" in HTML
     assert 'round.status === "manual"\n            ? "success"' in HTML
     assert '? t("steps.manual_edit_label")\n            : round.content' in HTML
@@ -478,6 +479,8 @@ def test_lexicon_update_prompt_is_wired_below_update_button_and_modal() -> None:
     assert '"?refresh=1"' in HTML
     assert "checkLexiconUpdates(false);" in HTML
     assert "checkLexiconUpdates(true);" in HTML
+    init_update = _section("function initUpdateUI()", "function openConfig()")
+    assert "              }\n              checkLexiconUpdates(false);" in init_update
     assert 'id="import-overlay"' not in HTML
     assert "pollImportStatus" in HTML
     assert "VOCAB_BUSY = true" in HTML
