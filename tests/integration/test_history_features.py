@@ -146,3 +146,49 @@ def test_history_pin_requires_csrf(client: FlaskClient, isolated_history: Path) 
     assert response.status_code == 200
     assert response.get_json()["pinned"] is True
     assert client.get("/api/history").get_json()[0]["pinned"] is True
+
+
+def test_history_update_endpoint_and_legacy_inference(
+    client: FlaskClient, isolated_history: Path
+) -> None:
+    """Update records with CSRF/id checks and infer legacy localized names."""
+    assert client.post("/api/history/update", json={}).status_code == 403
+    headers = _csrf()
+    assert client.post("/api/history/update", data="x", headers=headers).status_code == 400
+    assert client.post(
+        "/api/history/update", json={"id": "bad"}, headers=headers
+    ).status_code == 400
+    assert client.post(
+        "/api/history/update", json={"id": 9999, "poem": "x"}, headers=headers
+    ).status_code == 404
+    record_id = _insert(isolated_history, "主题", "旧诗句")
+    response = client.post(
+        "/api/history/update",
+        json={"id": record_id, "poem": "新诗句", "centered": False},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.get_json()["id"] == record_id
+    rows = client.get("/api/history").get_json()
+    assert rows[0]["poem"] == "新诗句"
+    assert rows[0]["centered"] is False
+    _insert(isolated_history, "旧", "旧诗", template_name="相见欢（汉语）") if False else None
+    conn = sqlite3.connect(str(isolated_history))
+    conn.execute(
+        "INSERT INTO history (topic, template_name, poem) VALUES (?, ?, ?)",
+        ("旧", "相见欢（汉语）", "旧诗"),
+    )
+    conn.commit()
+    conn.close()
+    assert client.get("/api/history").get_json()[0]["centered"] is False
+    import src.templates as templates_module
+
+    original = templates_module.list_dicts
+    templates_module.list_dicts = lambda: (_ for _ in ()).throw(RuntimeError("bad"))
+    try:
+        from app import _infer_history_centered
+
+        assert _infer_history_centered("anything") is True
+    finally:
+        templates_module.list_dicts = original
+
