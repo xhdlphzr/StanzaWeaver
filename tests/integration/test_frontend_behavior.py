@@ -24,6 +24,7 @@ STYLES = ROOT / "static" / "style.css"
         "edit_button",
         "template_selection",
         "lexicon_init",
+        "source_update_controls",
         "history_management",
     ],
 )

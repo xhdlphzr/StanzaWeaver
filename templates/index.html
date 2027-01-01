@@ -93,7 +93,7 @@
           <span class="update-button-wrap">
             <button
               id="btn-update"
-              class="btn-icon update-icon hidden"
+              class="btn-icon update-icon"
               data-i18n-title="header.update_title"
               title="检查更新"
             >
@@ -905,7 +905,12 @@
         }
         var updateOpen = document.getElementById("btn-update-open");
         if (updateOpen) {
-          updateOpen.disabled = UPDATE_POLLING || VOCAB_BUSY || LEXICON_UPDATING;
+          updateOpen.disabled =
+            UPDATE_POLLING || VOCAB_BUSY || LEXICON_UPDATING || !UPDATE_SUPPORTED;
+        }
+        var updateCheck = document.getElementById("btn-update-check");
+        if (updateCheck) {
+          updateCheck.disabled = !UPDATE_SUPPORTED;
         }
         const pause = document.getElementById("btn-pause");
         if (pause) {
@@ -1025,7 +1030,7 @@
           .getElementById("btn-update")
           .addEventListener("click", function () {
             openUpdateModal();
-            checkUpdates(false);
+            if (UPDATE_SUPPORTED) checkUpdates(false);
             checkLexiconUpdates(false);
           });
         document
@@ -2757,6 +2762,7 @@
 
       var APP_VERSION = "";
       var UPDATE_INFO = null;
+      var UPDATE_SUPPORTED = false;
 
       function setUpdateStatus(message, isError) {
         var el = document.getElementById("update-status");
@@ -2799,12 +2805,22 @@
           false,
         );
         open.classList.remove("hidden");
-        open.disabled = VOCAB_BUSY || LEXICON_UPDATING || UPDATE_POLLING;
+        open.disabled =
+          VOCAB_BUSY || LEXICON_UPDATING || UPDATE_POLLING || !UPDATE_SUPPORTED;
         open.textContent = t("update.install");
       }
 
       function openUpdateModal() {
         document.getElementById("update-modal").classList.remove("hidden");
+        if (!UPDATE_SUPPORTED) {
+          document.getElementById("update-current").textContent = t(
+            "update.current",
+            { version: APP_VERSION || "..." },
+          );
+          setUpdateStatus(t("update.disabled"), false);
+          applyButtonStates();
+          return;
+        }
         if (UPDATE_POLLING) {
           setUpdateButtonEnabled(false);
           return;
@@ -2840,7 +2856,10 @@
 
       function setUpdateButtonEnabled(enabled) {
         var btn = document.getElementById("btn-update-open");
-        if (btn) btn.disabled = !enabled || VOCAB_BUSY || LEXICON_UPDATING;
+        if (btn) {
+          btn.disabled =
+            !enabled || !UPDATE_SUPPORTED || VOCAB_BUSY || LEXICON_UPDATING;
+        }
       }
 
       function updateInstallStatusText(data) {
@@ -2884,7 +2903,7 @@
         UPDATE_NEEDS_CONFIRM = true;
         var btn = document.getElementById("btn-update-open");
         btn.classList.remove("hidden");
-        btn.disabled = VOCAB_BUSY || LEXICON_UPDATING;
+        btn.disabled = VOCAB_BUSY || LEXICON_UPDATING || !UPDATE_SUPPORTED;
         btn.textContent = t("update.continue_unsigned");
         applyButtonStates();
         setUpdateStatus(
@@ -2922,6 +2941,10 @@
       }
 
       function startUpdate() {
+        if (!UPDATE_SUPPORTED) {
+          setUpdateStatus(t("update.disabled"), true);
+          return;
+        }
         if (UPDATE_POLLING) return;
         if (VOCAB_BUSY || LEXICON_UPDATING) {
           setUpdateStatus(t("update.lexicon_update_blocked"), true);
@@ -3034,6 +3057,10 @@
       }
 
       function checkUpdates(silent) {
+        if (!UPDATE_SUPPORTED) {
+          if (!silent) setUpdateStatus(t("update.disabled"), true);
+          return;
+        }
         if (UPDATE_POLLING || UPDATE_NEEDS_CONFIRM) return;
         if (!silent) setUpdateStatus(t("update.checking"), false);
         fetch(silent ? "/api/update/check" : "/api/update/check?refresh=1", {
@@ -3205,10 +3232,15 @@
             })
             .then(function (info) {
               APP_VERSION = info.version || "";
-              if (info.update_supported) {
-                document.getElementById("btn-update").classList.remove("hidden");
-                checkUpdates(true);
+              UPDATE_SUPPORTED = !!info.update_supported;
+              document.getElementById("btn-update").classList.remove("hidden");
+              if (!UPDATE_SUPPORTED) {
+                document
+                  .getElementById("btn-update-open")
+                  .classList.remove("hidden");
               }
+              applyButtonStates();
+              if (UPDATE_SUPPORTED) checkUpdates(true);
               checkLexiconUpdates(false);
             })
             .catch(function () {
