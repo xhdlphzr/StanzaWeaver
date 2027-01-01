@@ -1393,7 +1393,9 @@ input[type="password"]::-ms-clear {
 
 .btn-accept:disabled,
 .btn-reject:disabled,
-.btn-send:disabled {
+.btn-send:disabled,
+.btn-primary:disabled,
+.btn-secondary:disabled {
   opacity: 0.45;
   filter: grayscale(1);
   cursor: not-allowed;

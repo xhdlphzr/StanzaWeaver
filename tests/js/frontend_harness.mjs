@@ -595,6 +595,124 @@ async function casePackagedFlagStillChecksLexicon(document, env) {
   );
 }
 
+async function caseSourceUpdateControlsStillAllowLexiconUpdates(document, env) {
+  const updateButton = document.getElementById("btn-update");
+  const checkButton = document.getElementById("btn-update-check");
+  const openButton = document.getElementById("btn-update-open");
+  updateButton.classList.add("hidden");
+  openButton.classList.add("hidden");
+  env.setFetch((url, options = {}) => {
+    const method = String(options.method || "GET").toUpperCase();
+    if (url === "/api/version") {
+      return {
+        json: async () => ({
+          status: "ok",
+          version: "6.7.0",
+          frozen: false,
+          update_supported: false,
+        }),
+      };
+    }
+    if (url === "/api/update/result") {
+      return { json: async () => ({ status: "none" }) };
+    }
+    if (url === "/api/update/install/status") {
+      return { json: async () => ({ status: "idle" }) };
+    }
+    if (url.startsWith("/api/lexicon/update/status")) {
+      return {
+        json: async () => ({
+          updating: false,
+          checking: false,
+          checked: true,
+          update_available: true,
+          languages: [{ code: "zh", name: "CC-CEDICT" }],
+          last_error: "",
+        }),
+      };
+    }
+    if (url === "/api/lexicon/update" && method === "POST") {
+      return {
+        ok: true,
+        json: async () => ({
+          updating: true,
+          checking: false,
+          checked: true,
+          update_available: true,
+          languages: [{ code: "zh", name: "CC-CEDICT" }],
+          last_error: "",
+        }),
+      };
+    }
+    return { ok: false, json: async () => ({ status: "error" }) };
+  });
+  env.eval("VOCAB_BUSY = false;");
+  env.eval("initUpdateUI();");
+  await flush();
+
+  assert.equal(
+    updateButton.classList.contains("hidden"),
+    false,
+    "source mode still shows the header update button",
+  );
+  assert.equal(
+    checkButton.disabled,
+    true,
+    "source mode disables software update checks",
+  );
+  assert.equal(
+    openButton.classList.contains("hidden"),
+    false,
+    "source mode shows the install button as disabled",
+  );
+  assert.equal(openButton.disabled, true);
+  assert.equal(
+    env.fetchCalls.some((call) => call.url.startsWith("/api/update/check")),
+    false,
+  );
+
+  env.eval("openUpdateModal();");
+  assert.equal(
+    document.getElementById("update-modal").classList.contains("hidden"),
+    false,
+  );
+  assert.equal(
+    document.getElementById("update-status").textContent,
+    "update.disabled",
+  );
+  env.eval("checkUpdates(false); startUpdate();");
+  await flush();
+  assert.equal(checkButton.disabled, true);
+  assert.equal(openButton.disabled, true);
+  assert.equal(
+    env.fetchCalls.some((call) => call.url.startsWith("/api/update/check")),
+    false,
+  );
+  const installMutation = env.fetchCalls.find(
+    (call) =>
+      call.options.method === "POST" &&
+      call.url.startsWith("/api/update/install"),
+  );
+  assert.equal(installMutation, undefined);
+
+  const badge = document.getElementById("lexicon-update-badge");
+  const panel = document.getElementById("update-lexicon-panel");
+  const lexiconButton = document.getElementById("btn-update-lexicon");
+  assert.equal(badge.classList.contains("hidden"), false);
+  assert.equal(panel.classList.contains("hidden"), false);
+  assert.equal(lexiconButton.classList.contains("hidden"), false);
+  assert.equal(lexiconButton.disabled, false);
+  env.eval("startLexiconUpdate();");
+  await flush();
+  const lexiconCall = env.fetchCalls.find(
+    (call) => call.url === "/api/lexicon/update",
+  );
+  assert.ok(lexiconCall, "source mode can still update bundled lexicons");
+  assert.equal(lexiconCall.options.method, "POST");
+  assert.ok(lexiconCall.options.headers["X-CSRF-Token"]);
+  assert.equal(env.eval("LEXICON_UPDATING"), true);
+}
+
 async function caseHistoryManagementReordersDeletesAndClears(document, env) {
   let history = [
     { id: 1, topic: "春夜", template_name: "五绝", created_at: "2026-01-01" },
@@ -723,6 +841,7 @@ const cases = {
   edit_button: caseEditButtonFollowsLastPoem,
   template_selection: caseSelectedTemplateValidation,
   lexicon_init: casePackagedFlagStillChecksLexicon,
+  source_update_controls: caseSourceUpdateControlsStillAllowLexiconUpdates,
   history_management: caseHistoryManagementReordersDeletesAndClears,
 };
 

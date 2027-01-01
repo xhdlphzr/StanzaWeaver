@@ -166,6 +166,35 @@ def test_update_translations_include_self_update_states() -> None:
             assert data["update"][key]
 
 
+def test_source_mode_shows_update_button_with_disabled_update_actions() -> None:
+    """Source mode keeps the update entry point but disables software updates."""
+    button = re.search(r'id="btn-update"\s+class="([^"]+)"', HTML)
+    assert button
+    assert "hidden" not in button.group(1)
+    assert "var UPDATE_SUPPORTED = false;" in HTML
+    init_update = _section("function initUpdateUI()", "function openConfig()")
+    assert "UPDATE_SUPPORTED = !!info.update_supported;" in init_update
+    assert (
+        'document.getElementById("btn-update").classList.remove("hidden");'
+        in init_update
+    )
+    assert "if (UPDATE_SUPPORTED) checkUpdates(true);" in init_update
+    assert "checkLexiconUpdates(false);" in init_update
+
+    checks = _section("function checkUpdates(silent)", "function initUpdateUI()")
+    assert "if (!UPDATE_SUPPORTED) {" in checks
+    start = _section("function startUpdate()", "function checkUpdateResult()")
+    assert "if (!UPDATE_SUPPORTED) {" in start
+    opening = _section("function openUpdateModal()", "function closeUpdateModal()")
+    assert "if (!UPDATE_SUPPORTED) {" in opening
+    assert 'setUpdateStatus(t("update.disabled"), false);' in opening
+    assert "updateCheck.disabled = !UPDATE_SUPPORTED;" in HTML
+    assert "|| !UPDATE_SUPPORTED;" in HTML
+    styles = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+    assert ".btn-secondary:disabled" in styles
+    assert ".btn-primary:disabled" in styles
+
+
 def test_socket_io_authenticates_with_csrf_token() -> None:
     """The browser Socket.IO handshake includes the page CSRF token."""
     html = (
@@ -480,7 +509,10 @@ def test_lexicon_update_prompt_is_wired_below_update_button_and_modal() -> None:
     assert "checkLexiconUpdates(false);" in HTML
     assert "checkLexiconUpdates(true);" in HTML
     init_update = _section("function initUpdateUI()", "function openConfig()")
-    assert "              }\n              checkLexiconUpdates(false);" in init_update
+    assert (
+        "              if (UPDATE_SUPPORTED) checkUpdates(true);\n"
+        "              checkLexiconUpdates(false);" in init_update
+    )
     assert 'id="import-overlay"' not in HTML
     assert "pollImportStatus" in HTML
     assert "VOCAB_BUSY = true" in HTML
@@ -494,11 +526,10 @@ def test_lexicon_update_prompt_is_wired_below_update_button_and_modal() -> None:
     assert 'document.getElementById("btn-reject").disabled = busy;' in HTML
     assert "data.updating || data.checking" in HTML
     assert "scheduleLexiconPoll(100)" in HTML
-    assert (
-        "updateOpen.disabled = UPDATE_POLLING || VOCAB_BUSY || LEXICON_UPDATING;"
-        in HTML
+    assert "UPDATE_POLLING || VOCAB_BUSY || LEXICON_UPDATING || !UPDATE_SUPPORTED;" in (
+        HTML
     )
-    assert "if (btn) btn.disabled = !enabled || VOCAB_BUSY || LEXICON_UPDATING;" in HTML
+    assert "!enabled || !UPDATE_SUPPORTED || VOCAB_BUSY || LEXICON_UPDATING;" in HTML
     assert "if (VOCAB_BUSY || LEXICON_UPDATING) {" in HTML
     assert "UPDATE_POLLING || UPDATE_NEEDS_CONFIRM" in HTML
     styles = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
