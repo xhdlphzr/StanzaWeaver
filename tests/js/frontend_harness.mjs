@@ -713,6 +713,83 @@ async function caseSourceUpdateControlsStillAllowLexiconUpdates(document, env) {
   assert.equal(env.eval("LEXICON_UPDATING"), true);
 }
 
+async function caseLexiconUpdateWaitsForBackgroundCheck(document, env) {
+  const badge = document.getElementById("lexicon-update-badge");
+  const lexiconButton = document.getElementById("btn-update-lexicon");
+  let checking = true;
+  let updatesStarted = 0;
+  const lexiconState = () => ({
+    updating: false,
+    checking,
+    checked: !checking,
+    update_available: true,
+    languages: [{ code: "zh", name: "CC-CEDICT" }],
+    last_error: "",
+  });
+  env.setFetch((url, options = {}) => {
+    const method = String(options.method || "GET").toUpperCase();
+    if (url === "/api/version") {
+      return {
+        json: async () => ({
+          status: "ok",
+          version: "6.7.0",
+          frozen: false,
+          update_supported: false,
+        }),
+      };
+    }
+    if (url === "/api/update/result") {
+      return { json: async () => ({ status: "none" }) };
+    }
+    if (url === "/api/update/install/status") {
+      return { json: async () => ({ status: "idle" }) };
+    }
+    if (url.startsWith("/api/lexicon/update/status")) {
+      return { json: async () => lexiconState() };
+    }
+    if (url === "/api/lexicon/update" && method === "POST") {
+      updatesStarted += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          ...lexiconState(),
+          updating: true,
+          languages: [{ code: "zh", name: "CC-CEDICT" }],
+        }),
+      };
+    }
+    return { ok: false, json: async () => ({ status: "error" }) };
+  });
+  env.eval("VOCAB_BUSY = false; initUpdateUI();");
+  await flush();
+
+  assert.equal(badge.classList.contains("hidden"), false);
+  assert.equal(lexiconButton.classList.contains("hidden"), false);
+  assert.equal(
+    lexiconButton.disabled,
+    false,
+    "an available lexicon update remains clickable during the background check",
+  );
+  env.eval("startLexiconUpdate();");
+  await flush();
+  assert.equal(updatesStarted, 0, "clicking waits instead of hitting a 409");
+  assert.equal(env.eval("LEXICON_PENDING_UPDATE"), true);
+  assert.equal(lexiconButton.disabled, true);
+
+  checking = false;
+  env.eval("pollLexiconStatus();");
+  await flush();
+  assert.equal(updatesStarted, 1);
+  assert.equal(env.eval("LEXICON_PENDING_UPDATE"), false);
+  assert.equal(env.eval("LEXICON_UPDATING"), true);
+  const updateCall = env.fetchCalls.find(
+    (call) => call.url === "/api/lexicon/update",
+  );
+  assert.ok(updateCall);
+  assert.equal(updateCall.options.method, "POST");
+  assert.ok(updateCall.options.headers["X-CSRF-Token"]);
+}
+
 async function caseHistoryManagementReordersDeletesAndClears(document, env) {
   let history = [
     { id: 1, topic: "春夜", template_name: "五绝", created_at: "2026-01-01" },
@@ -842,6 +919,7 @@ const cases = {
   template_selection: caseSelectedTemplateValidation,
   lexicon_init: casePackagedFlagStillChecksLexicon,
   source_update_controls: caseSourceUpdateControlsStillAllowLexiconUpdates,
+  lexicon_update_waits: caseLexiconUpdateWaitsForBackgroundCheck,
   history_management: caseHistoryManagementReordersDeletesAndClears,
 };
 

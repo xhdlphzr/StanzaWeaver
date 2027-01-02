@@ -859,6 +859,8 @@
       let llmConnected = false;
       let VOCAB_BUSY = true;
       let LEXICON_UPDATING = false;
+      let LEXICON_CHECKING = false;
+      let LEXICON_PENDING_UPDATE = false;
       let lastPoem = [];
       let lastFormatted = "";
       let ACTIVE_TEMPLATE_KEY = "";
@@ -901,7 +903,11 @@
         var lexBtn = document.getElementById("btn-update-lexicon");
         if (lexBtn) {
           lexBtn.disabled =
-            busy || isGenerating || UPDATE_POLLING || UPDATE_NEEDS_CONFIRM;
+            busy ||
+            isGenerating ||
+            UPDATE_POLLING ||
+            UPDATE_NEEDS_CONFIRM ||
+            LEXICON_PENDING_UPDATE;
         }
         var updateOpen = document.getElementById("btn-update-open");
         if (updateOpen) {
@@ -1043,7 +1049,7 @@
           .getElementById("lexicon-update-badge")
           .addEventListener("click", function () {
             openUpdateModal();
-            checkLexiconUpdates(true);
+            checkLexiconUpdates(false);
           });
         document
           .getElementById("btn-update-lexicon")
@@ -3100,6 +3106,7 @@
         var available = !!(data && data.update_available);
         var updating = !!(data && data.updating);
         var checking = !!(data && data.checking);
+        LEXICON_CHECKING = checking;
         var error = data && data.last_error ? String(data.last_error) : "";
         if (LEXICON_UPDATING !== updating) {
           LEXICON_UPDATING = updating;
@@ -3115,10 +3122,10 @@
         button.classList.toggle("hidden", !available || updating);
         button.disabled =
           updating ||
-          checking ||
           isGenerating ||
           UPDATE_POLLING ||
-          UPDATE_NEEDS_CONFIRM;
+          UPDATE_NEEDS_CONFIRM ||
+          LEXICON_PENDING_UPDATE;
         if (updating) {
           message.textContent = t("update.lexicon_updating");
         } else if (error) {
@@ -3153,6 +3160,10 @@
               return;
             }
             LEXICON_STATUS_POLLING = false;
+            if (LEXICON_PENDING_UPDATE) {
+              LEXICON_PENDING_UPDATE = false;
+              if (data && data.update_available) startLexiconUpdate();
+            }
             if (LEXICON_WAS_UPDATING) {
               LEXICON_WAS_UPDATING = false;
               if (data && data.last_error) {
@@ -3190,9 +3201,21 @@
       }
 
       function startLexiconUpdate() {
-        if (LEXICON_UPDATING || UPDATE_POLLING || UPDATE_NEEDS_CONFIRM) return;
+        if (
+          LEXICON_UPDATING ||
+          LEXICON_PENDING_UPDATE ||
+          UPDATE_POLLING ||
+          UPDATE_NEEDS_CONFIRM
+        ) {
+          return;
+        }
         var button = document.getElementById("btn-update-lexicon");
         button.disabled = true;
+        if (LEXICON_CHECKING) {
+          LEXICON_PENDING_UPDATE = true;
+          scheduleLexiconPoll(100);
+          return;
+        }
         fetch("/api/lexicon/update", {
           method: "POST",
           headers: csrfHeaders(),

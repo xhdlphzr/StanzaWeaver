@@ -25,6 +25,7 @@ STYLES = ROOT / "static" / "style.css"
         "template_selection",
         "lexicon_init",
         "source_update_controls",
+        "lexicon_update_waits",
         "history_management",
     ],
 )
