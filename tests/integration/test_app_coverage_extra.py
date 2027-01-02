@@ -372,7 +372,7 @@ def test_route_empty_alternatives_uses_constraints(
         ("not-a-list", 1, [1]),
         (["not-a-table"], 1, [1]),
         ([[[], []]], 1, [1]),
-        ([[[{}, {}]]], 1, [1]),
+        ([[[{}, {}]]], 1, [1]),  # type: ignore[list-item]
         ([[[{"onset": 1}]]], 1, [1]),
     ],
 )
